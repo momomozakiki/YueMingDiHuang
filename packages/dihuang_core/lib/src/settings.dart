@@ -1,5 +1,6 @@
 import 'author.dart';
 import 'run.dart' show runSettings;
+import 'tools.dart' show mcpSettings;
 
 /// Ordinary settings an agent may change; safety settings guard against
 /// harm, so an agent may only make them stricter or propose a looser value.
@@ -495,6 +496,7 @@ const coreSettings = [
   ...fileSettings,
   ...connectionSettings,
   ...runSettings,
+  ...mcpSettings,
 ];
 
 /// Connections to model servers (stage 2). Read them with `ConnectionLimits`.

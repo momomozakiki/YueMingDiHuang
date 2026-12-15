@@ -49,6 +49,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.3.5+5"
+  crypto:
+    dependency: transitive
+    description:
+      name: crypto
+      sha256: e3626ae6270383c9e3a549f34c9e4cd26c09ae6a9adaab2bf4737a00340efdc4
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.0.8"
   cupertino_ui:
     dependency: transitive
     description:
@@ -252,6 +260,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.14.0"
+  mcp_dart:
+    dependency: "direct main"
+    description:
+      name: mcp_dart
+      sha256: f47de75b61061cb44c74f16ea20577b84f34981903a837091031744a69edc776
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.4.5"
   meta:
     dependency: transitive
     description:

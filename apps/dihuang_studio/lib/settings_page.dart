@@ -10,6 +10,7 @@ String settingLabel(String key) {
 /// "canvas.grid_spacing" → "Canvas".
 String settingSection(String key) {
   final first = key.split('.').first;
+  if (first == 'mcp') return 'MCP';
   return first.isEmpty ? key : first[0].toUpperCase() + first.substring(1);
 }
 
@@ -230,7 +231,7 @@ class _SettingsPageState extends State<SettingsPage> {
           value: v as String,
           items: [
             for (final c in d.choices)
-              DropdownMenuItem(value: c, child: Text(c)),
+              DropdownMenuItem(value: c, child: Text(c.replaceAll('_', ' '))),
           ],
           onChanged: (c) {
             if (c != null) _set(d, c);

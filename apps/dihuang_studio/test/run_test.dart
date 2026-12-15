@@ -332,18 +332,20 @@ void main() {
       'runs.cost_ask',
       'runs.data_ask',
     ]) {
-      await tester.scrollUntilVisible(
-        find.byKey(ValueKey('setting-$key')),
-        200,
-        scrollable: find
-            .descendant(
-              of: find.byKey(const ValueKey('settings-list')),
-              matching: find.byType(Scrollable),
-            )
-            .first,
-      );
+      // Drag by the labels: a drag over a number box moves its text, not
+      // the page.
+      for (var i = 0; i < 60; i++) {
+        if (find.byKey(ValueKey('setting-$key')).evaluate().isNotEmpty) break;
+        await tester.dragFrom(const Offset(60, 500), const Offset(0, -200));
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.ensureVisible(find.byKey(ValueKey('setting-$key')));
+      await tester.pumpAndSettle();
       expect(find.byKey(ValueKey('setting-$key')), findsOneWidget);
+      if (key == 'runs.call_seconds') {
+        // The heading sits just above the first of them.
+        expect(find.text('Runs', skipOffstage: false), findsOneWidget);
+      }
     }
-    expect(find.text('Runs'), findsOneWidget);
   });
 }

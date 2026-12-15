@@ -43,12 +43,16 @@ tuned once measured. The stage that builds each feature implements its settings.
 | Runs that send text off this PC: hosted, or a local engine on another computer (`runs.data_ask`) | Safety | Ask the first time for each connection each time the app is open (`first_time`) | Ask every run (`every_run`, stricter) | 3a |
 | Output tokens per call (`runs.max_output_tokens`) | Safety | 4,096 | 16 to 393,216 (DeepSeek's documented most) | 3a |
 | Runs at the same time | Safety | 1 local (one GPU), 4 cloud | Any number per connection | 9 |
-| MCP server | Safety | Off | On | 4 |
-| MCP access | Safety | Read and edit, token required | Read only | 4 |
-| MCP requests per minute | Safety | 120 | 1 to 10,000 | 4 |
+| MCP server (`mcp.enabled`) | Safety | Off | On | 4 |
+| MCP access (`mcp.access`) | Safety | Read and edit (`read_edit`) | Read only (`read_only`, stricter) | 4 |
+| MCP requests per minute (`mcp.requests_per_minute`) | Safety | 120 | 1 to 10,000 | 4 |
+| MCP port on this PC (`mcp.port`) | Ordinary | 47821 | 1024 to 65535 | 4 |
 
 Fixed by design, not settings: keys are never shown to agents or stored in graphs or connection
 files; a key is sent only over https or to this machine; a hosted connection must use https;
 no redirect is followed; a yes to a run is kept only while the app is open and is for one
 connection at one address; the MCP server
-listens only on this PC and always needs its token; no agent can approve its own proposed change.
+listens only on this PC (127.0.0.1, other Host names refused) and always needs its token; the
+token is kept in the studio's own folder, never in a graph, and New token replaces it; a run an
+agent asks for always asks the owner in the studio first; no agent can approve its own proposed
+change.
