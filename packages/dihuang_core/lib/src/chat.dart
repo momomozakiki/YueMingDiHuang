@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'connection.dart';
 import 'model_list.dart' show ReadEnvironment;
@@ -377,14 +378,45 @@ Future<ChatResult> _call(
   final lines = response
       .cast<List<int>>()
       .transform(utf8.decoder)
+      .transform(const _LineCap(_maxLineChars))
       .transform(const LineSplitter());
-  await for (final line in lines) {
-    if (line.length > _maxLineChars) return _notAChat(where);
-    final problem = reader.line(line, where);
-    if (problem != null) return problem;
-    if (reader.finished) break;
+  try {
+    await for (final line in lines) {
+      if (line.length > _maxLineChars) return _notAChat(where);
+      final problem = reader.line(line, where);
+      if (problem != null) return problem;
+      if (reader.finished) break;
+    }
+  } on _LineTooLong {
+    return _notAChat(where);
   }
   return reader.result(where);
+}
+
+class _LineTooLong implements Exception {
+  const _LineTooLong();
+}
+
+/// Fails as soon as the line being received grows past [max] characters,
+/// so an endless line is refused while it streams in rather than kept in
+/// memory until the call time runs out. Lines are passed on unchanged.
+class _LineCap extends StreamTransformerBase<String, String> {
+  const _LineCap(this.max);
+  final int max;
+
+  @override
+  Stream<String> bind(Stream<String> stream) {
+    var open = 0; // characters since the last line break
+    return stream.map((chunk) {
+      final lastBreak = math.max(
+        chunk.lastIndexOf('\n'),
+        chunk.lastIndexOf('\r'),
+      );
+      open = lastBreak < 0 ? open + chunk.length : chunk.length - lastBreak - 1;
+      if (open > max) throw const _LineTooLong();
+      return chunk;
+    });
+  }
 }
 
 ChatResult _notAChat(String where) => ChatResult.failed(

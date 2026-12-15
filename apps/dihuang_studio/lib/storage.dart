@@ -53,13 +53,47 @@ class DiskStorage implements StudioStorage {
   Future<String?> _read(File f) async =>
       await f.exists() ? await f.readAsString() : null;
 
+  // The save under way for each file, so saves of one file go one at a
+  // time, in the order they were asked for.
+  final _saving = <String, Future<void>>{};
+  int _temps = 0;
+
   /// Writes next to the file first, then swaps it in, so a crash while
-  /// writing never leaves half a file.
-  Future<void> _write(File f, String text) async {
+  /// writing never leaves half a file. Saves of the same file wait for the
+  /// one before, so the last one asked for is the one kept; each uses its
+  /// own temp file.
+  Future<void> _write(File f, String text) {
+    final key = f.absolute.path;
+    final before = _saving[key] ?? Future<void>.value();
+    final save = before.then(
+      (_) => _writeNow(f, text),
+      onError: (_) {
+        return _writeNow(f, text);
+      },
+    );
+    _saving[key] = save;
+    // Forget it once done; a failure is reported to the caller of [save].
+    save.then<void>(
+      (_) => _forget(key, save),
+      onError: (Object _) => _forget(key, save),
+    );
+    return save;
+  }
+
+  void _forget(String key, Future<void> save) {
+    if (identical(_saving[key], save)) _saving.remove(key);
+  }
+
+  Future<void> _writeNow(File f, String text) async {
     await f.parent.create(recursive: true);
-    final temp = File('${f.path}.writing');
-    await temp.writeAsString(text, flush: true);
-    await temp.rename(f.path);
+    final temp = File('${f.path}.${pid}_${_temps++}.writing');
+    try {
+      await temp.writeAsString(text, flush: true);
+      await temp.rename(f.path);
+    } on Object {
+      if (await temp.exists()) await temp.delete();
+      rethrow;
+    }
   }
 
   @override

@@ -226,6 +226,59 @@ void main() {
     );
   });
 
+  // Audit BUG-3: the "Connected" list kept every agent that ever called,
+  // even after it left.
+  test('an agent that ends its session drops off the list', () async {
+    final c = McpClient(
+      const Implementation(name: 'leaving-agent', version: '1.0.0'),
+      // The older protocol keeps a session, which the agent then ends.
+      options: const McpClientOptions(protocol: McpProtocol.legacy),
+    );
+    final t = StreamableHttpClientTransport(
+      url(),
+      opts: StreamableHttpClientTransportOptions(
+        requestInit: {
+          'headers': {'Authorization': 'Bearer $token'},
+        },
+      ),
+    );
+    await c.connect(t);
+    await call(c, 'get_graph');
+    expect(server.clients, ['leaving-agent']);
+    await t.terminateSession();
+    await c.close();
+    for (var i = 0; i < 50 && server.clients.isNotEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(server.clients, isEmpty);
+  });
+
+  test('an agent without a session drops off after it stops calling', () async {
+    var now = DateTime(2026, 12, 15, 12);
+    final changes = <List<String>>[];
+    late StudioMcpServer timed;
+    timed = StudioMcpServer(
+      tools: CanvasTools(editor: () => editor, connections: () => []),
+      limits: () => limits,
+      token: () => token,
+      clock: () => now,
+      onChange: () => changes.add(timed.clients),
+    );
+    await server.stop();
+    server = timed;
+    await server.start(0);
+    final c = await connect(name: 'quiet-agent');
+    await call(c, 'get_graph');
+    expect(server.clients, ['quiet-agent']);
+    now = now.add(StudioMcpServer.seenWindow - const Duration(seconds: 1));
+    expect(server.clients, ['quiet-agent']);
+    now = now.add(const Duration(seconds: 2));
+    expect(server.clients, isEmpty);
+    await call(c, 'get_graph');
+    expect(server.clients, ['quiet-agent']);
+    expect(changes.last, ['quiet-agent']);
+  });
+
   test('the Claude Code command names the port and token', () {
     expect(
       claudeCodeCommand(47821, 'abc'),
