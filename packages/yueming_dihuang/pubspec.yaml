@@ -1,0 +1,21 @@
+name: yueming_dihuang
+description: >-
+  The YueMingDiHuang node canvas for Flutter: grid, nodes, sockets, links and
+  menus over the dihuang_core graph model.
+version: 0.0.1
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  dihuang_core:
+    path: ../dihuang_core
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

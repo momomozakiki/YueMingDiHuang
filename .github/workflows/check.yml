@@ -1,0 +1,67 @@
+# Checks every pull request and every push to main. No secrets are used.
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  # The Flutter version stage 0 was built and tested with. Raise it on purpose.
+  FLUTTER_VERSION: "3.50.3"
+
+jobs:
+  test:
+    name: Analyze and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Secret scan
+        run: bash tool/secret_scan.sh
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: dihuang_core
+        working-directory: packages/dihuang_core
+        run: |
+          dart pub get
+          dart format --output=none --set-exit-if-changed .
+          dart analyze --fatal-infos
+          dart test
+      - name: yueming_dihuang
+        working-directory: packages/yueming_dihuang
+        run: |
+          flutter pub get
+          dart format --output=none --set-exit-if-changed .
+          flutter analyze --fatal-infos
+          flutter test
+      - name: dihuang_studio
+        working-directory: apps/dihuang_studio
+        run: |
+          flutter pub get
+          dart format --output=none --set-exit-if-changed lib test
+          flutter analyze --fatal-infos
+          flutter test
+
+  windows-build:
+    name: Windows build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Build the studio app
+        working-directory: apps/dihuang_studio
+        run: |
+          flutter pub get
+          flutter build windows --release
