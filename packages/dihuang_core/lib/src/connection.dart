@@ -1,5 +1,7 @@
 import 'dart:io' show InternetAddress;
 
+import 'graph.dart';
+import 'node_type.dart';
 import 'problem.dart';
 
 /// How private the data sent over a connection may be, lowest first. Same
@@ -528,3 +530,43 @@ class ConnectionLibrary {
     return problems;
   }
 }
+
+/// The type id of the Connection node.
+const connectionNodeTypeId = 'core.connection';
+
+/// The Connection node: picks one connection from the library. Agent nodes
+/// take its output, so changing the pick here swaps the server for every
+/// agent linked to it. The graph keeps only the connection's id.
+NodeType connectionNodeType() => NodeType(
+  typeId: connectionNodeTypeId,
+  title: 'Connection',
+  category: 'Connections',
+  description:
+      'Picks a model server from your connections. Link it into agents; '
+      'change the pick here to swap the server for all of them.',
+  outputs: const [SocketSpec('connection', 'connection')],
+  settings: const [
+    SettingSpec('connection', SettingKind.connection, label: 'Use'),
+  ],
+);
+
+/// A problem for each connection setting in [graph] whose id isn't in the
+/// library ([has] says which ids are). The graph still opens; the node
+/// shows the id as missing until another connection is picked.
+List<GraphProblem> missingConnections(
+  Graph graph,
+  NodeTypeRegistry types,
+  bool Function(String id) has,
+) => [
+  for (final node in graph.nodesInOrder)
+    for (final spec in types[node.typeId]?.settings ?? const <SettingSpec>[])
+      if (spec.kind == SettingKind.connection)
+        if (node.settings[spec.key] case final String id
+            when id.isNotEmpty && !has(id))
+          GraphProblem(
+            'missing_connection',
+            'Node ${node.id} uses the connection "$id", which is not in your '
+                'connections. Add it on the Connections page or pick another.',
+            ids: [node.id, spec.key, id],
+          ),
+];

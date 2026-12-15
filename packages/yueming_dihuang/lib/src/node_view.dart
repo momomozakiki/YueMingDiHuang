@@ -1,6 +1,7 @@
 import 'package:dihuang_core/dihuang_core.dart';
 import 'package:flutter/widgets.dart';
 
+import 'canvas_controller.dart' show ConnectionOption;
 import 'canvas_theme.dart';
 
 /// Draws one node at canvas size (the canvas scales it). Every part sits
@@ -17,6 +18,8 @@ class NodeView extends StatelessWidget {
     required this.selected,
     required this.theme,
     required this.onSetting,
+    this.connections = const [],
+    this.onOpenPicker,
   });
 
   final Node node;
@@ -27,6 +30,13 @@ class NodeView extends StatelessWidget {
 
   /// Called when a setting control changes a value.
   final void Function(String key, Object? value) onSetting;
+
+  /// What a connection setting can pick from.
+  final List<ConnectionOption> connections;
+
+  /// Called when the middle of a connection setting is clicked, to open the
+  /// list of connections for setting [key].
+  final void Function(String key)? onOpenPicker;
 
   @override
   Widget build(BuildContext context) {
@@ -140,6 +150,10 @@ class NodeView extends StatelessWidget {
               value: node.settings[row.key] ?? spec.defaultValue,
               theme: theme,
               onChanged: (v) => onSetting(row.key, v),
+              connections: connections,
+              onOpen: onOpenPicker == null
+                  ? null
+                  : () => onOpenPicker!(row.key),
             ),
           ),
         );
@@ -203,12 +217,20 @@ class SettingControl extends StatelessWidget {
     required this.value,
     required this.theme,
     required this.onChanged,
+    this.connections = const [],
+    this.onOpen,
   });
 
   final SettingSpec spec;
   final Object? value;
   final CanvasTheme theme;
   final void Function(Object? value) onChanged;
+
+  /// Connection settings: what the arrows step through.
+  final List<ConnectionOption> connections;
+
+  /// Connection settings: opens the full list.
+  final VoidCallback? onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -316,20 +338,47 @@ class SettingControl extends StatelessWidget {
           ),
         );
       case SettingKind.connection:
-        return DecoratedBox(
-          decoration: box,
-          child: Row(
-            children: [
-              label(),
-              const Spacer(),
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: Text(
-                  (value as String?) ?? 'none',
-                  style: TextStyle(color: theme.mutedText),
+        final id = value as String?;
+        final ids = [for (final c in connections) c.id];
+        final i = id == null ? -1 : ids.indexOf(id);
+        final missing = id != null && id.isNotEmpty && i < 0;
+        final shown = id == null || id.isEmpty
+            ? 'none'
+            : missing
+            ? 'missing: $id'
+            : connections[i].label;
+        void go(int d) {
+          if (ids.isEmpty) return;
+          onChanged(
+            ids[i < 0 ? (d > 0 ? 0 : ids.length - 1) : (i + d) % ids.length],
+          );
+        }
+
+        return _arrows(
+          box,
+          label(),
+          'connection-${spec.key}',
+          onLeft: () => go(-1),
+          onRight: () => go(1),
+          middleWidth: null,
+          middle: GestureDetector(
+            key: ValueKey('connection-${spec.key}-open'),
+            behavior: HitTestBehavior.opaque,
+            onTap: onOpen,
+            child: Center(
+              child: Text(
+                shown,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: missing
+                      ? theme.missingType
+                      : id == null || id.isEmpty
+                      ? theme.mutedText
+                      : theme.nodeText,
                 ),
               ),
-            ],
+            ),
           ),
         );
     }
@@ -342,6 +391,7 @@ class SettingControl extends StatelessWidget {
     required VoidCallback onLeft,
     required VoidCallback onRight,
     required Widget middle,
+    double? middleWidth = 70,
   }) {
     Widget arrow(String text, String k, VoidCallback onTap) => GestureDetector(
       key: ValueKey(k),
@@ -359,9 +409,12 @@ class SettingControl extends StatelessWidget {
       child: Row(
         children: [
           label,
-          const Spacer(),
+          if (middleWidth != null) const Spacer(),
           arrow('‹', '$key-less', onLeft),
-          SizedBox(width: 70, child: middle),
+          if (middleWidth == null)
+            Expanded(child: middle)
+          else
+            SizedBox(width: middleWidth, child: middle),
           arrow('›', '$key-more', onRight),
         ],
       ),

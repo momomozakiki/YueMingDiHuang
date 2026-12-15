@@ -8,8 +8,10 @@ them together. Later, agents can build agents on the canvas themselves through M
 
 ## Status
 
-Stage 1 (the canvas) is done: you can build a graph of nodes and links in the studio app, save it,
-open it again and change every setting on the Settings page. Connections and agents come next. See
+Stages 1 and 2 are done: you can build a graph of nodes and links in the studio app, save it,
+open it again and change every setting on the Settings page. On the Connections page you add
+DeepSeek, Ollama or SGLang from a preset, press Test to list the models and pick one; a Connection
+node on the canvas picks a connection, and one click swaps it. Agents that run come next. See
 [docs/plans/state.md](docs/plans/state.md) for each stage's goal and proof.
 
 ## Layout
@@ -34,8 +36,10 @@ cd apps/dihuang_studio && flutter run -d windows
 
 ## Keys
 
-API keys never go in this repository. DeepSeek's key is read from the `DEEPSEEK_API_KEY`
-environment variable at the moment of a call.
+API keys never go in this repository, in graph files or in the connections file. A connection
+holds only the name of the environment variable with its key; DeepSeek's preset uses
+`DEEPSEEK_API_KEY` (set it as a Windows user environment variable, then restart the app). The key
+is read at the moment of a call, sent only over https or to this PC, and never shown.
 
 ## Licence
 
