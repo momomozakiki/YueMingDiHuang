@@ -17,6 +17,8 @@ document "YueMingDiHuang: node canvas plan" (ask for the link).
   it is merged and the next stage branches from the new `main` (owner's instruction, 15 Dec 2026).
   A stage with red CI or an unproven point is never merged.
 - Every limit has a default and can be changed (see [settings](../settings.md)).
+- Before every push, `bash tool/check.sh` runs the same checks as CI on this machine.
+  (Added after stage 0's first CI run failed on formatting that hadn't been re-run.)
 
 ## Decisions (15 Dec 2026)
 

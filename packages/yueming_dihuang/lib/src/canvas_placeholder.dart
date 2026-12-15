@@ -8,6 +8,8 @@ class CanvasPlaceholder extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => const Center(
-        child: Text('Canvas comes in stage 1b ($graphFormatName v$graphFormatVersion)'),
-      );
+    child: Text(
+      'Canvas comes in stage 1b ($graphFormatName v$graphFormatVersion)',
+    ),
+  );
 }

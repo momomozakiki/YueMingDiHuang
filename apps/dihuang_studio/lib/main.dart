@@ -12,8 +12,11 @@ class DihuangStudio extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: 'YueMingDiHuang Studio',
-        theme: ThemeData(colorSchemeSeed: const Color(0xFF8A6D1F), brightness: Brightness.dark),
-        home: const Scaffold(body: CanvasPlaceholder()),
-      );
+    title: 'YueMingDiHuang Studio',
+    theme: ThemeData(
+      colorSchemeSeed: const Color(0xFF8A6D1F),
+      brightness: Brightness.dark,
+    ),
+    home: const Scaffold(body: CanvasPlaceholder()),
+  );
 }

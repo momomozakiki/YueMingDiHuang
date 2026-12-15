@@ -15,7 +15,9 @@ Directory _repoRoot() {
     }
     final parent = dir.parent;
     if (parent.path == dir.path) {
-      throw StateError('repository root not found above ${Directory.current.path}');
+      throw StateError(
+        'repository root not found above ${Directory.current.path}',
+      );
     }
     dir = parent;
   }
@@ -28,8 +30,16 @@ List<File> _dartFiles(Directory folder) {
       .listSync(recursive: true)
       .whereType<File>()
       .where((f) => f.path.endsWith('.dart'))
-      .where((f) => !f.path.contains('${Platform.pathSeparator}.dart_tool${Platform.pathSeparator}'))
-      .where((f) => !f.path.contains('${Platform.pathSeparator}build${Platform.pathSeparator}'))
+      .where(
+        (f) => !f.path.contains(
+          '${Platform.pathSeparator}.dart_tool${Platform.pathSeparator}',
+        ),
+      )
+      .where(
+        (f) => !f.path.contains(
+          '${Platform.pathSeparator}build${Platform.pathSeparator}',
+        ),
+      )
       .toList();
 }
 
@@ -42,7 +52,8 @@ Map<String, List<Directory>> _sourceFolders(Directory root) {
     for (final owner in dir.listSync().whereType<Directory>()) {
       final name = owner.uri.pathSegments.where((s) => s.isNotEmpty).last;
       owners[name] = [
-        for (final sub in ['lib', 'test', 'bin']) Directory('${owner.path}/$sub'),
+        for (final sub in ['lib', 'test', 'bin'])
+          Directory('${owner.path}/$sub'),
       ];
     }
   }
@@ -51,24 +62,33 @@ Map<String, List<Directory>> _sourceFolders(Directory root) {
 
 /// "path:line: text" for each line of [files] that matches [pattern].
 List<String> _hits(Iterable<File> files, RegExp pattern, Directory root) => [
-      for (final f in files)
-        for (final (i, line) in f.readAsLinesSync().indexed)
-          if (pattern.hasMatch(line))
-            '${f.path.substring(root.path.length + 1)}:${i + 1}: ${line.trim()}',
-    ];
+  for (final f in files)
+    for (final (i, line) in f.readAsLinesSync().indexed)
+      if (pattern.hasMatch(line))
+        '${f.path.substring(root.path.length + 1)}:${i + 1}: ${line.trim()}',
+];
 
 void main() {
   final root = _repoRoot();
   final folders = _sourceFolders(root);
 
   test('the repository has both packages and the studio app', () {
-    expect(folders.keys, containsAll(['dihuang_core', 'yueming_dihuang', 'dihuang_studio']));
+    expect(
+      folders.keys,
+      containsAll(['dihuang_core', 'yueming_dihuang', 'dihuang_studio']),
+    );
   });
 
   test('dihuang_core imports no Flutter', () {
-    final files = _dartFiles(Directory('${root.path}/packages/dihuang_core/lib'));
+    final files = _dartFiles(
+      Directory('${root.path}/packages/dihuang_core/lib'),
+    );
     expect(files, isNotEmpty);
-    final hits = _hits(files, RegExp(r'''import\s+['"](package:flutter|package:material_ui|dart:ui)'''), root);
+    final hits = _hits(
+      files,
+      RegExp(r'''import\s+['"](package:flutter|package:material_ui|dart:ui)'''),
+      root,
+    );
     expect(hits, isEmpty, reason: 'dihuang_core must stay pure Dart');
   });
 
@@ -77,11 +97,20 @@ void main() {
     // loader, never in packages/*/lib (plan: ground rule 5).
     final files = [
       for (final entry in folders.entries)
-        if (File('${root.path}/packages/${entry.key}/pubspec.yaml').existsSync())
+        if (File('${root.path}/packages/${entry.key}/pubspec.yaml')
+            .existsSync())
           ..._dartFiles(Directory('${root.path}/packages/${entry.key}/lib')),
     ];
-    final hits = _hits(files, RegExp(r'deepseek|ollama|sglang', caseSensitive: false), root);
-    expect(hits, isEmpty, reason: 'engine names belong in presets, not in package code');
+    final hits = _hits(
+      files,
+      RegExp(r'deepseek|ollama|sglang', caseSensitive: false),
+      root,
+    );
+    expect(
+      hits,
+      isEmpty,
+      reason: 'engine names belong in presets, not in package code',
+    );
   });
 
   test("no file imports another package's src folder", () {
@@ -94,11 +123,17 @@ void main() {
         for (final (i, line) in f.readAsLinesSync().indexed) {
           final m = other.firstMatch(line);
           if (m != null && m.group(1) != own) {
-            hits.add('${f.path.substring(root.path.length + 1)}:${i + 1}: ${line.trim()}');
+            hits.add(
+              '${f.path.substring(root.path.length + 1)}:${i + 1}: ${line.trim()}',
+            );
           }
         }
       }
     }
-    expect(hits, isEmpty, reason: 'import a package through its barrel file only');
+    expect(
+      hits,
+      isEmpty,
+      reason: 'import a package through its barrel file only',
+    );
   });
 }
