@@ -46,7 +46,7 @@ a connection is its own node; a light process.
 | 5 | Builder agent node | done |
 | 6 | Canvas inside a canvas | done |
 | 7 | Dashboard | done |
-| 8 | Plug into YuemingSGLang | 8a done, 8b next |
+| 8 | Plug into YuemingSGLang | done |
 | 9 | Multi-agent runs | queued |
 
 ### Stage 0: Repository skeleton
@@ -929,11 +929,11 @@ Done in two parts: 8a (PR 17) the widget, host nodes, data labels, the example h
 - [x] Text that tools bring into a run is checked against the connection's data label (moved
       from stage 5): text marked private never goes to a hosted connection without the
       owner's yes. (8a)
-- [ ] The package is pinned by a git tag, with a written guide for adding it to YuemingSGLang
-      in place of its create page, which keeps its chat page. Any change in YuemingSGLang
+- [x] The package is pinned by a git tag, with a written guide for adding it to YuemingSGLang
+      as a new page beside its chat page (its branch has no create page to replace). Any change in YuemingSGLang
       itself is made only on a branch there and only with the owner's yes. (8b)
 - [x] Tested with widget tests and the example host on Windows in CI. (8a)
-- [ ] A Windows installer for the studio, built by CI, for the owner to install and try. (8b)
+- [x] A Windows installer for the studio, built by CI, for the owner to install and try. (8b)
 
 Proof (8a):
 
