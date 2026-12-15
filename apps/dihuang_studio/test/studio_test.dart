@@ -88,7 +88,7 @@ void main() {
     expect(c.selected, hasLength(1));
     expect(find.byKey(const ValueKey('dihuang-minimap')), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('studio-library-toggle')));
+    await tester.tap(find.byKey(const ValueKey('dihuang-library-toggle')));
     await tester.pump();
     expect(find.byType(NodeLibrary), findsNothing);
     expect(find.text('Nodes'), findsOneWidget);

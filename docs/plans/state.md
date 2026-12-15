@@ -46,7 +46,7 @@ a connection is its own node; a light process.
 | 5 | Builder agent node | done |
 | 6 | Canvas inside a canvas | done |
 | 7 | Dashboard | done |
-| 8 | Plug into YuemingSGLang | next |
+| 8 | Plug into YuemingSGLang | 8a done, 8b next |
 | 9 | Multi-agent runs | queued |
 
 ### Stage 0: Repository skeleton
@@ -916,20 +916,77 @@ a local model, and the smallest window size.
 Goal: YuemingSGLang can use the canvas as one of its pages, with its own engines, without
 copying code, and the studio keeps working on its own.
 
-- [ ] The canvas, Dashboard and tools can be put in another Flutter app as one widget that the
+Done in two parts: 8a (PR 17) the widget, host nodes, data labels, the example host and CI;
+8b the tag, the guide and a Windows installer for the studio (asked for by the owner).
+
+- [x] The canvas, Dashboard and tools can be put in another Flutter app as one widget that the
       host gives its connections, settings, storage and chat call; nothing in it assumes the
-      studio. A small example host in this repository proves it.
-- [ ] YuemingSGLang's Dart and Flutter versions are supported (its app asks for Dart ^3.13.7);
-      CI builds the packages with the lowest version they claim.
-- [ ] A host can add its own node types (such as YuemingSGLang's tools) and its own engine
-      call, and a run uses them; tested with a fake host.
-- [ ] Text that tools bring into a run is checked against the connection's data label (moved
+      studio. A small example host in this repository proves it. (8a)
+- [x] YuemingSGLang's Dart and Flutter versions are supported (its app asks for Dart ^3.13.7);
+      CI builds the packages with the lowest version they claim. (8a)
+- [x] A host can add its own node types (such as YuemingSGLang's tools) and its own engine
+      call, and a run uses them; tested with a fake host. (8a)
+- [x] Text that tools bring into a run is checked against the connection's data label (moved
       from stage 5): text marked private never goes to a hosted connection without the
-      owner's yes.
+      owner's yes. (8a)
 - [ ] The package is pinned by a git tag, with a written guide for adding it to YuemingSGLang
       in place of its create page, which keeps its chat page. Any change in YuemingSGLang
-      itself is made only on a branch there and only with the owner's yes.
-- [ ] Tested with widget tests and the example host on Windows in CI.
+      itself is made only on a branch there and only with the owner's yes. (8b)
+- [x] Tested with widget tests and the example host on Windows in CI. (8a)
+- [ ] A Windows installer for the studio, built by CI, for the owner to install and try. (8b)
+
+Proof (8a):
+
+- Core: `HostNode` (a node type plus the code that runs it), `runGraph(hostNodes:)`, and the
+  data label check `gateLabels`. 17 tests: a host node runs and its text goes on; without its
+  code it can't run; it fails, throws or is stopped in plain words; it runs inside a Subgraph;
+  it gets the text linked in and its label. Labels: unlabelled tool text counts as private,
+  so a hosted connection (public by default) gets nothing and the node says how to allow it;
+  a local connection takes it; text the host marks public goes; raising the connection's
+  label to private lets private text go, but not secret; redact sends `[redacted: private]`
+  in its place and the instructions as they are; a tool can't make text less private than
+  what went into it; the new setting decides how unlabelled text counts, and an agent can only
+  make it stricter.
+- Canvas package: `DihuangHost` (settings, connections, the owner's questions, the engine
+  call, the host's nodes), `WorkspaceController` (the graph, view, subgraphs, runs, builds,
+  Dashboard and the canvas tools for agents) and `DihuangWorkspace`, made of Flutter's
+  widgets only. 12 tests with a fake host: in an app with no Material at all, and in an app
+  built with Flutter's own material library beside a chat page (as YuemingSGLang is); the
+  host's node is offered and runs; a hosted connection is asked about and gets no private
+  text; the owner's no sends nothing; an agent's run asks the host, or is refused when the
+  host gives no way to ask; the canvas tools edit the graph and the Dashboard names the agent;
+  Nodes and Dashboard show and hide; a host settings or connections change reaches the
+  canvas; another graph clears the old run; a host node type can't take a used id.
+- Studio: moved onto the same controller and widget, with its own top bar, files, recovery
+  copy, MCP and pages around it. All 71 studio tests pass unchanged but for the new key names.
+- Example host (`apps/example_host`): a chat page and a Canvas page, its own echo engine call
+  (no engine needed), a Clock node (public) and a My note node (private). 3 tests: a run
+  through its engine and nodes; the private note goes to the local engine but not to a hosted
+  one, after the host's own dialog asks; an agent's run asks through the host's dialog. CI
+  builds it for Windows.
+- CI has a job on Flutter 3.47.0 (Dart 3.13.0, the lowest the packages claim, older than
+  YuemingSGLang's 3.13.7) that analyzes and tests both packages and the example host.
+- Looked at pictures of the example host and of the studio at 960 by 600 after a run.
+- Checked that the checks work: with the host's nodes not passed to a run, an agent's run not
+  asking, connections changes not reaching the canvas, block not blocking, a tool lowering the
+  label, the prompt's label ignored and Stop ignored after a host node, tests failed.
+
+Plan changes from 8a:
+
+- The canvas widget uses Flutter's widgets only. From Flutter 3.47, `package:flutter/material`
+  and `package:material_ui` are two copies of Material, and widgets from one don't see the
+  other's theme; YuemingSGLang uses the first and the studio the second. So the host shows its
+  own dialogs: `DihuangHost.approve` and `askAgentRun` are its questions.
+- The canvas keeps nothing on disk. "Storage" is the host's: it reads and writes
+  `WorkspaceController.doc`, and the settings and connections it gives.
+- Data labels follow YuemingSGLang's gate: above a connection's label, a message is blocked or
+  replaced by `[redacted: <label>]`. The owner's yes is raising the connection's data label
+  on the Connections page, not a question during the run, so an agent can't get it by asking
+  at the right time.
+- Text from a host node that says no label counts as private (a new safety setting,
+  `runs.unlabelled_label`), and is never less private than what went into the node.
+- The key names of the run line, build line, subgraph path and the buttons under the canvas
+  now start with `dihuang-`, as they belong to the canvas, not the studio.
 
 ### Stage 9: Multi-agent runs
 

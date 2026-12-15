@@ -15,6 +15,7 @@ export 'src/editor.dart';
 export 'src/graph.dart';
 export 'src/graph_file.dart';
 export 'src/graph_format.dart';
+export 'src/host_node.dart';
 export 'src/link_geometry.dart';
 export 'src/model_list.dart';
 export 'src/node_layout.dart';

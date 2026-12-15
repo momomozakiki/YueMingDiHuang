@@ -1,0 +1,26 @@
+name: dihuang_example_host
+description: >-
+  A small app that puts the YueMingDiHuang canvas on one of its pages, the
+  way YuemingSGLang will: its own settings, connections, engine call and
+  node types.
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  # The same lowest versions as the packages, which cover YuemingSGLang's
+  # Dart ^3.13.7.
+  sdk: ^3.13.0
+  flutter: ">=3.47.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  dihuang_core:
+    path: ../../packages/dihuang_core
+  yueming_dihuang:
+    path: ../../packages/yueming_dihuang
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

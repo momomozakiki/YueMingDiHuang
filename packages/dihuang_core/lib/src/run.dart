@@ -5,6 +5,7 @@ import 'dart:math';
 import 'chat.dart';
 import 'connection.dart';
 import 'graph.dart';
+import 'host_node.dart';
 import 'model_list.dart' show ReadEnvironment;
 import 'node_type.dart';
 import 'problem.dart';
@@ -118,6 +119,16 @@ const runSettings = [
         'When to ask before a run sends your text off this PC: every run, or '
         'the first time for each connection each time the app is open.',
   ),
+  SettingDef.choice(
+    'runs.unlabelled_label',
+    group: SettingGroup.safety,
+    defaultValue: 'private',
+    choices: ['secret', 'private', 'public'],
+    description:
+        'How private to count text that a host app\'s node brings into a run '
+        'without saying. A connection only gets text up to its own data '
+        'label.',
+  ),
 ];
 
 /// The limits a run works within, from settings.
@@ -130,6 +141,7 @@ class RunLimits {
     this.dataAsk = 'first_time',
     this.localAnyHost = false,
     this.subgraphDepth = 8,
+    this.unlabelled = DataLabel.private,
   });
 
   factory RunLimits.of(SettingsStore s) => RunLimits(
@@ -140,6 +152,7 @@ class RunLimits {
     dataAsk: s.value('runs.data_ask') as String,
     localAnyHost: s.value('connections.local_any_host') as bool,
     subgraphDepth: s.value('graph.subgraph_depth') as int,
+    unlabelled: DataLabel.byName(s.value('runs.unlabelled_label'))!,
   );
 
   final int callSeconds;
@@ -151,6 +164,9 @@ class RunLimits {
 
   /// Most levels of subgraphs a run goes through.
   final int subgraphDepth;
+
+  /// How private text from a host node counts when it doesn't say.
+  final DataLabel unlabelled;
 }
 
 /// Why a run must ask before it uses a connection.
@@ -236,6 +252,7 @@ class NodeRunState {
     this.thinking = '',
     this.message = '',
     this.outputTokens,
+    this.label,
   });
 
   final NodeRunStatus status;
@@ -244,6 +261,10 @@ class NodeRunState {
 
   /// Tokens an agent wrote, once it is done and its server said.
   final int? outputTokens;
+
+  /// How private the node's text is, once it is done: the highest data
+  /// label of what went into it.
+  final DataLabel? label;
 
   /// A plain sentence: a problem, a retry, or a note such as "stopped at the
   /// output token limit".
@@ -325,6 +346,7 @@ Future<RunResult> runGraph({
   StopSignal? stop,
   RetryWait wait = realRetryWait,
   ChatCall chat = streamChat,
+  Map<String, HostNodeRun> hostNodes = const {},
 }) async {
   final plan = planRun(
     graph,
@@ -332,6 +354,7 @@ Future<RunResult> runGraph({
     connectionById,
     limits: limits,
     readEnvironment: readEnvironment,
+    hostTypes: hostNodes.keys.toSet(),
   );
   if (plan.problems.isNotEmpty) {
     return RunResult(
@@ -357,6 +380,8 @@ Future<RunResult> runGraph({
   }
 
   final values = <SocketRef, String>{};
+  // How private each value is; text the owner typed is public.
+  final labels = <SocketRef, DataLabel>{};
   int? tokens = 0;
   String? failedNode;
   final showsFailure = <String>{}; // Output nodes already showing it
@@ -366,6 +391,13 @@ Future<RunResult> runGraph({
     String input(String key) {
       final link = g.linkInto(SocketRef(id, key));
       return link == null ? '' : values[link.from] ?? '';
+    }
+
+    DataLabel labelOf(String key) {
+      final link = g.linkInto(SocketRef(id, key));
+      return link == null
+          ? DataLabel.public
+          : labels[link.from] ?? DataLabel.public;
     }
 
     if (failedNode != null || stopped) {
@@ -407,6 +439,7 @@ Future<RunResult> runGraph({
       case passNodeTypeId:
         final link = g.linkInto(SocketRef(id, 'in'));
         values[SocketRef(id, 'value')] = input('in');
+        labels[SocketRef(id, 'value')] = labelOf('in');
         final thought = link == null ? null : plan.thinking[link.from];
         if (thought != null) plan.thinking[SocketRef(id, 'value')] = thought;
         tell(id, const NodeRunState(NodeRunStatus.done));
@@ -419,18 +452,36 @@ Future<RunResult> runGraph({
             NodeRunStatus.done,
             text: input('text'),
             thinking: from ?? '',
+            label: labelOf('text'),
           ),
         );
       case agentNodeTypeId:
         final c = plan.connections[input('connection')]!;
         final outputs = _outputsFed(g, SocketRef(id, 'reply'));
+        final messages = _messages(
+          _setting(node, types, 'instructions'),
+          input('prompt'),
+        );
+        // The instructions are typed by the owner; the prompt may come
+        // from a tool.
+        final gate = gateLabels(c, messages, [
+          for (final m in messages)
+            m.role == 'user' ? labelOf('prompt') : DataLabel.public,
+        ]);
+        if (gate.blocked != null) {
+          failedNode = '${c.name} in $id';
+          final s = NodeRunState(NodeRunStatus.failed, message: gate.blocked!);
+          tell(id, s);
+          for (final o in outputs) {
+            showsFailure.add(o);
+            tell(o, s);
+          }
+          continue;
+        }
         final r = await chatWithRetries(
           c,
           ChatRequest(
-            messages: _messages(
-              _setting(node, types, 'instructions'),
-              input('prompt'),
-            ),
+            messages: gate.messages,
             maxTokens: limits.maxOutputTokens,
           ),
           limits,
@@ -481,6 +532,7 @@ Future<RunResult> runGraph({
           continue;
         }
         values[SocketRef(id, 'reply')] = r.content;
+        labels[SocketRef(id, 'reply')] = gate.sent;
         plan.thinking[SocketRef(id, 'reply')] = r.thinking;
         final out = r.outputTokens;
         tokens = out == null || tokens == null ? null : tokens + out;
@@ -491,11 +543,73 @@ Future<RunResult> runGraph({
             text: r.content,
             thinking: r.thinking,
             outputTokens: out,
+            label: gate.sent,
             message: r.hitLimit
                 ? 'Stopped at the output token limit '
                       '(${limits.maxOutputTokens}). You can raise "Max output '
                       'tokens" under Runs in Settings.'
+                : gate.redacted > 0
+                ? 'Sent with ${gate.redacted} part(s) left out, as '
+                      '${c.name} only takes ${c.maxLabel.name} text.'
                 : '',
+          ),
+        );
+      default:
+        final runHost = hostNodes[node.typeId];
+        if (runHost == null) continue; // planRun only lets known types in
+        final type = types.typeOf(node)!;
+        var inLabel = DataLabel.public;
+        for (final i in type.inputs) {
+          inLabel = higherLabel(inLabel, labelOf(i.key));
+        }
+        tell(id, const NodeRunState(NodeRunStatus.running));
+        HostNodeResult r;
+        try {
+          r = await runHost(
+            HostNodeCall(
+              nodeId: id,
+              inputs: {for (final i in type.inputs) i.key: input(i.key)},
+              settings: {
+                for (final s in type.settings)
+                  s.key: node.settings[s.key] ?? s.defaultValue,
+              },
+              inputLabel: inLabel,
+              progress: (m) =>
+                  tell(id, NodeRunState(NodeRunStatus.running, message: m)),
+              stop: stop,
+            ),
+          );
+        } on Object catch (e) {
+          r = HostNodeResult.failed('${type.title} $id broke: $e');
+        }
+        if (stop?.stopped ?? false) {
+          stopped = true;
+          tell(
+            id,
+            const NodeRunState(NodeRunStatus.stopped, message: 'Stopped.'),
+          );
+          continue;
+        }
+        if (!r.ok) {
+          failedNode = '${type.title} $id';
+          tell(id, NodeRunState(NodeRunStatus.failed, message: r.error!));
+          continue;
+        }
+        // Text a tool brings in is at least as private as what went in.
+        final label = higherLabel(inLabel, r.label ?? limits.unlabelled);
+        for (final o in type.outputs) {
+          values[SocketRef(id, o.key)] = r.outputs[o.key] ?? '';
+          labels[SocketRef(id, o.key)] = label;
+        }
+        tell(
+          id,
+          NodeRunState(
+            NodeRunStatus.done,
+            text: type.outputs.length == 1
+                ? r.outputs[type.outputs.single.key] ?? ''
+                : '',
+            label: label,
+            message: r.message,
           ),
         );
     }
@@ -523,6 +637,58 @@ List<String> _outputsFed(Graph graph, SocketRef from) {
 
   follow(from);
   return found;
+}
+
+/// The messages a connection may get, by their labels.
+class LabelGate {
+  const LabelGate(this.messages, this.sent, this.redacted, this.blocked);
+
+  /// What to send; empty when [blocked].
+  final List<ChatMessage> messages;
+
+  /// The highest label actually sent; markers carry none.
+  final DataLabel sent;
+
+  /// How many messages were replaced by a marker.
+  final int redacted;
+
+  /// Why nothing may be sent, or null.
+  final String? blocked;
+}
+
+/// Checks [messages], labelled [labels] (same order), against [c]'s data
+/// label: above it, a message stops the call (block) or is replaced by a
+/// marker (redact). The owner allows more by raising the connection's data
+/// label on the Connections page.
+LabelGate gateLabels(
+  Connection c,
+  List<ChatMessage> messages,
+  List<DataLabel> labels,
+) {
+  final out = <ChatMessage>[];
+  var sent = DataLabel.public;
+  var redacted = 0;
+  for (final (i, m) in messages.indexed) {
+    final label = labels[i];
+    if (label.index <= c.maxLabel.index) {
+      out.add(m);
+      sent = higherLabel(sent, label);
+      continue;
+    }
+    if (c.onExceed == OnExceed.block) {
+      return LabelGate(
+        const [],
+        DataLabel.public,
+        0,
+        'Not sent to ${c.name}: the text is marked ${label.name}, and '
+        '${c.name} only takes ${c.maxLabel.name} text. To send it, raise '
+        'its data label on the Connections page.',
+      );
+    }
+    redacted++;
+    out.add(ChatMessage(m.role, redactionMarker(label)));
+  }
+  return LabelGate(List.unmodifiable(out), sent, redacted, null);
 }
 
 List<ChatMessage> _messages(String instructions, String prompt) => [
@@ -627,6 +793,7 @@ RunPlan planRun(
   Connection? Function(String id) connectionById, {
   RunLimits limits = const RunLimits(),
   ReadEnvironment? readEnvironment,
+  Set<String> hostTypes = const {},
 }) {
   final env = readEnvironment ?? (String name) => Platform.environment[name];
   final (flat, deep) = flattenGraph(
@@ -675,7 +842,8 @@ RunPlan planRun(
         '${type?.title ?? node.typeId} $id only works inside a subgraph.',
         [id],
       );
-    } else if (type == null || !runnable.contains(node.typeId)) {
+    } else if (type == null ||
+        !(runnable.contains(node.typeId) || hostTypes.contains(node.typeId))) {
       p(
         'cant_run_node',
         'Node $id (${type?.title ?? node.typeId}) can\'t run yet: only '

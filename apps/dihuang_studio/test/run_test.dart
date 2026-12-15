@@ -101,8 +101,9 @@ Future<void> tapKey(WidgetTester tester, String key) async {
   await tester.pumpAndSettle();
 }
 
-String statusText(WidgetTester tester) =>
-    tester.widget<Text>(find.byKey(const ValueKey('run-status-text'))).data!;
+String statusText(WidgetTester tester) => tester
+    .widget<Text>(find.byKey(const ValueKey('dihuang-run-status-text')))
+    .data!;
 
 String outputText(WidgetTester tester) => tester
     .widget<RichText>(
@@ -166,8 +167,8 @@ void main() {
     // A run changes nothing in the graph file.
     expect(s.doc.dirty, isFalse);
 
-    await tapKey(tester, 'run-status-close');
-    expect(find.byKey(const ValueKey('run-status')), findsNothing);
+    await tapKey(tester, 'dihuang-run-status-close');
+    expect(find.byKey(const ValueKey('dihuang-run-status')), findsNothing);
     // The reply stays on the Output node.
     expect(outputText(tester), endsWith('Hello there, nice to meet!'));
   });
@@ -227,11 +228,11 @@ void main() {
     await tapKey(tester, 'studio-run');
     expect(chat.calls, isEmpty);
     expect(statusText(tester), contains('Can\'t run yet'));
-    expect(find.byKey(const ValueKey('run-problem-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('dihuang-run-problem-0')), findsOneWidget);
     final problem = s.lastRun!.problems.first;
     expect(problem.ids, contains('n2'));
     s.canvas.clearSelection();
-    await tapKey(tester, 'run-problem-0');
+    await tapKey(tester, 'dihuang-run-problem-0');
     expect(s.canvas.selected, contains('n2'));
   });
 
@@ -260,7 +261,7 @@ void main() {
     expect(find.byKey(const ValueKey('run-note-n3')), findsOneWidget);
     expect(outputText(tester), contains('The model was not found.'));
     s.canvas.clearSelection();
-    await tapKey(tester, 'run-show-failed');
+    await tapKey(tester, 'dihuang-run-show-failed');
     expect(s.canvas.selected, contains('n3'));
   });
 
@@ -314,7 +315,7 @@ void main() {
     await tapKey(tester, 'studio-new');
     expect(s.running, isFalse);
     expect(s.canvas.runStates, isEmpty);
-    expect(find.byKey(const ValueKey('run-status')), findsNothing);
+    expect(find.byKey(const ValueKey('dihuang-run-status')), findsNothing);
     // The old run's late news is dropped.
     await tester.pumpAndSettle();
     expect(s.canvas.runStates, isEmpty);

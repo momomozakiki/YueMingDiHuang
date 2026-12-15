@@ -4,7 +4,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 bash "$root/tool/secret_scan.sh"
-for dir in packages/dihuang_core packages/yueming_dihuang apps/dihuang_studio; do
+for dir in packages/dihuang_core packages/yueming_dihuang apps/dihuang_studio apps/example_host; do
   echo "== $dir"
   cd "$root/$dir"
   if [ "$dir" = packages/dihuang_core ]; then
