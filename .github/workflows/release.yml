@@ -93,6 +93,7 @@ jobs:
           if ($app.HasExited) { throw "The studio closed by itself (exit code $($app.ExitCode))" }
           $app.Refresh()
           Write-Host "The studio is open: process $($app.Id), window '$($app.MainWindowTitle)'"
+          if ($app.MainWindowTitle -ne 'YueMingDiHuang Studio') { throw "Unexpected window title: '$($app.MainWindowTitle)'" }
           Stop-Process -Id $app.Id -Force
           Start-Sleep -Seconds 2
 

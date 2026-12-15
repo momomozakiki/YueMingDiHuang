@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.momomozakiki" "\0"
-            VALUE "FileDescription", "dihuang_studio" "\0"
+            VALUE "FileDescription", "YueMingDiHuang Studio" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "dihuang_studio" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.momomozakiki. All rights reserved." "\0"
             VALUE "OriginalFilename", "dihuang_studio.exe" "\0"
-            VALUE "ProductName", "dihuang_studio" "\0"
+            VALUE "ProductName", "YueMingDiHuang Studio" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

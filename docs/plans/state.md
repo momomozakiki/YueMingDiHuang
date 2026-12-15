@@ -971,6 +971,23 @@ Proof (8a):
   asking, connections changes not reaching the canvas, block not blocking, a tool lowering the
   label, the prompt's label ignored and Stop ignored after a host node, tests failed.
 
+Proof (8b):
+
+- Installer: `apps/dihuang_studio/installer/studio.iss` (Inno Setup 6) and the Release workflow.
+  On PR 18 the workflow built the studio on Windows, made
+  `YueMingDiHuang-Studio-0.8.0-setup.exe` (about 11 MB), installed it silently for the current
+  user with no administrator, found the app, its presets and the Start menu shortcut, opened the
+  studio and found it still running after 20 seconds with its window titled
+  "YueMingDiHuang Studio", closed it, uninstalled it and found the folder gone. The installer is
+  kept as a download on each run; a `v*` tag also makes a draft release with it.
+- Not proven: clicking through the installer by hand on a real PC, and how SmartScreen treats
+  it. It is not signed, so Windows warns before it runs.
+- Guide: `docs/guides/yuemingsglang.md` (the git dependency pinned to a tag, `DihuangHost` from
+  YuemingSGLang's settings, connections and engine call, its tools as `HostNode`s with their
+  own approvals and labels, and the canvas as a new editor tab beside the chat page). Every
+  step is one the example host does and tests. Nothing was changed in YuemingSGLang.
+- Tag: `v0.8.0` on the merge of PR 18.
+
 Plan changes from 8a:
 
 - The canvas widget uses Flutter's widgets only. From Flutter 3.47, `package:flutter/material`
