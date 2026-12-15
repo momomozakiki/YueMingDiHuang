@@ -126,23 +126,43 @@ class Node {
   );
 }
 
-/// A link from an output socket to an input socket.
+/// A link from an output socket to an input socket. [via] holds reroute
+/// points the link passes through, in order from output to input.
 class Link {
-  const Link({required this.id, required this.from, required this.to});
+  const Link({
+    required this.id,
+    required this.from,
+    required this.to,
+    this.via = const [],
+  });
 
   final String id;
   final SocketRef from, to;
+  final List<CanvasPoint> via;
+
+  Link copyWith({SocketRef? from, SocketRef? to, List<CanvasPoint>? via}) =>
+      Link(
+        id: id,
+        from: from ?? this.from,
+        to: to ?? this.to,
+        via: via ?? this.via,
+      );
 
   Map<String, Object?> toJson() => {
     'id': id,
     'from': from.toJson(),
     'to': to.toJson(),
+    if (via.isNotEmpty) 'via': [for (final p in via) p.toJson()],
   };
 
   static Link fromJson(Map<String, Object?> json) => Link(
     id: _string(json, 'id'),
     from: SocketRef.fromJson(json['from']),
     to: SocketRef.fromJson(json['to']),
+    via: List.unmodifiable([
+      for (final p in (json['via'] as List? ?? const []))
+        CanvasPoint.fromJson(p),
+    ]),
   );
 }
 
@@ -181,6 +201,10 @@ class Graph {
   int get nextLinkNumber => _nextLink;
 
   String takeNodeId() => 'n${_nextNode++}';
+
+  /// The id the next new node gets, so one batch can add a node and link
+  /// it (add the node first, then the link).
+  String get nextNodeId => 'n$_nextNode';
   String takeLinkId() => 'l${_nextLink++}';
 
   /// Moves a counter past an id read from a file or restored by undo, so it

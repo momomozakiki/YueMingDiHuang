@@ -448,6 +448,16 @@ const canvasSettings = [
         'no text or controls, so big graphs stay smooth. 0 always draws '
         'full nodes.',
   ),
+  SettingDef.number(
+    'canvas.link_snap',
+    group: SettingGroup.ordinary,
+    defaultValue: 20,
+    min: 0,
+    max: 60,
+    description:
+        'A link you drag joins a fitting socket this many screen pixels '
+        'away. 0 means you drop it on the socket dot itself.',
+  ),
   SettingDef.choice(
     'canvas.drag_style',
     group: SettingGroup.ordinary,

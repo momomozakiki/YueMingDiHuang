@@ -35,8 +35,8 @@ a connection is its own node; a light process.
 | 1r | Interaction research: features from other node editors, tested | done |
 | 1b | Canvas viewport: grid, pan, zoom | done |
 | 1c | Nodes: draw, sockets, settings widgets, select, move, delete | done |
-| 1d | Links: drag to connect, type check, re-route, delete | next |
-| 1e | Add-node menu, keys, copy and paste, save and load, Settings page | queued |
+| 1d | Links: drag to connect, type check, re-route, delete | done |
+| 1e | Add-node menu, keys, copy and paste, save and load, Settings page | next |
 | 2 | Connections: DeepSeek, Ollama, SGLang | queued |
 | 3 | One agent that runs | queued |
 | 4 | Tools layer and MCP server | queued |
@@ -242,17 +242,54 @@ Plan changes from 1c:
 
 Goal: links that are easy to make and fix.
 
-- [ ] Drag from output to input or input to output with a live curved preview; click one socket
+- [x] Drag from output to input or input to output with a live curved preview; click one socket
       then another also links; snaps to a fitting socket within 20 px; sockets that can't take it fade.
-- [ ] Drop on a used input replaces its link; drag a link's input end elsewhere or into space to
+- [x] Drop on a used input replaces its link; drag a link's input end elsewhere or into space to
       move or detach it; Ctrl+drag from an output moves all its links.
-- [ ] Drop on empty canvas opens the add-node search filtered to fitting types; the picked node
+- [x] Drop on empty canvas opens the add-node search filtered to fitting types; the picked node
       appears there, already linked; Esc cancels.
-- [ ] Click a link to select it, Delete removes it; a × shows at the middle of a hovered link;
+- [x] Click a link to select it, Delete removes it; a × shows at the middle of a hovered link;
       Ctrl+right-drag across links cuts them.
-- [ ] Reroute points stored on the link (core: `Link.via`, a command to add, move and remove
+- [x] Reroute points stored on the link (core: `Link.via`, a command to add, move and remove
       points; file format keeps them): Alt+click on a link adds one, drag moves it.
-- [ ] Links coloured by socket type; widget tests for every link case.
+- [x] Links coloured by socket type; widget tests for every link case.
+
+Proof:
+
+- Core: `Link.via`, `SetLinkVia`, `AddLink(via:)`, `Graph.nextNodeId`, and
+  `packages/dihuang_core/lib/src/link_geometry.dart` (curves, sampled paths, distance, middle,
+  crossing, socket hits, which sockets a link may join, types that fit a dropped link, link and
+  cut hit tests); 16 tests in `test/link_geometry_test.dart`, including reroute points saved in
+  the file and undone, commands round-tripping as JSON, deleting a node and undoing keeping its
+  links' points, adding and linking a node as one undo step, and the snap setting.
+- Widget: `LinksPainter`, `LinkOverlayPainter`, `NodeSearch` and the link part of
+  `CanvasController` and `NodeCanvas`; 24 widget tests in `test/link_gestures_test.dart`: drag
+  output to input with one undo step and the fading count, input to output, snap at 15 px but not
+  25 px and then at 25 px with the setting at 30, wrong type refused, click then click, cancel by
+  click and Esc, the clicked link following the mouse, touch, collapsed node; replace a used
+  input, pick up and move or detach, drop back unchanged, Ctrl+drag moving all links, links
+  following a dragged node; search filtered and adding a linked node at the drop point with one
+  undo, typing and Enter from an input, click outside closing it; pick and Delete, picking a node
+  instead, the × deleting, Ctrl+right cut; reroute add, move, remove with undo, a moved link
+  keeping its points; 200 links drawn.
+- Measured (debug test run): 400 nodes and 200 links, all on screen as boxes, pan about 6 to
+  8 ms a frame; moving the mouse (which looks for the link under it) under 1 ms.
+- Looked at rendered images: links curve out of outputs and into inputs in their socket colour,
+  the picked link is gold; while dragging, non-fitting sockets darken and the target gets a ring;
+  the search opens at the drop point.
+- Studio demo graph now has two links.
+
+Plan changes from 1d:
+
+- One command, `set_link_via`, replaces a link's whole list of reroute points; adding, moving
+  and removing a point are each one such command, so each is one undo step.
+- A collapsed node's sockets can't be grabbed or dropped on (the arrow needs the room); its
+  links still draw to its title bar. Open it to link.
+- A picked-up link dropped in space is taken off; a Ctrl+drag move dropped in space changes
+  nothing; a new link dropped in space opens the search.
+- New setting `canvas.link_snap` (20 px, 0 to 60); grabbing a socket always allows 10 px.
+- The add-node search built here (`NodeSearch`) is the one 1e opens with double-click and the
+  right-click menu.
 
 ### Stage 1e: Menus, keys, files, Settings
 

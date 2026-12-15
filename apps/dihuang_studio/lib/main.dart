@@ -8,9 +8,9 @@ void main() {
   runApp(const DihuangStudio());
 }
 
-/// The studio app. Stage 1c shows a small demo graph whose nodes you can
-/// select, move, collapse, edit and delete; links, the node search, the
-/// Settings page and the dashboard arrive in later stages.
+/// The studio app. It shows a small demo graph whose nodes you can select,
+/// move, collapse, edit, delete and link; the full add-node menu, files,
+/// the Settings page and the dashboard arrive in later stages.
 class DihuangStudio extends StatefulWidget {
   const DihuangStudio({super.key});
 

@@ -39,6 +39,7 @@ void main() {
     expect(find.text('Show'), findsOneWidget);
 
     final c = tester.widget<NodeCanvas>(find.byType(NodeCanvas)).controller;
+    expect(c.editor!.graph.links, hasLength(2));
     final show = c.layouts.keys.last;
     final before = c.layouts[show]!.bounds;
     // Drag the Show node by its title bar.

@@ -75,7 +75,15 @@ sealed class GraphCommand {
       'add_link' => AddLink(
         SocketRef.fromJson(json['from']),
         SocketRef.fromJson(json['to']),
+        via: [
+          for (final p in (json['via'] as List? ?? const []))
+            CanvasPoint.fromJson(p),
+        ],
       ),
+      'set_link_via' => SetLinkVia(json['link'] as String, [
+        for (final p in (json['via'] as List? ?? const []))
+          CanvasPoint.fromJson(p),
+      ]),
       'set_setting' => SetSetting(
         json['node'] as String,
         json['key'] as String,
@@ -369,14 +377,21 @@ List<GraphProblem> checkLink(
 /// Links an output to an input. A link already in that input is replaced, as
 /// when you drop a new link on a used input; undo puts it back.
 class AddLink extends GraphCommand {
-  const AddLink(this.from, this.to);
+  const AddLink(this.from, this.to, {this.via = const []});
   final SocketRef from, to;
+
+  /// Reroute points, kept when a link is moved to another socket.
+  final List<CanvasPoint> via;
 
   @override
   String get op => 'add_link';
 
   @override
-  Map<String, Object?> argsJson() => {'from': from.toJson(), 'to': to.toJson()};
+  Map<String, Object?> argsJson() => {
+    'from': from.toJson(),
+    'to': to.toJson(),
+    if (via.isNotEmpty) 'via': [for (final p in via) p.toJson()],
+  };
 
   @override
   CommandOutcome apply(Graph graph, NodeTypeRegistry types) {
@@ -385,7 +400,12 @@ class AddLink extends GraphCommand {
     final old = graph.linkInto(to);
     if (old != null) graph.links.remove(old.id);
     final id = graph.takeLinkId();
-    graph.links[id] = Link(id: id, from: from, to: to);
+    graph.links[id] = Link(
+      id: id,
+      from: from,
+      to: to,
+      via: List.unmodifiable(via),
+    );
     return CommandOutcome.ok(
       [
         RemoveItems(links: [id]),
@@ -394,6 +414,34 @@ class AddLink extends GraphCommand {
       created: [id],
       touched: [id, if (old != null) old.id],
     );
+  }
+}
+
+/// Replaces a link's reroute points; an empty list makes it a plain curve.
+class SetLinkVia extends GraphCommand {
+  const SetLinkVia(this.link, this.via);
+  final String link;
+  final List<CanvasPoint> via;
+
+  @override
+  String get op => 'set_link_via';
+
+  @override
+  Map<String, Object?> argsJson() => {
+    'link': link,
+    'via': [for (final p in via) p.toJson()],
+  };
+
+  @override
+  CommandOutcome apply(Graph graph, NodeTypeRegistry types) {
+    final l = graph.links[link];
+    if (l == null) {
+      return CommandOutcome.refused([
+        GraphProblem('no_link', 'There is no link $link.', ids: [link]),
+      ]);
+    }
+    graph.links[link] = l.copyWith(via: List.unmodifiable(via));
+    return CommandOutcome.ok([SetLinkVia(link, l.via)], touched: [link]);
   }
 }
 

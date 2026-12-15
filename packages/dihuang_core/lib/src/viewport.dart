@@ -233,6 +233,7 @@ class CanvasPrefs {
     this.snapAlways = false,
     this.nodesWarning = 500,
     this.detailZoom = 0.5,
+    this.linkSnap = 20,
   });
 
   /// Reads the `canvas.*` settings from [store] (see `canvasSettings`).
@@ -250,6 +251,7 @@ class CanvasPrefs {
       snapAlways: store.value('canvas.snap_always') as bool,
       nodesWarning: store.value('canvas.nodes_warning') as int,
       detailZoom: (store.value('canvas.detail_zoom') as num) / 100,
+      linkSnap: (store.value('canvas.link_snap') as num).toDouble(),
     );
   }
 
@@ -265,6 +267,9 @@ class CanvasPrefs {
   /// Below this zoom nodes are drawn as plain boxes (no text or controls).
   final double detailZoom;
 
+  /// A dragged link joins a fitting socket within this many screen pixels.
+  final double linkSnap;
+
   @override
   bool operator ==(Object other) =>
       other is CanvasPrefs &&
@@ -275,7 +280,8 @@ class CanvasPrefs {
       other.dragStyle == dragStyle &&
       other.snapAlways == snapAlways &&
       other.nodesWarning == nodesWarning &&
-      other.detailZoom == detailZoom;
+      other.detailZoom == detailZoom &&
+      other.linkSnap == linkSnap;
 
   @override
   int get hashCode => Object.hash(
@@ -286,5 +292,7 @@ class CanvasPrefs {
     dragStyle,
     snapAlways,
     nodesWarning,
+    detailZoom,
+    linkSnap,
   );
 }

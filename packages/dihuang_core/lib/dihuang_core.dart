@@ -9,6 +9,7 @@ export 'src/editor.dart';
 export 'src/graph.dart';
 export 'src/graph_file.dart';
 export 'src/graph_format.dart';
+export 'src/link_geometry.dart';
 export 'src/node_layout.dart';
 export 'src/node_type.dart';
 export 'src/problem.dart';
