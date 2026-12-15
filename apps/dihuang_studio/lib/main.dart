@@ -78,6 +78,23 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   bool library = true;
 
+  /// What the Dashboard shows: fed by the edit events and the run states.
+  late final dashboard = DashboardTracker(
+    changesKept: (settings.value('dashboard.changes_kept') as num).toInt(),
+  );
+
+  /// Bumped when the Dashboard should draw again without the rest of the
+  /// studio (a run's state changed).
+  final _dashboardTick = ValueNotifier<int>(0);
+
+  DashboardSummary dashboardSummary() =>
+      dashboard.summary(doc.editor.graph, types, version: doc.editor.sequence);
+
+  bool get showDashboard => settings.value('dashboard.show') == true;
+
+  void toggleDashboard() =>
+      settings.change('dashboard.show', !showDashboard, author: Author.owner);
+
   @override
   void initState() {
     super.initState();
@@ -144,12 +161,14 @@ class DihuangStudioState extends State<DihuangStudio> {
     connections.removeListener(_connectionsChanged);
     unawaited(mcp.stop());
     canvas.dispose();
+    _dashboardTick.dispose();
     super.dispose();
   }
 
   void _watch() {
     _edits?.cancel();
-    _edits = doc.editor.events.listen((_) {
+    _edits = doc.editor.events.listen((e) {
+      dashboard.record(e);
       setState(() {});
       _scheduleAutosave();
     });
@@ -163,6 +182,9 @@ class DihuangStudioState extends State<DihuangStudio> {
       const JsonEncoder.withIndent('  ').convert(settings.stateToJson()),
     );
     if (settings.value('files.autosave') != true) _autosave?.cancel();
+    dashboard.changesKept = (settings.value('dashboard.changes_kept') as num)
+        .toInt();
+    if (mounted) setState(() {});
     unawaited(syncMcp());
   }
 
@@ -180,6 +202,7 @@ class DihuangStudioState extends State<DihuangStudio> {
       settings: settings,
       run: _runForAgent,
       readEnvironment: widget.readEnvironment,
+      dashboard: dashboardSummary,
     ),
     limits: () => McpLimits.of(settings),
     token: () => mcpToken,
@@ -383,6 +406,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     _inside?.close();
     _inside = null;
     _views.clear();
+    dashboard.clearChanges();
     setState(() {
       path = const [];
       doc = next;
@@ -591,11 +615,15 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   void _setRunState(String id, NodeRunState state) {
     allRunStates = Map.unmodifiable({...allRunStates, id: state});
+    dashboard.nodeState(id, state);
+    _dashboardTick.value++;
     _showRunStates();
   }
 
   void _clearRunStates() {
     allRunStates = const {};
+    dashboard.clearRun();
+    _dashboardTick.value++;
     canvas.clearRunStates();
   }
 
@@ -796,6 +824,7 @@ class DihuangStudioState extends State<DihuangStudio> {
             : NodeRunStatus.failed,
         text: r.report,
         message: r.message,
+        outputTokens: r.outputTokens,
       ),
     );
     setState(() {
@@ -1422,15 +1451,39 @@ class DihuangStudioState extends State<DihuangStudio> {
             Positioned(
               left: 12,
               bottom: 12,
-              child: FilledButton.tonal(
-                key: const ValueKey('studio-library-toggle'),
-                onPressed: () => setState(() => library = !library),
-                child: Text(library ? 'Hide nodes' : 'Nodes'),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  FilledButton.tonal(
+                    key: const ValueKey('studio-library-toggle'),
+                    onPressed: () => setState(() => library = !library),
+                    child: Text(library ? 'Hide nodes' : 'Nodes'),
+                  ),
+                  // Once shown, the Dashboard has its own Hide, and the
+                  // canvas keeps the room for its zoom buttons.
+                  if (!showDashboard) ...[
+                    const SizedBox(width: 8),
+                    FilledButton.tonal(
+                      key: const ValueKey('studio-dashboard-toggle'),
+                      onPressed: toggleDashboard,
+                      child: const Text('Dashboard'),
+                    ),
+                  ],
+                ],
               ),
             ),
           ],
         ),
       ),
+      if (showDashboard)
+        ValueListenableBuilder<int>(
+          valueListenable: _dashboardTick,
+          builder: (context, _, _) => DashboardPanel(
+            summary: dashboardSummary(),
+            onPick: _point,
+            onHide: toggleDashboard,
+          ),
+        ),
     ],
   );
 }

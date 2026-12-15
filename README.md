@@ -8,7 +8,7 @@ them together. Later, agents can build agents on the canvas themselves through M
 
 ## Status
 
-Stages 1 to 6 are done: you can build a graph of nodes and links in the studio app, save it,
+Stages 1 to 7 are done: you can build a graph of nodes and links in the studio app, save it,
 open it again and change every setting on the Settings page. On the Connections page you add
 DeepSeek, Ollama or SGLang from a preset, press Test to list the models and pick one; a Connection
 node on the canvas picks a connection, and one click swaps it.
@@ -36,7 +36,14 @@ inputs and outputs. Double-click it to open it; the bar at the top left (or Esc)
 out. Inside, Graph input and Graph output nodes are its sockets; rename one with its Name.
 "Unpack" puts the nodes back. Undo works the same inside and out, a run goes through Subgraphs
 as if their nodes were in place, and MCP agents and Builders can make them too. How deep they
-may go is "Sub-graph depth" in Settings. A dashboard of agents and their progress comes next.
+may go is "Sub-graph depth" in Settings.
+
+Press Dashboard under the canvas for a panel on the right: how many Agent and Builder nodes the
+file has (inside Subgraphs too, by level), how far a run or build got, each agent's tokens and
+time, and the recent changes with who made each (you, a Builder or an MCP agent by name). Click
+an agent or a change to go to it, opening its Subgraph. MCP agents read the same with the
+`get_dashboard` tool. How many changes it keeps is under Dashboard in Settings. Plugging the
+canvas into YuemingSGLang comes next.
 See [docs/plans/state.md](docs/plans/state.md) for each stage's goal and proof.
 
 ## Layout

@@ -1,6 +1,7 @@
 import 'author.dart';
 import 'commands.dart';
 import 'connection.dart';
+import 'dashboard.dart';
 import 'editor.dart';
 import 'graph.dart';
 import 'model_list.dart' show ReadEnvironment;
@@ -134,6 +135,7 @@ class CanvasTools {
     this.settings,
     this.run,
     this.readEnvironment,
+    this.dashboard,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 
@@ -152,6 +154,9 @@ class CanvasTools {
   /// For the check before a run (whether a key's variable is set).
   final ReadEnvironment? readEnvironment;
 
+  /// The Dashboard's summary now; null leaves get_dashboard out.
+  final DashboardSummary Function()? dashboard;
+
   final DateTime Function() _clock;
   final _calls = <DateTime>[];
 
@@ -160,10 +165,11 @@ class CanvasTools {
     for (final s in _specsWithPath)
       if (!readOnly || s.readOnly)
         if (s.name != 'run_graph' || run != null)
-          if (!s.name.contains('setting') ||
-              s.name == 'set_setting' ||
-              settings != null)
-            s,
+          if (s.name != 'get_dashboard' || dashboard != null)
+            if (!s.name.contains('setting') ||
+                s.name == 'set_setting' ||
+                settings != null)
+              s,
   ];
 
   /// Calls tool [name]. [readOnly] refuses every tool that changes
@@ -264,6 +270,18 @@ class CanvasTools {
         });
       case 'get_graph':
         return ToolResult.ok(_graphJson(e));
+      case 'get_dashboard':
+        final json = dashboard!().toJson();
+        final keep = args.containsKey('changes')
+            ? _number(args, 'changes').toInt()
+            : 20;
+        if (keep < 0) throw const _BadArgs('"changes" must be 0 or more');
+        final changes = json['changes']! as List;
+        return ToolResult.ok({
+          ...json,
+          'changes': changes.take(keep).toList(),
+          'changes_kept': changes.length,
+        });
       case 'check_graph':
         final plan = planRun(
           root.graph,
@@ -732,6 +750,25 @@ final _specs = <ToolSpec>[
         'The open graph: nodes with their settings and positions, links '
         '(from [node, output] to [node, input]) and groups.',
     inputSchema: _object({}),
+    readOnly: true,
+  ),
+  ToolSpec(
+    name: 'get_dashboard',
+    title: 'Read the dashboard',
+    description:
+        'A short summary of the whole file, inside subgraphs too: how many '
+        'Agent and Builder nodes there are and at which level, how far the '
+        'current or last run or build got (nodes waiting, running, done, '
+        'failed, skipped, stopped; output tokens), each agent\'s state, '
+        'tokens and seconds, and recent changes with who made each, newest '
+        'first. Use it to check progress without reading the whole graph.',
+    inputSchema: _object({
+      'changes': {
+        'type': 'integer',
+        'minimum': 0,
+        'description': 'How many recent changes to return (default 20).',
+      },
+    }),
     readOnly: true,
   ),
   ToolSpec(

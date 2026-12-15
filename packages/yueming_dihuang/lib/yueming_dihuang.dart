@@ -6,6 +6,7 @@ library;
 
 export 'src/canvas_controller.dart';
 export 'src/canvas_theme.dart';
+export 'src/dashboard_panel.dart';
 export 'src/grid_painter.dart';
 export 'src/groups_painter.dart';
 export 'src/links_painter.dart';

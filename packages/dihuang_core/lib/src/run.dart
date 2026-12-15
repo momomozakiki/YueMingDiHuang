@@ -235,11 +235,15 @@ class NodeRunState {
     this.text = '',
     this.thinking = '',
     this.message = '',
+    this.outputTokens,
   });
 
   final NodeRunStatus status;
   final String text;
   final String thinking;
+
+  /// Tokens an agent wrote, once it is done and its server said.
+  final int? outputTokens;
 
   /// A plain sentence: a problem, a retry, or a note such as "stopped at the
   /// output token limit".
@@ -486,6 +490,7 @@ Future<RunResult> runGraph({
             NodeRunStatus.done,
             text: r.content,
             thinking: r.thinking,
+            outputTokens: out,
             message: r.hitLimit
                 ? 'Stopped at the output token limit '
                       '(${limits.maxOutputTokens}). You can raise "Max output '
