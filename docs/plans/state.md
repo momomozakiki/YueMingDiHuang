@@ -42,8 +42,8 @@ a connection is its own node; a light process.
 | 2b | Connections in the studio: page, node, one-pick swap | done |
 | 3a | Run core: chat call, run engine, asking first, run settings | done |
 | 3b | Runs in the studio: Prompt, Agent and Output nodes, Run and Stop | done |
-| 4 | Tools layer and MCP server | next |
-| 5 | Builder agent node | queued |
+| 4 | Tools layer and MCP server | done |
+| 5 | Builder agent node | next |
 | 6 | Canvas inside a canvas | queued |
 | 7 | Dashboard | queued |
 | 8 | Plug into YuemingSGLang | queued |
@@ -627,21 +627,91 @@ on DeepSeek after the owner's yes.
 Goal: an agent outside the studio, such as Claude Code, builds a small graph on the open canvas
 through MCP, and the owner sees it happen and can undo it.
 
-- [ ] Tools layer in dihuang_core: list node types, read the graph, add and remove nodes, link
+- [x] Tools layer in dihuang_core: list node types, read the graph, add and remove nodes, link
       and unlink, set a setting, move nodes, check the graph before a run. Each tool has a name,
       a plain description and a JSON schema, and calls the same graph commands as the canvas.
-- [ ] One tool call is one undo step, made with an MCP author, so the change log and undo know
+- [x] One tool call is one undo step, made with an MCP author, so the change log and undo know
       who made it. A bad call changes nothing and says why in one sentence.
-- [ ] Agents never see keys: connection tools give names and ids only; settings go through the
+- [x] Agents never see keys: connection tools give names and ids only; settings go through the
       settings store, so an agent can make a safety setting stricter but only propose a looser one.
-- [ ] MCP server in the studio: off by default (a setting), listens only on this PC, needs a
+- [x] MCP server in the studio: off by default (a setting), listens only on this PC, needs a
       token the studio shows; the MCP package is checked (licence, spec, a real client) before
       it is used, with a fallback ready.
-- [ ] The canvas shows changes from MCP as they happen, and the owner can undo them; a run
+- [x] The canvas shows changes from MCP as they happen, and the owner can undo them; a run
       started through MCP still asks the owner in the studio first.
 
-### Stages 5 to 9
+Proof:
 
-Builder agent node (5), canvas inside a canvas (6), dashboard (7), plug into YuemingSGLang (8)
+- Package: `mcp_dart` 2.4.5 (MIT, LICENSE file read; Streamable HTTP, protocol 2026-07-28 and
+  older). Fallback: `dart_mcp` 0.5.2 (BSD-3, from the Dart team). Checked with two clients:
+  `mcp_dart`'s own, in the tests, and the official MCP TypeScript SDK 1.32.2, by hand against a
+  headless copy of the server: it listed the tools, built a Prompt into Output graph in one
+  `edit_graph` call (one undo step named after it), read it back with `get_graph`, and a wrong
+  token was refused.
+- Core: `CanvasTools` in `tools.dart` with 14 tools: `list_node_types`, `list_connections`,
+  `get_graph`, `check_graph`, `add_node`, `add_link`, `set_setting`, `set_title`,
+  `move_nodes`, `remove`, `edit_graph` (several edits as one undo step; a node made earlier in
+  the batch is named `@1`, `@2`, ...), `run_graph`, `get_settings`, `change_setting`. Four MCP
+  settings (`mcp.enabled`, `mcp.access`, `mcp.requests_per_minute`, `mcp.port`). 23 new
+  tests (212 core tests in all): the starter graph built from empty in one call and undone in
+  one step; `@k` counts from the next free id and is never swapped into setting text; a bad
+  batch changes nothing, sends no event and takes no ids; bad arguments of 11 kinds say why;
+  no key, key name or address in `list_connections`; `check_graph` names a missing key
+  variable; a looser safety value becomes a proposal and no tool approves; read-only refuses
+  edits; the per-minute cap.
+- Studio: `StudioMcpServer` on 127.0.0.1 with the token checked in constant time and other
+  Host names refused. 11 server tests with a real client over HTTP (it builds the starter
+  graph, refused edits come back as errors, a wrong or missing token and a strange Host are
+  turned away, nothing outside this PC can connect, a new token locks out the old one,
+  read-only hides the edit tools, the cap holds over MCP, Stop closes the port). 5 studio
+  tests: MCP is off and makes no token until the owner turns it on; an agent's edit shows on
+  the canvas at once, marks the file changed, shows "MCP · 1" and is undone by the owner; the
+  token is kept between starts and New token replaces it; an agent turning MCP on only makes
+  a proposal; a run an agent asks for opens "Run this graph?", a no sends nothing and a yes
+  runs and gives back each Output node's text. 54 studio tests in all.
+- Checked that the checks work: with placeholders counted wrong, with read-only skipped and
+  with a key name added to `list_connections`, the core tests failed; with the server on
+  0.0.0.0 the "this PC only" test failed; with the token not checked, the token tests failed.
+- Looked at pictures of the top bar with MCP on, the Connect an agent dialog and the run
+  question (made narrower after the first picture).
+
+Plan changes from 4:
+
+- The token is kept in the studio's own folder (`mcp_token.txt`), so Claude Code is set up
+  once; New token replaces it. A per-start token would have meant setting it up every time.
+- An agent's run waits for the owner, then gives back the outcome and each Output node's text.
+- MCP has a top bar button when on, with the address, the Claude Code command (Copy) and who
+  is connected.
+- Moved to stage 5, where a model first calls tools inside a run: tool calls in a reply and
+  the data label check on text that tools bring in.
+
+Not proven here, for the owner to try on Windows: Claude Code itself connecting with the
+command from the dialog (`claude mcp add ...`) and building on the open canvas.
+
+### Stage 5: Builder agent node
+
+Goal: a Builder node, given a request in plain words and a connection, builds or changes the
+graph with the same tools as MCP, and the owner looks at the plan before anything changes.
+
+- [ ] Tool calls in the chat core: tool definitions are sent in the OpenAI-style `tools` field
+      and `tool_calls` in a streamed reply are read, checked against each engine's real format
+      (DeepSeek, Ollama, SGLang) from their docs or recorded streams, not guessed.
+- [ ] A Builder node (request in, connection in, report out) runs a tool loop: the model calls
+      the canvas tools as `Author.builder(<node id>)`, with a cap on rounds; it reads the graph
+      freely but its edits are gathered as a plan.
+- [ ] The plan shows on the canvas before it is applied (a list of what it adds, links, changes
+      and removes); Apply makes it one undo step, Discard drops it. "Builder applies its plan"
+      can be loosened to apply within the caps, only by the owner.
+- [ ] Caps from Settings hold: agent nodes and nodes of any kind per build, agent nodes per
+      graph; builders that make builders are off; a builder may not start runs unless the owner
+      turns that on. Going over a cap stops the build and says which cap.
+- [ ] Text that tools bring into a run is checked against the connection's data label before it
+      is sent; a stricter label stops or asks, as the connection says.
+- [ ] Tested with a fake chat server that plays scripted tool calls (including bad ones and an
+      endless loop), so nothing paid is called; the owner can try it on Qwen locally.
+
+### Stages 6 to 9
+
+Canvas inside a canvas (6), dashboard (7), plug into YuemingSGLang (8)
 and multi-agent runs (9). Their goals are written in full when the stage before is done, using
 what the earlier stages taught.

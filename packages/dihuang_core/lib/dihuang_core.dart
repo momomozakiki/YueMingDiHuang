@@ -20,4 +20,5 @@ export 'src/node_type.dart';
 export 'src/problem.dart';
 export 'src/run.dart';
 export 'src/settings.dart';
+export 'src/tools.dart';
 export 'src/viewport.dart';

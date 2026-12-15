@@ -17,6 +17,11 @@ abstract class StudioStorage {
   /// The connection library: in the studio's own folder, never in a graph.
   Future<String?> readConnections();
   Future<void> writeConnections(String text);
+
+  /// The MCP token: in the studio's own folder, so an agent set up once
+  /// keeps working. A new token replaces it.
+  Future<String?> readMcpToken();
+  Future<void> writeMcpToken(String token);
 }
 
 /// Asks the user which file to open or where to save.
@@ -80,6 +85,13 @@ class DiskStorage implements StudioStorage {
       _write(_own('connections.json'), text);
 
   @override
+  Future<String?> readMcpToken() async =>
+      (await _read(_own('mcp_token.txt')))?.trim();
+  @override
+  Future<void> writeMcpToken(String token) =>
+      _write(_own('mcp_token.txt'), token);
+
+  @override
   Future<String> readFile(String path) => File(path).readAsString();
   @override
   Future<void> writeFile(String path, String text) => _write(File(path), text);
@@ -112,7 +124,7 @@ class SystemFilePicker implements FilePicker {
 
 /// Everything in memory, for tests.
 class MemoryStorage implements StudioStorage {
-  String? settings, recovery, connections;
+  String? settings, recovery, connections, mcpToken;
   final files = <String, String>{};
   int recoveryWrites = 0;
 
@@ -134,6 +146,10 @@ class MemoryStorage implements StudioStorage {
   Future<String?> readConnections() async => connections;
   @override
   Future<void> writeConnections(String text) async => connections = text;
+  @override
+  Future<String?> readMcpToken() async => mcpToken;
+  @override
+  Future<void> writeMcpToken(String token) async => mcpToken = token;
   @override
   Future<String> readFile(String path) async =>
       files[path] ?? (throw FileSystemException('No such file', path));

@@ -16,6 +16,7 @@ dependencies:
   yueming_dihuang:
     path: ../../packages/yueming_dihuang
   file_selector: ^1.1.0
+  mcp_dart: 2.4.5
 
 dev_dependencies:
   flutter_test:

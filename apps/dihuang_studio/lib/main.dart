@@ -9,6 +9,7 @@ import 'package:yueming_dihuang/yueming_dihuang.dart';
 
 import 'connections_page.dart';
 import 'demo.dart';
+import 'mcp_server.dart';
 import 'presets.dart';
 import 'settings_page.dart';
 import 'starter.dart';
@@ -30,6 +31,7 @@ class DihuangStudio extends StatefulWidget {
     this.lister = defaultLister,
     this.chat = streamChat,
     this.readEnvironment,
+    this.mcpPort,
   });
 
   /// Where settings and the recovery copy live; null keeps them in memory.
@@ -45,6 +47,9 @@ class DihuangStudio extends StatefulWidget {
   /// Reads environment variables (API keys) at run time; null reads the
   /// real ones.
   final ReadEnvironment? readEnvironment;
+
+  /// The MCP port to use in place of the setting; tests pass 0.
+  final int? mcpPort;
 
   @override
   State<DihuangStudio> createState() => DihuangStudioState();
@@ -113,6 +118,9 @@ class DihuangStudioState extends State<DihuangStudio> {
         // the next change.
       }
     }
+    mcpToken = await storage.readMcpToken() ?? '';
+    _settingsLoaded = true;
+    await syncMcp();
     final r = readRecovery(await storage.readRecovery(), types);
     if (mounted && r != null) setState(() => recovery = r);
     if (mounted && _connectionProblems.isNotEmpty) {
@@ -134,6 +142,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     _autosave?.cancel();
     settings.removeListener(_settingsChanged);
     connections.removeListener(_connectionsChanged);
+    unawaited(mcp.stop());
     canvas.dispose();
     super.dispose();
   }
@@ -154,6 +163,117 @@ class DihuangStudioState extends State<DihuangStudio> {
       const JsonEncoder.withIndent('  ').convert(settings.stateToJson()),
     );
     if (settings.value('files.autosave') != true) _autosave?.cancel();
+    unawaited(syncMcp());
+  }
+
+  // ---- MCP ------------------------------------------------------------------
+
+  /// The token agents need; made when the server first starts.
+  String mcpToken = '';
+  bool _settingsLoaded = false;
+  Future<void> _mcpSync = Future.value();
+
+  late final mcp = StudioMcpServer(
+    tools: CanvasTools(
+      editor: () => doc.editor,
+      connections: () => connections.all,
+      settings: settings,
+      run: _runForAgent,
+      readEnvironment: widget.readEnvironment,
+    ),
+    limits: () => McpLimits.of(settings),
+    token: () => mcpToken,
+    onChange: () {
+      if (mounted) setState(() {});
+    },
+  );
+
+  int get _mcpPort => widget.mcpPort ?? McpLimits.of(settings).port;
+
+  /// Starts or stops the MCP server to match Settings. Calls queue, so a
+  /// quick on-off-on ends as on.
+  Future<void> syncMcp() => _mcpSync = _mcpSync.then((_) async {
+    if (!_settingsLoaded || !mounted) return;
+    final on = McpLimits.of(settings).enabled;
+    if (mcp.running &&
+        (!on || (widget.mcpPort == null && mcp.port != _mcpPort))) {
+      await mcp.stop();
+    }
+    if (on && !mcp.running) {
+      if (mcpToken.isEmpty) await _newToken();
+      await mcp.start(_mcpPort);
+    }
+    if (!on) mcp.error = null;
+    if (mounted) setState(() {});
+  });
+
+  Future<void> _newToken() async {
+    mcpToken = newMcpToken();
+    await storage.writeMcpToken(mcpToken);
+  }
+
+  /// A new token: agents set up with the old one can no longer connect.
+  Future<void> newMcpTokenNow() async {
+    await _newToken();
+    if (mounted) setState(() {});
+  }
+
+  /// An agent asks to run the graph: only the owner's yes here starts it,
+  /// and the usual cost and data questions still follow.
+  Future<Map<String, Object?>> _runForAgent(Author author) async {
+    if (running) {
+      return {'outcome': 'busy', 'message': 'A run is going already.'};
+    }
+    final yes = await showDialog<bool>(
+      context: _dialogs,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        key: const ValueKey('mcp-run-dialog'),
+        title: const Text('Run this graph?'),
+        content: SizedBox(
+          width: 440,
+          child: Text(
+            '${author.name.isEmpty ? 'An agent' : author.name} asks to run the '
+            'graph open now. If it uses a paid service or sends text off this '
+            'PC, you will be asked about that too.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('mcp-run-no'),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text("Don't run"),
+          ),
+          FilledButton(
+            key: const ValueKey('mcp-run-yes'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Run'),
+          ),
+        ],
+      ),
+    );
+    if (yes != true) {
+      return {
+        'outcome': 'declined',
+        'message': 'The owner said no to this run.',
+      };
+    }
+    final r = await run();
+    if (r == null) {
+      return {'outcome': 'busy', 'message': 'A run is going already.'};
+    }
+    return {
+      'outcome': r.outcome.name,
+      if (r.message.isNotEmpty) 'message': r.message,
+      if (r.problems.isNotEmpty)
+        'problems': [for (final p in r.problems) p.toJson()],
+      'outputs': {
+        for (final n in doc.editor.graph.nodesInOrder)
+          if (n.typeId == outputNodeTypeId)
+            n.id: canvas.runStates[n.id]?.text ?? '',
+      },
+      'output_tokens': ?r.outputTokens,
+    };
   }
 
   // ---- connections ------------------------------------------------------
@@ -405,8 +525,8 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   /// Runs the graph: nodes feeding an Output node, in order. Asks first
   /// when a connection may cost money or sends text off this PC.
-  Future<void> run() async {
-    if (running) return;
+  Future<RunResult?> run() async {
+    if (running) return null;
     // A setting being typed (such as the prompt) is kept when its box
     // loses focus: let that happen first, so the run sends what is shown.
     final typing = FocusManager.instance.primaryFocus;
@@ -414,7 +534,7 @@ class DihuangStudioState extends State<DihuangStudio> {
         null) {
       typing!.unfocus();
       await Future<void>.microtask(() {});
-      if (running) return;
+      if (running) return null;
     }
     final stop = StopSignal();
     final generation = ++_runGeneration;
@@ -444,11 +564,12 @@ class DihuangStudioState extends State<DihuangStudio> {
     } on Object catch (e) {
       r = RunResult(RunOutcome.failed, message: 'The run broke: $e');
     }
-    if (!mounted || generation != _runGeneration) return;
+    if (!mounted || generation != _runGeneration) return r;
     setState(() {
       _stop = null;
       lastRun = r;
     });
+    return r;
   }
 
   /// Stops the run: a reply streaming in stops where it is.
@@ -582,6 +703,7 @@ class DihuangStudioState extends State<DihuangStudio> {
             _action('studio-stop', 'Stop', '', stopRun)
           else
             _action('studio-run', 'Run', 'Ctrl+Enter', run),
+          if (McpLimits.of(settings).enabled) _mcpButton(),
           _action('studio-connections', 'Connections', '', openConnections),
           _action('studio-settings', 'Settings', '', openSettings),
           const SizedBox(width: 8),
@@ -599,6 +721,110 @@ class DihuangStudioState extends State<DihuangStudio> {
           child: Text(label),
         ),
       );
+
+  Widget _mcpButton() {
+    final ok = mcp.running;
+    final n = mcp.clients.length;
+    return Tooltip(
+      message: ok
+          ? 'MCP server on this PC, port ${mcp.port}'
+          : (mcp.error ?? 'MCP server starting'),
+      child: TextButton.icon(
+        key: const ValueKey('studio-mcp'),
+        onPressed: openMcp,
+        icon: Icon(
+          ok ? Icons.hub : Icons.error_outline,
+          size: 16,
+          color: ok ? const Color(0xFF7FC48A) : const Color(0xFFE07A6E),
+        ),
+        label: Text(n == 0 ? 'MCP' : 'MCP · $n'),
+      ),
+    );
+  }
+
+  /// How to connect an agent: the address, the token, the command for
+  /// Claude Code, and who is connected.
+  Future<void> openMcp() => showDialog<void>(
+    context: _dialogs,
+    builder: (context) => StatefulBuilder(
+      builder: (context, redraw) {
+        final command = mcp.running
+            ? claudeCodeCommand(mcp.port!, mcpToken)
+            : '';
+        return AlertDialog(
+          key: const ValueKey('mcp-dialog'),
+          title: const Text('Connect an agent'),
+          content: SizedBox(
+            width: 520,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!mcp.running)
+                  Text(
+                    mcp.error ?? 'The MCP server is starting.',
+                    key: const ValueKey('mcp-error'),
+                  )
+                else ...[
+                  Text(
+                    'Agents on this PC can use the canvas at '
+                    'http://127.0.0.1:${mcp.port}/mcp with this token. '
+                    'Their edits show here and you can undo them.',
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('For Claude Code, run this once in a terminal:'),
+                  const SizedBox(height: 4),
+                  SelectableText(
+                    command,
+                    key: const ValueKey('mcp-command'),
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    mcp.clients.isEmpty
+                        ? 'No agent has connected yet.'
+                        : 'Connected: ${mcp.clients.join(', ')}',
+                    key: const ValueKey('mcp-clients'),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Keep the token to yourself: anyone with it can edit '
+                    'your graph. A new token locks out the old one.',
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            if (mcp.running) ...[
+              TextButton(
+                key: const ValueKey('mcp-new-token'),
+                onPressed: () async {
+                  await newMcpTokenNow();
+                  redraw(() {});
+                },
+                child: const Text('New token'),
+              ),
+              TextButton(
+                key: const ValueKey('mcp-copy'),
+                onPressed: () =>
+                    Clipboard.setData(ClipboardData(text: command)),
+                child: const Text('Copy command'),
+              ),
+            ],
+            FilledButton(
+              key: const ValueKey('mcp-close'),
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
 
   Widget _recoveryBar(BuildContext context) {
     final r = recovery!;
