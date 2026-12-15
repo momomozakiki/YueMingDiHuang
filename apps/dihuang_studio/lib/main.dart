@@ -63,11 +63,50 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   /// The bundled connection presets, offered by Add on the Connections page.
   List<Connection> presets = const [];
-  late GraphDocument doc = GraphDocument(_starter(''));
-  late final canvas = CanvasController(
-    prefs: CanvasPrefs.fromStore(settings),
-    editor: doc.editor,
+
+  /// The canvas as a whole: the graph open now, runs, builds, subgraphs
+  /// and the Dashboard. The studio adds files, pages and MCP around it.
+  late final workspace = WorkspaceController(
+    DihuangHost(
+      settings: settings,
+      connections: connections,
+      approve: _approve,
+      askAgentRun: _askAgentRun,
+      chat: widget.chat,
+      readEnvironment: widget.readEnvironment,
+    ),
+    types: types,
+    graph: GraphEditor(
+      starterEditor(types).graph,
+      types,
+      historyLimit: (settings.value('editor.undo_steps') as num).toInt(),
+    ),
   );
+
+  GraphDocument get doc => workspace.doc;
+  CanvasController get canvas => workspace.canvas;
+  List<String> get path => workspace.path;
+  GraphEditor get here => workspace.here;
+  bool get running => workspace.running;
+  RunResult? get lastRun => workspace.lastRun;
+  String? get building => workspace.building;
+  BuildResult? get lastBuild => workspace.lastBuild;
+  Map<String, NodeRunState> get allRunStates => workspace.allRunStates;
+  RunApprovals get approvals => workspace.approvals;
+  Future<RunResult?> run() => workspace.run();
+  void stopRun() => workspace.stopRun();
+  Future<BuildResult?> runBuilder([String? id]) => workspace.runBuilder(id);
+  void stopBuild() => workspace.stopBuild();
+  String? builderToUse() => workspace.builderToUse();
+  void applyPlan() => workspace.applyPlan();
+  void discardPlan() => workspace.discardPlan();
+  void openSubgraph(String id) => workspace.openSubgraph(id);
+  void leaveSubgraph() => workspace.leaveSubgraph();
+  void openPath(List<String> to) => workspace.openPath(to);
+  DashboardSummary dashboardSummary() => workspace.dashboardSummary();
+  bool get showDashboard => workspace.showDashboard;
+  void toggleDashboard() => workspace.toggleDashboard();
+
   final _navigator = GlobalKey<NavigatorState>();
   late final AppLifecycleListener _life;
   StreamSubscription<GraphEvent>? _edits;
@@ -76,29 +115,11 @@ class DihuangStudioState extends State<DihuangStudio> {
   /// A recovery copy found at start, waiting for "Bring back" or "Discard".
   Recovery? recovery;
 
-  bool library = true;
-
-  /// What the Dashboard shows: fed by the edit events and the run states.
-  late final dashboard = DashboardTracker(
-    changesKept: (settings.value('dashboard.changes_kept') as num).toInt(),
-  );
-
-  /// Bumped when the Dashboard should draw again without the rest of the
-  /// studio (a run's state changed).
-  final _dashboardTick = ValueNotifier<int>(0);
-
-  DashboardSummary dashboardSummary() =>
-      dashboard.summary(doc.editor.graph, types, version: doc.editor.sequence);
-
-  bool get showDashboard => settings.value('dashboard.show') == true;
-
-  void toggleDashboard() =>
-      settings.change('dashboard.show', !showDashboard, author: Author.owner);
-
   @override
   void initState() {
     super.initState();
-    _watch();
+    workspace.addListener(_workspaceChanged);
+    _edits = workspace.changes.listen((_) => _scheduleAutosave());
     settings.addListener(_settingsChanged);
     connections.addListener(_connectionsChanged);
     _life = AppLifecycleListener(onExitRequested: _exitRequested);
@@ -118,7 +139,6 @@ class DihuangStudioState extends State<DihuangStudio> {
       } finally {
         _loadingConnections = false;
       }
-      _showConnections();
       // The starter graph was made before the connections were read: pick
       // the first one in it, if it is still untouched.
       final first = connections.all.firstOrNull;
@@ -160,30 +180,20 @@ class DihuangStudioState extends State<DihuangStudio> {
     settings.removeListener(_settingsChanged);
     connections.removeListener(_connectionsChanged);
     unawaited(mcp.stop());
-    canvas.dispose();
-    _dashboardTick.dispose();
+    workspace.removeListener(_workspaceChanged);
+    workspace.dispose();
     super.dispose();
   }
 
-  void _watch() {
-    _edits?.cancel();
-    _edits = doc.editor.events.listen((e) {
-      dashboard.record(e);
-      setState(() {});
-      _scheduleAutosave();
-    });
+  void _workspaceChanged() {
+    if (mounted) setState(() {});
   }
 
   void _settingsChanged() {
-    canvas.prefs = CanvasPrefs.fromStore(settings);
-    doc.editor.historyLimit = (settings.value('editor.undo_steps') as num)
-        .toInt();
     storage.writeSettings(
       const JsonEncoder.withIndent('  ').convert(settings.stateToJson()),
     );
     if (settings.value('files.autosave') != true) _autosave?.cancel();
-    dashboard.changesKept = (settings.value('dashboard.changes_kept') as num)
-        .toInt();
     if (mounted) setState(() {});
     unawaited(syncMcp());
   }
@@ -196,14 +206,7 @@ class DihuangStudioState extends State<DihuangStudio> {
   Future<void> _mcpSync = Future.value();
 
   late final mcp = StudioMcpServer(
-    tools: CanvasTools(
-      editor: () => doc.editor,
-      connections: () => connections.all,
-      settings: settings,
-      run: _runForAgent,
-      readEnvironment: widget.readEnvironment,
-      dashboard: dashboardSummary,
-    ),
+    tools: workspace.tools(),
     limits: () => McpLimits.of(settings),
     token: () => mcpToken,
     onChange: () {
@@ -243,10 +246,7 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   /// An agent asks to run the graph: only the owner's yes here starts it,
   /// and the usual cost and data questions still follow.
-  Future<Map<String, Object?>> _runForAgent(Author author) async {
-    if (running) {
-      return {'outcome': 'busy', 'message': 'A run is going already.'};
-    }
+  Future<bool> _askAgentRun(Author author) async {
     final yes = await showDialog<bool>(
       context: _dialogs,
       barrierDismissible: false,
@@ -275,28 +275,7 @@ class DihuangStudioState extends State<DihuangStudio> {
         ],
       ),
     );
-    if (yes != true) {
-      return {
-        'outcome': 'declined',
-        'message': 'The owner said no to this run.',
-      };
-    }
-    final r = await run();
-    if (r == null) {
-      return {'outcome': 'busy', 'message': 'A run is going already.'};
-    }
-    return {
-      'outcome': r.outcome.name,
-      if (r.message.isNotEmpty) 'message': r.message,
-      if (r.problems.isNotEmpty)
-        'problems': [for (final p in r.problems) p.toJson()],
-      'outputs': {
-        for (final n in doc.editor.graph.nodesInOrder)
-          if (n.typeId == outputNodeTypeId)
-            n.id: allRunStates[n.id]?.text ?? '',
-      },
-      'output_tokens': ?r.outputTokens,
-    };
+    return yes == true;
   }
 
   // ---- connections ------------------------------------------------------
@@ -308,25 +287,10 @@ class DihuangStudioState extends State<DihuangStudio> {
   List<GraphProblem> get connectionProblems => _connectionProblems;
 
   void _connectionsChanged() {
-    _showConnections();
     if (_loadingConnections) return;
     storage.writeConnections(
       const JsonEncoder.withIndent('  ').convert(connections.toJson()),
     );
-  }
-
-  void _showConnections() {
-    canvas.connectionOptions = [
-      for (final c in connections.all)
-        ConnectionOption(
-          c.id,
-          c.name,
-          detail: [
-            c.model.isEmpty ? 'no model picked' : c.model,
-            c.baseUrl,
-          ].join(' · '),
-        ),
-    ];
   }
 
   void openConnections() => _navigator.currentState!.push(
@@ -373,11 +337,7 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   // ---- files --------------------------------------------------------------
 
-  GraphEditor _editorFor(Graph g) => GraphEditor(
-    g,
-    types,
-    historyLimit: (settings.value('editor.undo_steps') as num).toInt(),
-  );
+  GraphEditor _editorFor(Graph g) => workspace.editorFor(g);
 
   /// A fresh starter graph, with no undo step for making it.
   GraphEditor _starter(String connection) =>
@@ -395,29 +355,8 @@ class DihuangStudioState extends State<DihuangStudio> {
   }
 
   void _use(GraphDocument next) {
-    // A run of the old graph stops; its marks would sit on the wrong nodes.
-    _stop?.stop();
-    _buildStop?.stop();
-    _runGeneration++;
-    _buildGeneration++;
-    _clearRunStates();
-    _insideEvents?.cancel();
-    _insideEvents = null;
-    _inside?.close();
-    _inside = null;
-    _views.clear();
-    dashboard.clearChanges();
-    setState(() {
-      path = const [];
-      doc = next;
-      _stop = null;
-      lastRun = null;
-      _buildStop = null;
-      building = null;
-      lastBuild = null;
-    });
-    canvas.attach(next.editor);
-    _watch();
+    workspace.use(next);
+    if (mounted) setState(() {});
   }
 
   BuildContext get _dialogs => _navigator.currentContext!;
@@ -543,341 +482,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     MaterialPageRoute<void>(builder: (_) => SettingsPage(store: settings)),
   );
 
-  // ---- runs ---------------------------------------------------------------
-
-  /// What the owner said yes to while the app is open; nothing is saved.
-  final approvals = RunApprovals();
-
-  // ---- subgraphs ------------------------------------------------------------
-
-  /// The Subgraph nodes open, from the top: empty for the main graph.
-  List<String> path = const [];
-  SubgraphEditor? _inside;
-  StreamSubscription<GraphEvent>? _insideEvents;
-
-  /// Where the view was on each level, so going back shows the same place.
-  final _views = <String, CanvasViewport>{};
-
-  /// The editor of the level on show: the main graph, or a subgraph.
-  GraphEditor get here => _inside ?? doc.editor;
-
-  String get _prefix => path.isEmpty ? '' : '${path.join('/')}/';
-
-  /// Opens Subgraph node [id] of the level on show.
-  void openSubgraph(String id) => openPath([...path, id]);
-
-  /// Goes one level out; does nothing on the main graph.
-  void leaveSubgraph() {
-    if (path.isNotEmpty) openPath(path.sublist(0, path.length - 1));
-  }
-
-  /// Shows the level [to] leads to ([] is the main graph). A path that no
-  /// longer leads to a Subgraph shows the deepest level that still does.
-  void openPath(List<String> to) {
-    var target = List<String>.of(to);
-    while (target.isNotEmpty) {
-      final e = SubgraphEditor(doc.editor, target);
-      if (e.open) {
-        e.close();
-        break;
-      }
-      e.close();
-      target = target.sublist(0, target.length - 1);
-    }
-    _views[path.join('/')] = canvas.viewport;
-    _insideEvents?.cancel();
-    _insideEvents = null;
-    _inside?.close();
-    _inside = target.isEmpty ? null : SubgraphEditor(doc.editor, target);
-    final inside = _inside;
-    if (inside != null) {
-      _insideEvents = inside.events.listen((_) {
-        // Undo or a change elsewhere took this subgraph away: go out.
-        if (!inside.open) scheduleMicrotask(() => openPath(path));
-      });
-    }
-    setState(() => path = List.unmodifiable(target));
-    canvas.attach(here);
-    final saved = _views[path.join('/')];
-    if (saved != null) {
-      canvas.viewport = saved;
-    } else if (path.isNotEmpty) {
-      canvas.fit();
-    }
-    _showRunStates();
-  }
-
-  // ---- run states by level ---------------------------------------------------
-
-  /// Every node's state in the current or last run, by its id in the whole
-  /// file ("n5/n2" for n2 inside Subgraph n5).
-  Map<String, NodeRunState> allRunStates = const {};
-
-  void _setRunState(String id, NodeRunState state) {
-    allRunStates = Map.unmodifiable({...allRunStates, id: state});
-    dashboard.nodeState(id, state);
-    _dashboardTick.value++;
-    _showRunStates();
-  }
-
-  void _clearRunStates() {
-    allRunStates = const {};
-    dashboard.clearRun();
-    _dashboardTick.value++;
-    canvas.clearRunStates();
-  }
-
-  /// Gives the canvas the states of the level on show. A Subgraph node
-  /// shows how far the nodes inside it got.
-  void _showRunStates() {
-    final shown = <String, NodeRunState>{};
-    final inside = <String, List<NodeRunState>>{};
-    for (final e in allRunStates.entries) {
-      if (!e.key.startsWith(_prefix)) continue;
-      final rest = e.key.substring(_prefix.length);
-      final slash = rest.indexOf('/');
-      if (slash < 0) {
-        shown[rest] = e.value;
-      } else {
-        (inside[rest.substring(0, slash)] ??= []).add(e.value);
-      }
-    }
-    for (final e in inside.entries) {
-      shown[e.key] ??= _summary(e.value);
-    }
-    canvas.replaceRunStates(shown);
-  }
-
-  static NodeRunState _summary(List<NodeRunState> states) {
-    int count(NodeRunStatus s) => states.where((v) => v.status == s).length;
-    final done = count(NodeRunStatus.done);
-    final status = count(NodeRunStatus.running) > 0
-        ? NodeRunStatus.running
-        : count(NodeRunStatus.failed) > 0
-        ? NodeRunStatus.failed
-        : count(NodeRunStatus.stopped) > 0
-        ? NodeRunStatus.stopped
-        : count(NodeRunStatus.waiting) > 0
-        ? NodeRunStatus.waiting
-        : done == states.length
-        ? NodeRunStatus.done
-        : NodeRunStatus.skipped;
-    return NodeRunState(
-      status,
-      message: 'Inside: $done of ${states.length} done.',
-    );
-  }
-
-  /// Set while a run goes; Stop calls it.
-  StopSignal? _stop;
-  bool get running => _stop != null;
-
-  /// How the last run ended; null before the first run or once closed.
-  RunResult? lastRun;
-
-  /// Changes when the graph is swapped, so an old run's news is dropped.
-  int _runGeneration = 0;
-
-  /// Runs the graph: nodes feeding an Output node, in order. Asks first
-  /// when a connection may cost money or sends text off this PC.
-  Future<RunResult?> run() async {
-    if (running) return null;
-    // A setting being typed (such as the prompt) is kept when its box
-    // loses focus: let that happen first, so the run sends what is shown.
-    final typing = FocusManager.instance.primaryFocus;
-    if (typing?.context?.findAncestorWidgetOfExactType<EditableText>() !=
-        null) {
-      typing!.unfocus();
-      await Future<void>.microtask(() {});
-      if (running) return null;
-    }
-    final stop = StopSignal();
-    final generation = ++_runGeneration;
-    _clearRunStates();
-    setState(() {
-      _stop = stop;
-      lastRun = null;
-    });
-    RunResult r;
-    try {
-      r = await runGraph(
-        graph: doc.editor.graph,
-        types: types,
-        connectionById: connections.byId,
-        approvals: approvals,
-        approve: _approve,
-        limits: RunLimits.of(settings),
-        readEnvironment: widget.readEnvironment,
-        stop: stop,
-        chat: widget.chat,
-        onNode: (id, state) {
-          if (mounted && generation == _runGeneration) {
-            _setRunState(id, state);
-          }
-        },
-      );
-    } on Object catch (e) {
-      r = RunResult(RunOutcome.failed, message: 'The run broke: $e');
-    }
-    if (!mounted || generation != _runGeneration) return r;
-    setState(() {
-      _stop = null;
-      lastRun = r;
-    });
-    return r;
-  }
-
-  /// Stops the run: a reply streaming in stops where it is.
-  void stopRun() => _stop?.stop();
-
-  // ---- builds -------------------------------------------------------------
-
-  /// Set while a build goes; its Stop calls it.
-  StopSignal? _buildStop;
-
-  /// The Builder node working now; null when none is.
-  String? building;
-
-  /// How the last build ended, with its plan; null once applied, discarded
-  /// or closed.
-  BuildResult? lastBuild;
-
-  /// The editor the plan was made on, so it is never applied to another.
-  GraphEditor? _buildEditor;
-  int _buildGeneration = 0;
-
-  /// The Builder that Build would use: the selected one, or the only one.
-  String? builderToUse() {
-    final graph = here.graph;
-    bool isBuilder(String id) => graph.nodes[id]?.typeId == builderNodeTypeId;
-    final picked = canvas.selected.where(isBuilder).toList();
-    if (picked.length == 1) return picked.single;
-    final all = [
-      for (final n in graph.nodesInOrder)
-        if (n.typeId == builderNodeTypeId) n.id,
-    ];
-    return picked.isEmpty && all.length == 1 ? all.single : null;
-  }
-
-  /// Runs Builder [id] (or [builderToUse]): its edits come back as a plan
-  /// shown under the top bar, and change nothing until Apply.
-  Future<BuildResult?> runBuilder([String? id]) async {
-    final builderId = id ?? builderToUse();
-    if (building != null || builderId == null) return null;
-    final typing = FocusManager.instance.primaryFocus;
-    if (typing?.context?.findAncestorWidgetOfExactType<EditableText>() !=
-        null) {
-      typing!.unfocus();
-      await Future<void>.microtask(() {});
-      if (building != null) return null;
-    }
-    final stop = StopSignal();
-    final generation = ++_buildGeneration;
-    final editor = here;
-    final key = '$_prefix$builderId';
-    setState(() {
-      _buildStop = stop;
-      building = builderId;
-      lastBuild = null;
-      _buildEditor = editor;
-    });
-    _setRunState(
-      key,
-      const NodeRunState(NodeRunStatus.running, message: 'Starting…'),
-    );
-    BuildResult r;
-    try {
-      r = await runBuild(
-        editor: editor,
-        builderId: builderId,
-        connections: () => connections.all,
-        settings: settings,
-        approvals: approvals,
-        approve: _approve,
-        run: _runForAgent,
-        readEnvironment: widget.readEnvironment,
-        stop: stop,
-        chat: widget.chat,
-        onState: (state) {
-          if (mounted && generation == _buildGeneration) {
-            _setRunState(key, state);
-          }
-        },
-      );
-    } on Object catch (e) {
-      r = BuildResult(BuildOutcome.failed, message: 'The build broke: $e');
-    }
-    if (!mounted || generation != _buildGeneration) return r;
-    final ok = switch (r.outcome) {
-      BuildOutcome.planned ||
-      BuildOutcome.applied ||
-      BuildOutcome.nothingToDo => true,
-      _ => false,
-    };
-    _setRunState(
-      key,
-      NodeRunState(
-        ok
-            ? NodeRunStatus.done
-            : r.outcome == BuildOutcome.stopped
-            ? NodeRunStatus.stopped
-            : NodeRunStatus.failed,
-        text: r.report,
-        message: r.message,
-        outputTokens: r.outputTokens,
-      ),
-    );
-    setState(() {
-      _buildStop = null;
-      building = null;
-      lastBuild = r;
-    });
-    if (r.outcome == BuildOutcome.applied) _selectMade(r.plan);
-    return r;
-  }
-
-  void stopBuild() => _buildStop?.stop();
-
-  /// Applies the plan on show as one undo step, unless the graph changed
-  /// since it was made.
-  void applyPlan() {
-    final r = lastBuild, plan = r?.plan;
-    if (plan == null) return;
-    final e = identical(_buildEditor, here) ? applyBuildPlan(here, plan) : null;
-    setState(() {
-      if (e == null) {
-        lastBuild = const BuildResult(
-          BuildOutcome.failed,
-          message:
-              'The graph changed after this plan was made, so it was not '
-              'applied. Build again to get a new plan.',
-        );
-      } else if (!e.applied) {
-        lastBuild = BuildResult(
-          BuildOutcome.failed,
-          message: 'The plan could not be applied: ${e.problems.first.message}',
-          problems: e.problems,
-        );
-      } else {
-        lastBuild = BuildResult(
-          BuildOutcome.applied,
-          message:
-              'Applied the plan. Undo (Ctrl+Z) takes it all back in one '
-              'step.',
-        );
-      }
-    });
-    if (e != null && e.applied) _selectMade(plan);
-  }
-
-  void discardPlan() => setState(() => lastBuild = null);
-
-  /// Picks the nodes a plan added, so the owner sees where they went.
-  void _selectMade(BuildPlan? plan) {
-    if (plan == null) return;
-    final made = plan.added.where(canvas.layouts.containsKey).toList();
-    if (made.isNotEmpty) canvas.select(made);
-  }
+  // ---- questions for the owner ----------------------------------------------
 
   /// The one question before a run that may cost money or sends text off
   /// this PC. Only a yes here lets the run go on.
@@ -933,28 +538,6 @@ class DihuangStudioState extends State<DihuangStudio> {
     return yes ?? false;
   }
 
-  /// Picks [ids] on the canvas and brings the first node into view.
-  void _point(List<String> ids) {
-    // An id inside a subgraph ("n5/n2") opens that subgraph first.
-    final first = ids.where((id) => id.isNotEmpty).firstOrNull;
-    if (first != null) {
-      final parts = first.split('/');
-      final level = parts.sublist(0, parts.length - 1);
-      if (level.join('/') != path.join('/')) openPath(level);
-      ids = [
-        for (final id in ids)
-          if (id.startsWith(_prefix)) id.substring(_prefix.length),
-      ];
-    }
-    final nodes = [
-      for (final id in ids)
-        if (canvas.layouts.containsKey(id)) id,
-    ];
-    if (nodes.isEmpty) return;
-    canvas.select(nodes);
-    canvas.centerOn(canvas.layouts[nodes.first]!.bounds.center);
-  }
-
   // ---- build --------------------------------------------------------------
 
   @override
@@ -983,9 +566,13 @@ class DihuangStudioState extends State<DihuangStudio> {
           children: [
             _bar(context),
             if (recovery != null) _recoveryBar(context),
-            if (running || lastRun != null) _runBar(context),
-            if (building != null || lastBuild != null) _buildBar(context),
-            Expanded(child: _work()),
+            Expanded(
+              child: DihuangWorkspace(
+                controller: workspace,
+                runButtons: false,
+                onManageConnections: openConnections,
+              ),
+            ),
           ],
         ),
       ),
@@ -1038,57 +625,6 @@ class DihuangStudioState extends State<DihuangStudio> {
           child: Text(label),
         ),
       );
-
-  /// Where the view is, inside subgraphs: "Main graph › Subgraph n5 › …".
-  /// A click on a level goes back to it; Esc goes one level out.
-  Widget _pathBar() {
-    final names = <String>['Main graph'];
-    var g = doc.editor.graph;
-    for (final id in path) {
-      final n = g.nodes[id];
-      if (n == null) break;
-      names.add(n.title ?? 'Subgraph $id');
-      g = innerGraph(n, types);
-    }
-    final last = names.length - 1;
-    return Material(
-      key: const ValueKey('studio-path'),
-      color: const Color(0xFF1B2330),
-      borderRadius: BorderRadius.circular(6),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < names.length; i++) ...[
-              if (i > 0)
-                const Text('›', style: TextStyle(color: Color(0xFF8A97A8))),
-              if (i == last)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Text(
-                    names[i],
-                    key: ValueKey('studio-path-$i'),
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                )
-              else
-                Tooltip(
-                  message: i == last - 1
-                      ? 'Back to ${names[i]} (Esc)'
-                      : 'Back to ${names[i]}',
-                  child: TextButton(
-                    key: ValueKey('studio-path-$i'),
-                    onPressed: () => openPath(path.sublist(0, i)),
-                    child: Text(names[i]),
-                  ),
-                ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
 
   Widget _mcpButton() {
     final ok = mcp.running;
@@ -1239,10 +775,7 @@ class DihuangStudioState extends State<DihuangStudio> {
       if (building != null) {
         return _action('studio-build-stop', 'Stop build', '', stopBuild);
       }
-      final any = here.graph.nodes.values.any(
-        (n) => n.typeId == builderNodeTypeId,
-      );
-      if (!any) return const SizedBox.shrink();
+      if (!workspace.hasBuilder) return const SizedBox.shrink();
       final id = builderToUse();
       return Tooltip(
         message: id == null
@@ -1256,247 +789,13 @@ class DihuangStudioState extends State<DihuangStudio> {
       );
     },
   );
-
-  Widget _buildBar(BuildContext context) {
-    final r = lastBuild;
-    final plan = r?.plan;
-    final pending =
-        plan != null &&
-        r!.outcome != BuildOutcome.applied &&
-        r.outcome != BuildOutcome.failed;
-    final failedRed = const Color(0xFF402626), calm = const Color(0xFF2C2D31);
-    final (String text, Color color) = switch (r?.outcome) {
-      null => ('Builder $building is working…', const Color(0xFF233042)),
-      BuildOutcome.planned => (
-        'Builder ${plan!.builderId} made a plan. Look it over, then Apply or '
-                'Discard. ${r!.message}'
-            .trim(),
-        const Color(0xFF233042),
-      ),
-      BuildOutcome.applied => (r!.message, const Color(0xFF243A26)),
-      BuildOutcome.nothingToDo => (r!.message, calm),
-      BuildOutcome.cantBuild => (
-        'Can\'t build yet. Click a problem to see its node.',
-        const Color(0xFF3B3322),
-      ),
-      BuildOutcome.refused || BuildOutcome.stopped => (r!.message, calm),
-      BuildOutcome.capReached ||
-      BuildOutcome.roundsUsed => (r!.message, const Color(0xFF3B3322)),
-      BuildOutcome.failed => (r!.message, failedRed),
-    };
-    return Material(
-      key: const ValueKey('build-status'),
-      color: color,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(text, key: const ValueKey('build-status-text')),
-                ),
-                if (pending) ...[
-                  TextButton(
-                    key: const ValueKey('build-discard'),
-                    onPressed: discardPlan,
-                    child: const Text('Discard'),
-                  ),
-                  FilledButton(
-                    key: const ValueKey('build-apply'),
-                    onPressed: applyPlan,
-                    child: const Text('Apply'),
-                  ),
-                ] else if (r != null)
-                  IconButton(
-                    key: const ValueKey('build-status-close'),
-                    tooltip: 'Close',
-                    icon: const Icon(Icons.close, size: 18),
-                    onPressed: discardPlan,
-                  ),
-              ],
-            ),
-            if (r != null)
-              for (final (i, p) in r.problems.indexed)
-                InkWell(
-                  key: ValueKey('build-problem-$i'),
-                  onTap: () => _point(p.ids),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Text('• ${p.message}'),
-                  ),
-                ),
-            if (pending)
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 180),
-                child: ListView(
-                  key: const ValueKey('build-plan'),
-                  shrinkWrap: true,
-                  children: [
-                    for (final (i, line) in plan.lines.indexed)
-                      Text(
-                        line.startsWith(' ') ? '    ${line.trim()}' : line,
-                        key: ValueKey('build-line-$i'),
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 12,
-                          color:
-                              line.startsWith('Remove') ||
-                                  line.startsWith('Unlink')
-                              ? const Color(0xFFE8A0A0)
-                              : null,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _runBar(BuildContext context) {
-    final r = lastRun;
-    final failed = [
-      for (final e in allRunStates.entries)
-        if (e.value.status == NodeRunStatus.failed) e.key,
-    ];
-    final (String text, Color color) = switch (r?.outcome) {
-      null => ('Running…', const Color(0xFF233042)),
-      RunOutcome.done => (
-        r!.outputTokens == null
-            ? 'Done.'
-            : 'Done. The agents wrote ${r.outputTokens} tokens.',
-        const Color(0xFF243A26),
-      ),
-      RunOutcome.cantRun => (
-        'Can\'t run yet. Click a problem to see its node.',
-        const Color(0xFF3B3322),
-      ),
-      RunOutcome.refused ||
-      RunOutcome.stopped => (r!.message, const Color(0xFF2C2D31)),
-      RunOutcome.failed => (r!.message, const Color(0xFF402626)),
-    };
-    return Material(
-      key: const ValueKey('run-status'),
-      color: color,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(text, key: const ValueKey('run-status-text')),
-                ),
-                if (r?.outcome == RunOutcome.failed && failed.isNotEmpty)
-                  TextButton(
-                    key: const ValueKey('run-show-failed'),
-                    onPressed: () => _point(failed),
-                    child: const Text('Show'),
-                  ),
-                if (r != null)
-                  IconButton(
-                    key: const ValueKey('run-status-close'),
-                    tooltip: 'Close',
-                    icon: const Icon(Icons.close, size: 18),
-                    onPressed: () => setState(() => lastRun = null),
-                  ),
-              ],
-            ),
-            if (r != null)
-              for (final (i, p) in r.problems.indexed)
-                InkWell(
-                  key: ValueKey('run-problem-$i'),
-                  onTap: () => _point(p.ids),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Text('• ${p.message}'),
-                  ),
-                ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _work() => Row(
-    children: [
-      if (library)
-        NodeLibrary(
-          // The demo nodes stay registered, so older files still open,
-          // but are not offered.
-          types: types.all.where((t) => t.category != 'Demo' && !t.hidden),
-          onPick: canvas.addNodeInView,
-        ),
-      Expanded(
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: NodeCanvas(
-                controller: canvas,
-                autofocus: true,
-                onManageConnections: openConnections,
-                onOpenSubgraph: openSubgraph,
-                onLeave: path.isEmpty ? null : leaveSubgraph,
-              ),
-            ),
-            if (path.isNotEmpty)
-              Positioned(left: 12, top: 12, child: _pathBar()),
-            Positioned(
-              left: 12,
-              bottom: 12,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  FilledButton.tonal(
-                    key: const ValueKey('studio-library-toggle'),
-                    onPressed: () => setState(() => library = !library),
-                    child: Text(library ? 'Hide nodes' : 'Nodes'),
-                  ),
-                  // Once shown, the Dashboard has its own Hide, and the
-                  // canvas keeps the room for its zoom buttons.
-                  if (!showDashboard) ...[
-                    const SizedBox(width: 8),
-                    FilledButton.tonal(
-                      key: const ValueKey('studio-dashboard-toggle'),
-                      onPressed: toggleDashboard,
-                      child: const Text('Dashboard'),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-      if (showDashboard)
-        ValueListenableBuilder<int>(
-          valueListenable: _dashboardTick,
-          builder: (context, _, _) => DashboardPanel(
-            summary: dashboardSummary(),
-            onPick: _point,
-            onHide: toggleDashboard,
-          ),
-        ),
-    ],
-  );
 }
 
 /// Every node type the studio knows: Connection, the agent nodes, Builder,
 /// and the stage 1 demo nodes (only so files that use them still open).
 NodeTypeRegistry _studioTypes() {
-  final types = demoTypes()..register(connectionNodeType());
-  for (final t in agentNodeTypes()) {
-    types.register(t);
-  }
-  types.register(builderNodeType());
-  for (final t in subgraphNodeTypes()) {
+  final types = coreNodeTypes();
+  for (final t in demoTypes().all) {
     types.register(t);
   }
   return types;

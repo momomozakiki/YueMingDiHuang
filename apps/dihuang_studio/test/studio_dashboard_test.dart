@@ -66,7 +66,7 @@ String textOf(WidgetTester tester, String key) =>
     tester.widget<Text>(byKey(key)).data!;
 
 Future<void> showDashboard(WidgetTester tester) async {
-  await tester.tap(byKey('studio-dashboard-toggle'));
+  await tester.tap(byKey('dihuang-dashboard-toggle'));
   await tester.pumpAndSettle();
 }
 
@@ -91,7 +91,7 @@ void main() {
     await showDashboard(tester);
     expect(byKey('dihuang-dashboard'), findsOneWidget);
     expect(s.settings.value('dashboard.show'), isTrue);
-    expect(byKey('studio-dashboard-toggle'), findsNothing);
+    expect(byKey('dihuang-dashboard-toggle'), findsNothing);
     expect(textOf(tester, 'dihuang-dashboard-counts'), '1 agent · 0 builders');
     expect(textOf(tester, 'dihuang-dashboard-levels'), 'Top: 1');
     expect(byKey('dihuang-dashboard-agent-n3'), findsOneWidget);
@@ -101,7 +101,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(byKey('dihuang-dashboard'), findsNothing);
     expect(s.settings.value('dashboard.show'), isFalse);
-    expect(byKey('studio-dashboard-toggle'), findsOneWidget);
+    expect(byKey('dihuang-dashboard-toggle'), findsOneWidget);
   });
 
   testWidgets('counts agents inside subgraphs by level, and a click opens '
@@ -318,7 +318,7 @@ void main() {
     expect(tester.takeException(), isNull);
     // The zoom buttons are not covered by the buttons under the canvas.
     final zoom = tester.getRect(find.text('100%'));
-    final nodes = tester.getRect(byKey('studio-library-toggle'));
+    final nodes = tester.getRect(byKey('dihuang-library-toggle'));
     expect(nodes.right, lessThan(zoom.left));
   });
 }

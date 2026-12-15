@@ -8,7 +8,7 @@ them together. Later, agents can build agents on the canvas themselves through M
 
 ## Status
 
-Stages 1 to 7 are done: you can build a graph of nodes and links in the studio app, save it,
+Stages 1 to 7 and the first part of 8 are done: you can build a graph of nodes and links in the studio app, save it,
 open it again and change every setting on the Settings page. On the Connections page you add
 DeepSeek, Ollama or SGLang from a preset, press Test to list the models and pick one; a Connection
 node on the canvas picks a connection, and one click swaps it.
@@ -42,8 +42,15 @@ Press Dashboard under the canvas for a panel on the right: how many Agent and Bu
 file has (inside Subgraphs too, by level), how far a run or build got, each agent's tokens and
 time, and the recent changes with who made each (you, a Builder or an MCP agent by name). Click
 an agent or a change to go to it, opening its Subgraph. MCP agents read the same with the
-`get_dashboard` tool. How many changes it keeps is under Dashboard in Settings. Plugging the
-canvas into YuemingSGLang comes next.
+`get_dashboard` tool. How many changes it keeps is under Dashboard in Settings.
+
+Another Flutter app can put the whole canvas on one of its pages: `DihuangWorkspace` shows a
+`WorkspaceController` made from a `DihuangHost`, which holds the app's own settings, connections,
+questions for the owner, engine call and node types (`HostNode`, such as the app's tools). The
+widget uses Flutter's widgets only, so it fits a Material or any other app.
+[apps/example_host](apps/example_host/lib/main.dart) is a small working example. Text a host
+node brings in is private unless it says otherwise, and a connection only gets text up to its
+own data label (a hosted one: public), so private text is held back or replaced by a marker.
 See [docs/plans/state.md](docs/plans/state.md) for each stage's goal and proof.
 
 ## Layout
@@ -52,6 +59,7 @@ See [docs/plans/state.md](docs/plans/state.md) for each stage's goal and proof.
 packages/dihuang_core/     graph model, pure Dart (no Flutter)
 packages/yueming_dihuang/  the canvas widget for Flutter
 apps/dihuang_studio/       the canvas as a Windows app
+apps/example_host/         another app with the canvas on one of its pages
 docs/                      plans, decisions, settings, research
 tool/secret_scan.sh        fails if a tracked file looks like it holds a key
 ```
@@ -64,6 +72,7 @@ Needs Flutter 3.47 or newer (tested with 3.50.3).
 cd packages/dihuang_core && dart test
 cd packages/yueming_dihuang && flutter test
 cd apps/dihuang_studio && flutter run -d windows
+cd apps/example_host && flutter run -d windows
 ```
 
 ## Keys

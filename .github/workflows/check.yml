@@ -48,6 +48,45 @@ jobs:
           dart format --output=none --set-exit-if-changed lib test
           flutter analyze --fatal-infos
           flutter test
+      - name: example_host
+        working-directory: apps/example_host
+        run: |
+          flutter pub get
+          dart format --output=none --set-exit-if-changed lib test
+          flutter analyze --fatal-infos
+          flutter test
+
+  oldest:
+    # The packages claim Flutter 3.47.0 (Dart 3.13.0), which is older than
+    # YuemingSGLang's Dart 3.13.7: prove they work there.
+    name: Oldest Flutter (3.47.0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.47.0"
+          cache: true
+      - name: dihuang_core
+        working-directory: packages/dihuang_core
+        run: |
+          dart pub get
+          dart analyze
+          dart test
+      - name: yueming_dihuang
+        working-directory: packages/yueming_dihuang
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+      - name: example_host
+        working-directory: apps/example_host
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
 
   windows-build:
     name: Windows build
@@ -64,4 +103,10 @@ jobs:
         working-directory: apps/dihuang_studio
         run: |
           flutter pub get
+          flutter build windows --release
+      - name: Build the example host
+        working-directory: apps/example_host
+        run: |
+          flutter pub get
+          flutter test
           flutter build windows --release

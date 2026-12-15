@@ -126,14 +126,14 @@ void main() {
       reason: 'the report shows on the Builder',
     );
 
-    await tester.tap(byKey('build-apply'));
+    await tester.tap(byKey('dihuang-build-apply'));
     await tester.pumpAndSettle();
     final graph = s.doc.editor.graph;
     expect(graph.nodes['n6']?.typeId, outputNodeTypeId);
     expect(s.doc.editor.sequence, seq + 1, reason: 'one step');
     expect(s.canvas.selected, {'n6'}, reason: 'the new node is picked');
     expect(find.textContaining('Undo'), findsOneWidget);
-    expect(byKey('build-apply'), findsNothing);
+    expect(byKey('dihuang-build-apply'), findsNothing);
 
     s.doc.editor.undo();
     await tester.pumpAndSettle();
@@ -146,9 +146,9 @@ void main() {
     final before = graphToText(s.doc.editor.graph);
     await tester.tap(byKey('studio-build'));
     await tester.pumpAndSettle();
-    await tester.tap(byKey('build-discard'));
+    await tester.tap(byKey('dihuang-build-discard'));
     await tester.pumpAndSettle();
-    expect(byKey('build-status'), findsNothing);
+    expect(byKey('dihuang-build-status'), findsNothing);
     expect(graphToText(s.doc.editor.graph), before);
   });
 
@@ -160,7 +160,7 @@ void main() {
     s.doc.editor.applyOne(const SetTitle('n1', 'Question'));
     await tester.pumpAndSettle();
     final nodes = s.doc.editor.graph.nodes.length;
-    await tester.tap(byKey('build-apply'));
+    await tester.tap(byKey('dihuang-build-apply'));
     await tester.pumpAndSettle();
     expect(s.doc.editor.graph.nodes.length, nodes);
     expect(find.textContaining('graph changed'), findsOneWidget);
@@ -180,9 +180,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(s.lastBuild!.outcome, BuildOutcome.nothingToDo);
     expect(find.text('The builder made no changes.'), findsWidgets);
-    await tester.tap(byKey('build-status-close'));
+    await tester.tap(byKey('dihuang-build-status-close'));
     await tester.pumpAndSettle();
-    expect(byKey('build-status'), findsNothing);
+    expect(byKey('dihuang-build-status'), findsNothing);
   });
 
   testWidgets('a Builder with no request says so and sends nothing', (
@@ -193,7 +193,7 @@ void main() {
     await tester.tap(byKey('studio-build'));
     await tester.pumpAndSettle();
     expect(s.lastBuild!.outcome, BuildOutcome.cantBuild);
-    expect(byKey('build-problem-0'), findsOneWidget);
+    expect(byKey('dihuang-build-problem-0'), findsOneWidget);
     expect(find.textContaining('has no request'), findsWidgets);
   });
 }

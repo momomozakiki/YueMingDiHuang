@@ -87,7 +87,7 @@ void main() {
 
     await doubleClick(tester, titleOf(tester, s, 'n5'));
     expect(s.path, ['n5']);
-    expect(byKey('studio-path'), findsOneWidget);
+    expect(byKey('dihuang-path'), findsOneWidget);
     expect(find.text('Main graph'), findsOneWidget);
     expect(find.text('Subgraph n5'), findsOneWidget);
     expect(s.canvas.editor, isA<SubgraphEditor>());
@@ -101,13 +101,13 @@ void main() {
     await tester.pump();
     await keys(tester, LogicalKeyboardKey.escape);
     expect(s.path, isEmpty);
-    expect(byKey('studio-path'), findsNothing);
+    expect(byKey('dihuang-path'), findsNothing);
     expect(s.canvas.editor, same(s.doc.editor));
 
     // The path bar's "Main graph" goes back too.
     s.openSubgraph('n5');
     await tester.pumpAndSettle();
-    await tester.tap(byKey('studio-path-0'));
+    await tester.tap(byKey('dihuang-path-0'));
     await tester.pumpAndSettle();
     expect(s.path, isEmpty);
   });
