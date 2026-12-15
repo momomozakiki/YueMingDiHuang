@@ -20,10 +20,16 @@ Map<String, Object?> graphToJson(Graph graph) => {
   'format': graphFormatName,
   'version': graphFormatVersion,
   'id': graph.id,
-  'next': {'node': graph.nextNodeNumber, 'link': graph.nextLinkNumber},
+  'next': {
+    'node': graph.nextNodeNumber,
+    'link': graph.nextLinkNumber,
+    'group': graph.nextGroupNumber,
+  },
   'view': graph.view.toJson(),
   'nodes': [for (final n in graph.nodesInOrder) n.toJson()],
   'links': [for (final l in graph.linksInOrder) l.toJson()],
+  if (graph.groups.isNotEmpty)
+    'groups': [for (final g in graph.groupsInOrder) g.toJson()],
 };
 
 String graphToText(Graph graph) =>
@@ -72,7 +78,11 @@ LoadResult graphFromJson(Map<String, Object?> json, NodeTypeRegistry types) {
     );
     final next = (json['next'] as Map?)?.cast<String, Object?>();
     if (next != null) {
-      graph.setCounters(node: next['node'] as int, link: next['link'] as int);
+      graph.setCounters(
+        node: next['node'] as int,
+        link: next['link'] as int,
+        group: (next['group'] as int?) ?? 1,
+      );
     }
 
     for (final raw in (json['nodes'] as List? ?? const [])) {
@@ -165,6 +175,21 @@ LoadResult graphFromJson(Map<String, Object?> json, NodeTypeRegistry types) {
           );
         }
       }
+    }
+    for (final raw in (json['groups'] as List? ?? const [])) {
+      final group = Group.fromJson((raw as Map).cast());
+      if (graph.groups.containsKey(group.id)) {
+        problems.add(
+          GraphProblem(
+            'duplicate_id',
+            'Group id ${group.id} appears twice; the second was dropped.',
+            ids: [group.id],
+          ),
+        );
+        continue;
+      }
+      graph.groups[group.id] = group;
+      graph.reserveId(group.id);
     }
   } on GraphFormatException {
     rethrow;

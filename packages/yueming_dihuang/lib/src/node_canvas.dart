@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dihuang_core/dihuang_core.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'canvas_controller.dart';
 import 'canvas_theme.dart';
 import 'grid_painter.dart';
+import 'groups_painter.dart';
 import 'links_painter.dart';
 import 'node_search.dart';
 import 'node_view.dart';
@@ -34,10 +37,22 @@ import 'nodes_painter.dart';
 /// deletes it; Ctrl+right drag across links cuts them; Alt+click on a link
 /// adds a reroute point, which can be dragged, picked and deleted.
 ///
+/// Adding: double-click on empty canvas opens the add-node search there;
+/// right-click on empty canvas opens the same search with the types sorted
+/// by category; right-click on a node opens its menu.
+///
+/// Groups: Ctrl+G puts a group around the selected nodes. Drag its title bar
+/// to move it with the nodes inside (Shift snaps), drag its bottom right
+/// corner to resize it, double-click the title to rename it, click the
+/// title and press Delete to remove the group (its nodes stay).
+///
 /// Keys while the canvas has focus: + and - zoom, 0 is 100%, `.` fits;
 /// Delete or Backspace deletes what is picked; arrows nudge nodes a grid
 /// step (Shift: ten); Ctrl+A selects all, Esc clears or cancels a link;
-/// Alt+C collapses; Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes.
+/// Alt+C collapses; Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes; Ctrl+C
+/// copies the selected nodes, Ctrl+X cuts, Ctrl+V pastes at the mouse
+/// (Ctrl+Shift+V also keeps links coming in from other nodes), Ctrl+D
+/// duplicates.
 class NodeCanvas extends StatefulWidget {
   const NodeCanvas({
     super.key,
@@ -46,6 +61,7 @@ class NodeCanvas extends StatefulWidget {
     this.showControls = true,
     this.focusNode,
     this.autofocus = false,
+    this.showMinimap = true,
   });
 
   final CanvasController controller;
@@ -56,11 +72,15 @@ class NodeCanvas extends StatefulWidget {
   final FocusNode? focusNode;
   final bool autofocus;
 
+  /// Shows the minimap above the zoom controls, when the canvas.minimap
+  /// setting is on and the graph has nodes.
+  final bool showMinimap;
+
   @override
   State<NodeCanvas> createState() => _NodeCanvasState();
 }
 
-enum _Drag { pan, nodes, box, link, point, cut }
+enum _Drag { pan, nodes, box, link, point, cut, group, groupResize, menu }
 
 class _NodeCanvasState extends State<NodeCanvas> {
   FocusNode? _ownFocus;
@@ -90,8 +110,26 @@ class _NodeCanvasState extends State<NodeCanvas> {
   /// The reroute point being dragged.
   ({String link, int index})? _point;
 
-  /// The add-node search opened by a link dropped in space.
-  ({LinkDrop drop, Offset at})? _search;
+  /// The add-node search: opened by a link dropped in space ([drop] set), or
+  /// by a double-click or right-click on empty canvas (adds at [place]).
+  ({LinkDrop? drop, CanvasPoint place, Offset at, bool grouped})? _search;
+
+  /// The node menu opened by a right-click on a node.
+  ({String node, Offset at})? _menu;
+
+  /// The group whose corner is dragged, its box and where the drag started.
+  ({String id, CanvasRect box, CanvasPoint from})? _resize;
+
+  /// The group whose title is being typed, and the field for it.
+  String? _renaming;
+  final _renameText = TextEditingController();
+  final _renameFocus = FocusNode();
+
+  /// The last click, to tell a double-click: what was clicked and where. The
+  /// timer runs for the double-click time after it.
+  Timer? _clickTimer;
+  String? _clickWhat;
+  Offset _clickAt = Offset.zero;
 
   CanvasController get _c => widget.controller;
   double get _zoom => _c.viewport.zoom;
@@ -122,7 +160,28 @@ class _NodeCanvasState extends State<NodeCanvas> {
   void dispose() {
     _c.removeListener(_changed);
     _ownFocus?.dispose();
+    _clickTimer?.cancel();
+    _renameText.dispose();
+    _renameFocus.dispose();
     super.dispose();
+  }
+
+  /// Whether this click on [what] is the second of a double-click.
+  bool _isDouble(String what, Offset at) {
+    final second =
+        (_clickTimer?.isActive ?? false) &&
+        _clickWhat == what &&
+        (at - _clickAt).distance <= kDoubleTapSlop;
+    _clickTimer?.cancel();
+    if (second) {
+      _clickTimer = null;
+      _clickWhat = null;
+    } else {
+      _clickTimer = Timer(kDoubleTapTimeout, () {});
+      _clickWhat = what;
+      _clickAt = at;
+    }
+    return second;
   }
 
   void _changed() => setState(() {});
@@ -149,11 +208,12 @@ class _NodeCanvasState extends State<NodeCanvas> {
       }
     }
     if (_pointer != null) return;
-    if (_search != null) {
-      // A click outside the search closes it.
+    if (_search != null || _menu != null) {
+      // A click outside the search or menu closes it.
       _closeSearch();
       return;
     }
+    if (_renaming != null) _endRename();
     final middle = e.buttons & kMiddleMouseButton != 0;
     final left = e.buttons & kPrimaryButton != 0;
     final right = e.buttons & kSecondaryButton != 0;
@@ -173,6 +233,12 @@ class _NodeCanvasState extends State<NodeCanvas> {
       _focus.requestFocus();
       _c.startCut(_canvasAt(e.localPosition));
       _start(e, _Drag.cut);
+      return;
+    }
+    if (right && e.kind == PointerDeviceKind.mouse) {
+      // The menu opens when the button comes up without moving.
+      _focus.requestFocus();
+      _start(e, _Drag.menu);
       return;
     }
     if (!left && !middle) return;
@@ -205,6 +271,23 @@ class _NodeCanvasState extends State<NodeCanvas> {
       _c.bringToFront(_c.selected);
       if (_c.isSelected(hit)) _start(e, _Drag.nodes);
       return;
+    }
+
+    final graph = _c.editor?.graph;
+    if (left && !_spaceDown && graph != null) {
+      final corner = _c.groupCornerAt(at, 10 / _zoom);
+      if (corner != null) {
+        _resize = (id: corner, box: graph.groups[corner]!.box, from: at);
+        _c.selectGroup(corner);
+        _start(e, _Drag.groupResize);
+        return;
+      }
+      final title = groupTitleAt(at, graph);
+      if (title != null) {
+        _c.startGroupDrag(title);
+        _start(e, _Drag.group);
+        return;
+      }
     }
 
     final link = left && !_spaceDown && !middle
@@ -295,22 +378,140 @@ class _NodeCanvasState extends State<NodeCanvas> {
     final drop = _c.endLink();
     if (drop == null) return;
     final s = _c.viewport.toScreen(drop.at);
-    setState(() => _search = (drop: drop, at: Offset(s.x, s.y)));
+    setState(
+      () => _search = (
+        drop: drop,
+        place: drop.at,
+        at: Offset(s.x, s.y),
+        grouped: false,
+      ),
+    );
+  }
+
+  /// Opens the search for every node type at [screen] (a double-click or a
+  /// right-click on empty canvas).
+  void _openSearch(Offset screen, {bool grouped = false}) {
+    if (_c.editor == null) return;
+    setState(
+      () => _search = (
+        drop: null,
+        place: _canvasAt(screen),
+        at: screen,
+        grouped: grouped,
+      ),
+    );
   }
 
   void _closeSearch() {
-    setState(() => _search = null);
+    setState(() {
+      _search = null;
+      _menu = null;
+    });
     _focus.requestFocus();
   }
 
   void _pickSearch(SearchEntry entry) {
-    final drop = _search?.drop;
-    if (drop != null) _c.addLinked(drop, entry.type, entry.socket!);
+    final s = _search;
+    final drop = s?.drop;
+    if (drop != null) {
+      _c.addLinked(drop, entry.type, entry.socket!);
+    } else if (s != null) {
+      _c.addNode(entry.type, s.place);
+    }
     _closeSearch();
+  }
+
+  // ---- clipboard ----------------------------------------------------------
+
+  void _copy({bool cut = false}) {
+    final text = cut ? _c.cutSelection() : _c.copySelection();
+    if (text != null) Clipboard.setData(ClipboardData(text: text));
+  }
+
+  /// Pastes copied nodes from the system clipboard; when it holds no nodes
+  /// (or can't be read), the last copy made on this canvas.
+  Future<void> _paste({bool keepIncoming = false}) async {
+    String? text;
+    try {
+      text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    } on Exception {
+      text = null;
+    }
+    if (!mounted) return;
+    if (readClip(text) == null) text = _c.lastCopy;
+    _c.paste(text, keepIncoming: keepIncoming);
+  }
+
+  // ---- group title --------------------------------------------------------
+
+  void _startRename(String id) {
+    final g = _c.editor?.graph.groups[id];
+    if (g == null) return;
+    _renameText.text = g.title;
+    _renameText.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: g.title.length,
+    );
+    setState(() => _renaming = id);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _renaming == id) _renameFocus.requestFocus();
+    });
+  }
+
+  /// Keeps the typed title (empty keeps the old one), or with [keep] false
+  /// drops it.
+  void _endRename({bool keep = true}) {
+    final id = _renaming;
+    if (id == null) return;
+    setState(() => _renaming = null);
+    if (keep) _c.renameGroup(id, _renameText.text);
+    _focus.requestFocus();
+  }
+
+  Widget _renameView() {
+    final g = _c.editor?.graph.groups[_renaming];
+    if (g == null) return const SizedBox.shrink();
+    final z = _zoom;
+    final b = _c.groupShown(g);
+    final a = _c.viewport.toScreen(CanvasPoint(b.left, b.top));
+    return Positioned(
+      left: a.x + 4,
+      top: a.y + 3,
+      width: (b.width * z - 8).clamp(60.0, double.infinity),
+      height: (groupTitleHeight * z - 6).clamp(20.0, double.infinity),
+      child: Focus(
+        onKeyEvent: (node, e) {
+          if (e is KeyDownEvent && e.logicalKey == LogicalKeyboardKey.escape) {
+            _endRename(keep: false);
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        onFocusChange: (has) {
+          if (!has && _renaming == g.id) _endRename();
+        },
+        child: Container(
+          color: widget.theme.fieldBackground,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          alignment: Alignment.centerLeft,
+          child: EditableText(
+            key: const ValueKey('dihuang-group-title-field'),
+            controller: _renameText,
+            focusNode: _renameFocus,
+            style: TextStyle(color: widget.theme.nodeText, fontSize: 14),
+            cursorColor: widget.theme.selectedBorder,
+            backgroundCursorColor: widget.theme.mutedText,
+            selectionColor: widget.theme.boxFill,
+            onSubmitted: (_) => _endRename(),
+          ),
+        ),
+      ),
+    );
   }
 
   void _hover(PointerHoverEvent e) {
     final at = _canvasAt(e.localPosition);
+    _c.pointer = at;
     if (_armed) {
       _c.dragLinkTo(at, _linkSnap);
       return;
@@ -362,6 +563,21 @@ class _NodeCanvasState extends State<NodeCanvas> {
         _c.dragPoint(p.link, p.index, _canvasAt(e.localPosition), snap: _shift);
       case _Drag.cut:
         _c.cutTo(_canvasAt(e.localPosition));
+      case _Drag.group:
+        final z = _c.viewport.zoom;
+        _c.dragGroupBy(e.delta.dx / z, e.delta.dy / z, snap: _shift);
+      case _Drag.groupResize:
+        final r = _resize!;
+        final p = _canvasAt(e.localPosition);
+        _c.resizeGroup(
+          r.id,
+          CanvasPoint(
+            r.box.right + p.x - r.from.x,
+            r.box.bottom + p.y - r.from.y,
+          ),
+        );
+      case _Drag.menu:
+        break;
     }
   }
 
@@ -370,8 +586,14 @@ class _NodeCanvasState extends State<NodeCanvas> {
     if (e.pointer != _pointer) return;
     switch (_drag!) {
       case _Drag.pan:
-        // A click on empty canvas clears the selection.
-        if (!_moved && e is PointerUpEvent) _c.clearSelection();
+        // A click on empty canvas clears the selection; a second one opens
+        // the add-node search.
+        if (!_moved && e is PointerUpEvent) {
+          _c.clearSelection();
+          if (_isDouble('canvas', e.localPosition)) {
+            _openSearch(e.localPosition);
+          }
+        }
       case _Drag.nodes:
         _c.endDrag();
       case _Drag.box:
@@ -390,11 +612,35 @@ class _NodeCanvasState extends State<NodeCanvas> {
         _point = null;
       case _Drag.cut:
         _c.endCut();
+      case _Drag.group:
+        final id = _c.selectedGroup;
+        _c.endGroupDrag();
+        if (!_moved && e is PointerUpEvent && id != null) {
+          if (_isDouble('group:$id', e.localPosition)) _startRename(id);
+        }
+      case _Drag.groupResize:
+        _c.endResize();
+        _resize = null;
+      case _Drag.menu:
+        if (!_moved && e is PointerUpEvent) _openMenu(_downAt);
     }
     setState(() {
       _pointer = null;
       _drag = null;
     });
+  }
+
+  /// A right-click: the node's menu on a node, else the add-node search
+  /// with the types by category.
+  void _openMenu(Offset screen) {
+    final at = _canvasAt(screen);
+    final hit = nodeAt(at, _c.layouts, _c.order);
+    if (hit == null) {
+      _openSearch(screen, grouped: true);
+      return;
+    }
+    if (!_c.isSelected(hit)) _c.select([hit]);
+    setState(() => _menu = (node: hit, at: screen));
   }
 
   void _cancelDrag() {
@@ -403,6 +649,9 @@ class _NodeCanvasState extends State<NodeCanvas> {
       _c.dragBy(-_c.dragOffset.x, -_c.dragOffset.y);
       _c.endDrag();
     }
+    // A group drag or resize is let go with nothing changed.
+    _c.cancelGroupDrag();
+    _resize = null;
     _c.selectionBox = null;
     _c.cancelLink();
     _c.cancelPoint();
@@ -477,6 +726,18 @@ class _NodeCanvasState extends State<NodeCanvas> {
         hw.isShiftPressed ? _c.redo() : _c.undo();
       } else if (k == LogicalKeyboardKey.keyY) {
         _c.redo();
+      } else if (repeat) {
+        return KeyEventResult.ignored;
+      } else if (k == LogicalKeyboardKey.keyC) {
+        _copy();
+      } else if (k == LogicalKeyboardKey.keyX) {
+        _copy(cut: true);
+      } else if (k == LogicalKeyboardKey.keyV) {
+        _paste(keepIncoming: hw.isShiftPressed);
+      } else if (k == LogicalKeyboardKey.keyD) {
+        _c.duplicate();
+      } else if (k == LogicalKeyboardKey.keyG) {
+        _c.groupSelection();
       } else {
         return KeyEventResult.ignored;
       }
@@ -517,7 +778,9 @@ class _NodeCanvasState extends State<NodeCanvas> {
         k == LogicalKeyboardKey.backspace) {
       _c.deleteSelection();
     } else if (k == LogicalKeyboardKey.escape) {
-      if (_c.linkDrag != null) {
+      if (_menu != null) {
+        _closeSearch();
+      } else if (_c.linkDrag != null) {
         _armed = false;
         _c.cancelLink();
       } else {
@@ -619,7 +882,10 @@ class _NodeCanvasState extends State<NodeCanvas> {
           final box = _c.selectionBox;
           return MouseRegion(
             cursor: cursor,
-            onExit: (_) => _c.hoverLink = null,
+            onExit: (_) {
+              _c.hoverLink = null;
+              _c.pointer = null;
+            },
             child: Stack(
               fit: StackFit.expand,
               children: [
@@ -645,6 +911,15 @@ class _NodeCanvasState extends State<NodeCanvas> {
                           theme: widget.theme,
                         ),
                       ),
+                      if (_c.editor != null &&
+                          _c.editor!.graph.groups.isNotEmpty)
+                        CustomPaint(
+                          key: const ValueKey('dihuang-groups'),
+                          painter: GroupsPainter(
+                            controller: _c,
+                            theme: widget.theme,
+                          ),
+                        ),
                       if (_c.editor != null)
                         CustomPaint(
                           key: const ValueKey('dihuang-links'),
@@ -684,7 +959,9 @@ class _NodeCanvasState extends State<NodeCanvas> {
                     ],
                   ),
                 ),
+                if (_renaming != null) _renameView(),
                 if (_search != null) _searchView(size.maxWidth, size.maxHeight),
+                if (_menu != null) _menuView(size.maxWidth, size.maxHeight),
                 if (count > _c.prefs.nodesWarning)
                   Positioned(
                     left: 12,
@@ -700,6 +977,16 @@ class _NodeCanvasState extends State<NodeCanvas> {
                     bottom: 12,
                     child: _ZoomControls(controller: _c, theme: widget.theme),
                   ),
+                if (widget.showMinimap &&
+                    _c.prefs.minimap &&
+                    _c.layouts.isNotEmpty &&
+                    size.maxWidth > Minimap.size.width + 24 &&
+                    size.maxHeight > Minimap.size.height + 64)
+                  Positioned(
+                    right: 12,
+                    bottom: widget.showControls ? 52 : 12,
+                    child: Minimap(controller: _c, theme: widget.theme),
+                  ),
               ],
             ),
           );
@@ -711,10 +998,13 @@ class _NodeCanvasState extends State<NodeCanvas> {
   Widget _searchView(double width, double height) {
     final s = _search!;
     final editor = _c.editor!;
-    final entries = [
-      for (final f in typesThatFit(editor.graph, editor.types, s.drop.from))
-        SearchEntry(f.type, socket: f.socket),
-    ];
+    final drop = s.drop;
+    final entries = drop == null
+        ? [for (final t in editor.types.all) SearchEntry(t)]
+        : [
+            for (final f in typesThatFit(editor.graph, editor.types, drop.from))
+              SearchEntry(f.type, socket: f.socket),
+          ];
     final left = s.at.dx.clamp(
       0.0,
       (width - NodeSearch.width).clamp(0.0, width),
@@ -726,11 +1016,105 @@ class _NodeCanvasState extends State<NodeCanvas> {
       child: NodeSearch(
         entries: entries,
         theme: widget.theme,
-        title: s.drop.from.isInput
+        title: drop == null
+            ? 'Add a node'
+            : drop.from.isInput
             ? 'Add a node that feeds this input'
             : 'Add a node that takes this output',
+        grouped: s.grouped,
         onPick: _pickSearch,
         onClose: _closeSearch,
+      ),
+    );
+  }
+
+  Widget _menuView(double width, double height) {
+    final m = _menu!;
+    final node = _c.editor?.graph.nodes[m.node];
+    if (node == null) return const SizedBox.shrink();
+    final many = _c.selected.length > 1;
+    void run(VoidCallback act) {
+      act();
+      _closeSearch();
+    }
+
+    final items = [
+      ('copy', 'Copy', 'Ctrl+C', () => run(_copy)),
+      ('duplicate', 'Duplicate', 'Ctrl+D', () => run(() => _c.duplicate())),
+      (
+        'collapse',
+        node.collapsed ? 'Expand' : 'Collapse',
+        'Alt+C',
+        () => run(() => _c.toggleCollapsed(_c.selected)),
+      ),
+      (
+        'group',
+        many ? 'Group these nodes' : 'Put in a group',
+        'Ctrl+G',
+        () => run(() => _c.groupSelection()),
+      ),
+      (
+        'delete',
+        many ? 'Delete nodes' : 'Delete',
+        'Del',
+        () {
+          run(_c.deleteSelection);
+        },
+      ),
+    ];
+    const w = 200.0;
+    final left = m.at.dx.clamp(0.0, (width - w).clamp(0.0, width));
+    final top = m.at.dy.clamp(
+      0.0,
+      (height - items.length * 30 - 12).clamp(0.0, height),
+    );
+    final t = widget.theme;
+    return Positioned(
+      left: left,
+      top: top,
+      child: Container(
+        key: const ValueKey('dihuang-node-menu'),
+        width: w,
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: t.controlBackground,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: t.nodeBorder),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (id, label, keys, onTap) in items)
+              MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  key: ValueKey('menu-$id'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onTap,
+                  child: SizedBox(
+                    height: 30,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              label,
+                              style: TextStyle(color: t.nodeText, fontSize: 13),
+                            ),
+                          ),
+                          Text(
+                            keys,
+                            style: TextStyle(color: t.mutedText, fontSize: 11),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

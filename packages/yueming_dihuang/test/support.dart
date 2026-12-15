@@ -52,6 +52,7 @@ NodeTypeRegistry types() => NodeTypeRegistry()
       typeId: 't.log',
       title: 'Log',
       category: 'Tools',
+      description: 'Passes anything through and writes it to the log.',
       inputs: const [SocketSpec('in', anySocketType)],
       outputs: const [SocketSpec('out', anySocketType)],
     ),
@@ -73,6 +74,7 @@ Future<Setup> pumpGraph(
   WidgetTester tester,
   void Function(GraphEditor e) build, {
   CanvasPrefs prefs = const CanvasPrefs(),
+  bool minimap = false,
 }) async {
   final editor = GraphEditor(Graph(), types());
   build(editor);
@@ -80,7 +82,7 @@ Future<Setup> pumpGraph(
   await tester.pumpWidget(
     Directionality(
       textDirection: TextDirection.ltr,
-      child: NodeCanvas(controller: c),
+      child: NodeCanvas(controller: c, showMinimap: minimap),
     ),
   );
   return Setup(editor, c);
@@ -89,8 +91,31 @@ Future<Setup> pumpGraph(
 /// Screen point of a canvas point (the view starts at 100%, no pan).
 Offset s(double x, double y) => Offset(x, y);
 
+/// One click. Time then runs past the double-click time, so the next
+/// click is a click of its own.
 Future<void> click(WidgetTester tester, Offset at) async {
   final g = await tester.startGesture(at, kind: PointerDeviceKind.mouse);
+  await g.up();
+  await tester.pump(const Duration(milliseconds: 400));
+}
+
+/// Two clicks within the double-click time.
+Future<void> doubleClick(WidgetTester tester, Offset at) async {
+  for (var i = 0; i < 2; i++) {
+    final g = await tester.startGesture(at, kind: PointerDeviceKind.mouse);
+    await g.up();
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+  await tester.pump();
+}
+
+/// A right-click with the mouse.
+Future<void> rightClick(WidgetTester tester, Offset at) async {
+  final g = await tester.startGesture(
+    at,
+    kind: PointerDeviceKind.mouse,
+    buttons: kSecondaryButton,
+  );
   await g.up();
   await tester.pump();
 }

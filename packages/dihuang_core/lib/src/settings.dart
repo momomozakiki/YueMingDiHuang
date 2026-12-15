@@ -458,6 +458,14 @@ const canvasSettings = [
         'A link you drag joins a fitting socket this many screen pixels '
         'away. 0 means you drop it on the socket dot itself.',
   ),
+  SettingDef.toggle(
+    'canvas.minimap',
+    group: SettingGroup.ordinary,
+    defaultValue: true,
+    description:
+        'Show a small map of the whole graph in a corner; click or drag '
+        'on it to move the view.',
+  ),
   SettingDef.choice(
     'canvas.drag_style',
     group: SettingGroup.ordinary,

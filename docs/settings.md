@@ -19,10 +19,10 @@ tuned once measured. The stage that builds each feature implements its settings.
 | Snap to grid (`canvas.snap_always`) | Ordinary | Off (Shift while dragging snaps) | Always snap | 1c |
 | Full node drawing from zoom (`canvas.detail_zoom`) | Ordinary | 50% (plain boxes below) | 0% (always full) to 100% | 1c |
 | Link snap distance (`canvas.link_snap`) | Ordinary | 20 px | 0 to 60 px | 1d |
-| Minimap | Ordinary | Shown | Hidden | 1e |
+| Minimap (`canvas.minimap`) | Ordinary | Shown | Hidden | 1e |
 | Left drag on empty canvas (`canvas.drag_style`) | Ordinary | Pan, wheel zooms (Ctrl+drag selects) | Select, wheel pans, Ctrl+wheel zooms | 1b |
 | Undo history (`editor.undo_steps`) | Ordinary | 200 steps | 20 to 2,000 | 1a |
-| Autosave | Ordinary | 30 s after a change | Off, or 5 s to 10 min | 1e |
+| Autosave | Ordinary | 30 s after a change | Off, or 5 s to 10 min | 1f |
 | Nodes per graph before a warning (`canvas.nodes_warning`) | Ordinary | 500 | 10 to 100,000 | 1c |
 | Sub-graph depth | Ordinary | 8 levels | 1 to 32 | 6 |
 | Time limit per agent call | Ordinary | 5 min | 10 s to 60 min | 3 |

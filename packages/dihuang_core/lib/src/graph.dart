@@ -1,5 +1,7 @@
 import 'dart:math';
 
+import 'viewport.dart';
+
 /// A point in canvas space (not screen pixels).
 class CanvasPoint {
   const CanvasPoint(this.x, this.y);
@@ -166,6 +168,40 @@ class Link {
   );
 }
 
+/// A titled box drawn behind nodes to group them. Dragging its title bar
+/// moves the nodes whose middle is inside it.
+class Group {
+  const Group({required this.id, required this.title, required this.box});
+
+  final String id;
+  final String title;
+  final CanvasRect box;
+
+  Group copyWith({String? title, CanvasRect? box}) =>
+      Group(id: id, title: title ?? this.title, box: box ?? this.box);
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'title': title,
+    'box': [box.left, box.top, box.right, box.bottom],
+  };
+
+  static Group fromJson(Map<String, Object?> json) {
+    final b = json['box'];
+    if (b is! List || b.length != 4 || b.any((v) => v is! num)) {
+      throw FormatException(
+        'a group box must be [left, top, right, bottom], got $b',
+      );
+    }
+    final v = [for (final x in b) (x as num).toDouble()];
+    return Group(
+      id: _string(json, 'id'),
+      title: (json['title'] as String?) ?? 'Group',
+      box: CanvasRect(v[0], v[1], v[2], v[3]),
+    );
+  }
+}
+
 /// Where the canvas was looking when the graph was saved.
 class GraphView {
   const GraphView({this.pan = const CanvasPoint(0, 0), this.zoom = 1.0});
@@ -194,11 +230,15 @@ class Graph {
 
   final Map<String, Node> nodes = {};
   final Map<String, Link> links = {};
-  int _nextNode = 1, _nextLink = 1;
+  final Map<String, Group> groups = {};
+  int _nextNode = 1, _nextLink = 1, _nextGroup = 1;
 
   /// The counters, for the file.
   int get nextNodeNumber => _nextNode;
   int get nextLinkNumber => _nextLink;
+  int get nextGroupNumber => _nextGroup;
+
+  String takeGroupId() => 'g${_nextGroup++}';
 
   String takeNodeId() => 'n${_nextNode++}';
 
@@ -210,25 +250,32 @@ class Graph {
   /// Moves a counter past an id read from a file or restored by undo, so it
   /// is never handed out again.
   void reserveId(String id) {
-    final m = RegExp(r'^([nl])(\d+)$').firstMatch(id);
+    final m = RegExp(r'^([nlg])(\d+)$').firstMatch(id);
     if (m == null) return;
     final n = int.parse(m.group(2)!) + 1;
-    if (m.group(1) == 'n') {
-      _nextNode = max(_nextNode, n);
-    } else {
-      _nextLink = max(_nextLink, n);
+    switch (m.group(1)) {
+      case 'n':
+        _nextNode = max(_nextNode, n);
+      case 'l':
+        _nextLink = max(_nextLink, n);
+      default:
+        _nextGroup = max(_nextGroup, n);
     }
   }
 
   /// Puts both counters back to exactly these numbers. Only for rolling back
   /// a refused batch, whose ids were never seen by anyone.
-  void rewindCounters({required int node, required int link}) {
+  void rewindCounters({required int node, required int link, int? group}) {
     _nextNode = node;
     _nextLink = link;
+    if (group != null) _nextGroup = group;
   }
 
   /// Nodes in the order they were made (by id number), as saved in files.
   List<Node> get nodesInOrder => _ordered(nodes.values, (n) => n.id);
+
+  /// Groups in the order they were made, as saved in files.
+  List<Group> get groupsInOrder => _ordered(groups.values, (g) => g.id);
 
   /// Links in the order they were made, as saved in files.
   List<Link> get linksInOrder => _ordered(links.values, (l) => l.id);
@@ -238,9 +285,10 @@ class Graph {
     return items.toList()..sort((a, b) => number(a).compareTo(number(b)));
   }
 
-  void setCounters({required int node, required int link}) {
+  void setCounters({required int node, required int link, int group = 1}) {
     _nextNode = max(_nextNode, node);
     _nextLink = max(_nextLink, link);
+    _nextGroup = max(_nextGroup, group);
   }
 
   /// The link into [input], if any (an input takes at most one).
