@@ -547,4 +547,35 @@ void main() {
     s.change('connections.test_seconds', 30, author: Author.owner);
     expect(ConnectionLimits.of(s).seconds, 30);
   });
+
+  group('Connection node', () {
+    test('has a connection output and a connection setting', () {
+      final t = connectionNodeType();
+      expect(t.outputs.single.type, 'connection');
+      expect(t.setting('connection')!.kind, SettingKind.connection);
+    });
+
+    test('a graph keeps only the id, and a missing id is a problem', () {
+      final types = NodeTypeRegistry()..register(connectionNodeType());
+      final editor = GraphEditor(Graph(), types);
+      editor.apply([
+        const AddNode(connectionNodeTypeId, CanvasPoint(0, 0)),
+        const AddNode(connectionNodeTypeId, CanvasPoint(0, 200)),
+        const AddNode(connectionNodeTypeId, CanvasPoint(0, 400)),
+        const SetSetting('n1', 'connection', 'ollama'),
+        const SetSetting('n2', 'connection', 'gone'),
+      ]);
+      final text = graphToText(editor.graph);
+      expect(text, contains('"connection": "ollama"'));
+      final load = graphFromText(text, types);
+      expect(load.problems, isEmpty);
+      final problems = missingConnections(
+        load.graph,
+        types,
+        (id) => id == 'ollama',
+      );
+      expect(problems.single.code, 'missing_connection');
+      expect(problems.single.ids, ['n2', 'connection', 'gone']);
+    });
+  });
 }

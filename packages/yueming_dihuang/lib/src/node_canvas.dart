@@ -62,6 +62,7 @@ class NodeCanvas extends StatefulWidget {
     this.focusNode,
     this.autofocus = false,
     this.showMinimap = true,
+    this.onManageConnections,
   });
 
   final CanvasController controller;
@@ -75,6 +76,10 @@ class NodeCanvas extends StatefulWidget {
   /// Shows the minimap above the zoom controls, when the canvas.minimap
   /// setting is on and the graph has nodes.
   final bool showMinimap;
+
+  /// When set, the connection picker ends with "Manage connections", which
+  /// calls this (the app opens its Connections page).
+  final VoidCallback? onManageConnections;
 
   @override
   State<NodeCanvas> createState() => _NodeCanvasState();
@@ -116,6 +121,9 @@ class _NodeCanvasState extends State<NodeCanvas> {
 
   /// The node menu opened by a right-click on a node.
   ({String node, Offset at})? _menu;
+
+  /// The connection list opened from a node's connection setting [key].
+  ({String node, String key, Offset at})? _picker;
 
   /// The group whose corner is dragged, its box and where the drag started.
   ({String id, CanvasRect box, CanvasPoint from})? _resize;
@@ -208,8 +216,8 @@ class _NodeCanvasState extends State<NodeCanvas> {
       }
     }
     if (_pointer != null) return;
-    if (_search != null || _menu != null) {
-      // A click outside the search or menu closes it.
+    if (_search != null || _menu != null || _picker != null) {
+      // A click outside the search or a menu closes it.
       _closeSearch();
       return;
     }
@@ -406,6 +414,7 @@ class _NodeCanvasState extends State<NodeCanvas> {
     setState(() {
       _search = null;
       _menu = null;
+      _picker = null;
     });
     _focus.requestFocus();
   }
@@ -778,7 +787,7 @@ class _NodeCanvasState extends State<NodeCanvas> {
         k == LogicalKeyboardKey.backspace) {
       _c.deleteSelection();
     } else if (k == LogicalKeyboardKey.escape) {
-      if (_menu != null) {
+      if (_menu != null || _picker != null) {
         _closeSearch();
       } else if (_c.linkDrag != null) {
         _armed = false;
@@ -843,7 +852,8 @@ class _NodeCanvasState extends State<NodeCanvas> {
         identical(old.node, node) &&
         identical(old.layout, layout) &&
         old.selected == selected &&
-        identical(old.theme, widget.theme)) {
+        identical(old.theme, widget.theme) &&
+        identical(old.connections, _c.connectionOptions)) {
       return old.widget;
     }
     final view = RepaintBoundary(
@@ -854,9 +864,18 @@ class _NodeCanvasState extends State<NodeCanvas> {
         selected: selected,
         theme: widget.theme,
         onSetting: (key, value) => _c.setSetting(id, key, value),
+        connections: _c.connectionOptions,
+        onOpenPicker: (key) => _openPicker(id, key),
       ),
     );
-    _views[id] = _CachedView(node, layout, selected, widget.theme, view);
+    _views[id] = _CachedView(
+      node,
+      layout,
+      selected,
+      widget.theme,
+      _c.connectionOptions,
+      view,
+    );
     return view;
   }
 
@@ -962,6 +981,7 @@ class _NodeCanvasState extends State<NodeCanvas> {
                 if (_renaming != null) _renameView(),
                 if (_search != null) _searchView(size.maxWidth, size.maxHeight),
                 if (_menu != null) _menuView(size.maxWidth, size.maxHeight),
+                if (_picker != null) _pickerView(size.maxWidth, size.maxHeight),
                 if (count > _c.prefs.nodesWarning)
                   Positioned(
                     left: 12,
@@ -1024,6 +1044,134 @@ class _NodeCanvasState extends State<NodeCanvas> {
         grouped: s.grouped,
         onPick: _pickSearch,
         onClose: _closeSearch,
+      ),
+    );
+  }
+
+  /// Opens the connection list under the setting row [key] of [node].
+  void _openPicker(String node, String key) {
+    final row = _c.layouts[node]?.settings.where((r) => r.key == key);
+    if (row == null || row.isEmpty) return;
+    final r = row.first.rect;
+    final p = _c.viewport.toScreen(CanvasPoint(r.left, r.bottom));
+    setState(() => _picker = (node: node, key: key, at: Offset(p.x, p.y + 2)));
+    _focus.requestFocus(); // so Escape closes it
+  }
+
+  Widget _pickerView(double width, double height) {
+    final p = _picker!;
+    final node = _c.editor?.graph.nodes[p.node];
+    if (node == null) return const SizedBox.shrink();
+    final current = node.settings[p.key];
+    final options = _c.connectionOptions;
+    final t = widget.theme;
+    void pick(String id) {
+      _c.setSetting(p.node, p.key, id);
+      _closeSearch();
+    }
+
+    Widget row(String key, Widget child, VoidCallback? onTap) => MouseRegion(
+      cursor: onTap == null ? MouseCursor.defer : SystemMouseCursors.click,
+      child: GestureDetector(
+        key: ValueKey(key),
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          child: child,
+        ),
+      ),
+    );
+
+    final rows = <Widget>[
+      Padding(
+        padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+        child: Text(
+          'Pick a connection',
+          style: TextStyle(color: t.mutedText, fontSize: 11),
+        ),
+      ),
+      if (options.isEmpty)
+        Padding(
+          key: const ValueKey('picker-empty'),
+          padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+          child: Text(
+            'No connections yet. Add one on the Connections page.',
+            style: TextStyle(color: t.nodeText, fontSize: 13),
+          ),
+        ),
+      for (final o in options)
+        row(
+          'picker-${o.id}',
+          Row(
+            children: [
+              SizedBox(
+                width: 16,
+                child: Text(
+                  o.id == current ? '✓' : '',
+                  style: TextStyle(color: t.selectedBorder),
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      o.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: t.nodeText, fontSize: 13),
+                    ),
+                    if (o.detail.isNotEmpty)
+                      Text(
+                        o.detail,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: t.mutedText, fontSize: 11),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          () => pick(o.id),
+        ),
+      if (widget.onManageConnections != null)
+        row(
+          'picker-manage',
+          Text(
+            'Manage connections…',
+            style: TextStyle(color: t.selectedBorder, fontSize: 13),
+          ),
+          () {
+            _closeSearch();
+            widget.onManageConnections!();
+          },
+        ),
+    ];
+    const w = 260.0;
+    final left = p.at.dx.clamp(0.0, (width - w).clamp(0.0, width));
+    final top = p.at.dy.clamp(0.0, (height - 60).clamp(0.0, height));
+    return Positioned(
+      left: left,
+      top: top,
+      child: Container(
+        key: const ValueKey('dihuang-connection-picker'),
+        width: w,
+        constraints: BoxConstraints(maxHeight: (height - top).clamp(60, 400)),
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          color: t.controlBackground,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: t.nodeBorder),
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: rows,
+          ),
+        ),
       ),
     );
   }
@@ -1161,12 +1309,14 @@ class _CachedView {
     this.layout,
     this.selected,
     this.theme,
+    this.connections,
     this.widget,
   );
   final Node node;
   final NodeLayout layout;
   final bool selected;
   final CanvasTheme theme;
+  final List<ConnectionOption> connections;
   final Widget widget;
 }
 

@@ -13,6 +13,10 @@ abstract class StudioStorage {
   Future<void> deleteRecovery();
   Future<String> readFile(String path);
   Future<void> writeFile(String path, String text);
+
+  /// The connection library: in the studio's own folder, never in a graph.
+  Future<String?> readConnections();
+  Future<void> writeConnections(String text);
 }
 
 /// Asks the user which file to open or where to save.
@@ -70,6 +74,12 @@ class DiskStorage implements StudioStorage {
   }
 
   @override
+  Future<String?> readConnections() => _read(_own('connections.json'));
+  @override
+  Future<void> writeConnections(String text) =>
+      _write(_own('connections.json'), text);
+
+  @override
   Future<String> readFile(String path) => File(path).readAsString();
   @override
   Future<void> writeFile(String path, String text) => _write(File(path), text);
@@ -102,7 +112,7 @@ class SystemFilePicker implements FilePicker {
 
 /// Everything in memory, for tests.
 class MemoryStorage implements StudioStorage {
-  String? settings, recovery;
+  String? settings, recovery, connections;
   final files = <String, String>{};
   int recoveryWrites = 0;
 
@@ -120,6 +130,10 @@ class MemoryStorage implements StudioStorage {
 
   @override
   Future<void> deleteRecovery() async => recovery = null;
+  @override
+  Future<String?> readConnections() async => connections;
+  @override
+  Future<void> writeConnections(String text) async => connections = text;
   @override
   Future<String> readFile(String path) async =>
       files[path] ?? (throw FileSystemException('No such file', path));

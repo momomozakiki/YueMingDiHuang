@@ -3,6 +3,27 @@ import 'dart:async';
 import 'package:dihuang_core/dihuang_core.dart';
 import 'package:flutter/foundation.dart';
 
+/// One connection a node's connection setting can pick: its [id] (what
+/// the graph stores), the [label] shown, and a [detail] line such as the
+/// model and address.
+class ConnectionOption {
+  const ConnectionOption(this.id, this.label, {this.detail = ''});
+
+  final String id;
+  final String label;
+  final String detail;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ConnectionOption &&
+      other.id == id &&
+      other.label == label &&
+      other.detail == detail;
+
+  @override
+  int get hashCode => Object.hash(id, label, detail);
+}
+
 /// Holds what the canvas shows and what is picked: the view (pan and zoom),
 /// the canvas settings, and, when a graph is attached, the selection, the
 /// drawing order and node layouts. The canvas widget changes it as you work;
@@ -389,6 +410,18 @@ class CanvasController extends ChangeNotifier {
   }
 
   /// Sets one setting of one node (null goes back to the default).
+  // ---- connections ------------------------------------------------------
+
+  List<ConnectionOption> _connections = const [];
+
+  /// The connections a connection setting can pick from, in the order the
+  /// picker lists them. The app sets these from its connection library.
+  List<ConnectionOption> get connectionOptions => _connections;
+  set connectionOptions(List<ConnectionOption> v) {
+    _connections = List.unmodifiable(v);
+    notifyListeners();
+  }
+
   List<GraphProblem> setSetting(String node, String key, Object? value) {
     final e = _editor;
     if (e == null) return const [];

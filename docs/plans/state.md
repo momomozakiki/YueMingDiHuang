@@ -39,8 +39,8 @@ a connection is its own node; a light process.
 | 1e | Canvas tools: add-node menus, node library, copy and paste, groups, minimap | done |
 | 1f | Files and Settings page: save, open, recovery copy, every setting in one place | done |
 | 2a | Connection core: record, library, model list test, presets | done |
-| 2b | Connections in the studio: page, node, one-pick swap | next |
-| 3 | One agent that runs | queued |
+| 2b | Connections in the studio: page, node, one-pick swap | done |
+| 3 | One agent that runs | next |
 | 4 | Tools layer and MCP server | queued |
 | 5 | Builder agent node | queued |
 | 6 | Canvas inside a canvas | queued |
@@ -450,13 +450,46 @@ owner's yes).
 
 #### Stage 2b: Connections in the studio
 
-- [ ] Connections page: add from a preset, change, delete, Test shows the models or the
+- [x] Connections page: add from a preset, change, delete, Test shows the models or the
       problem; the model can be picked from the tested list.
-- [ ] The library is saved in the app's data folder, not in graph files.
-- [ ] Connection node with a `connection` output socket; its connection setting is a
+- [x] The library is saved in the app's data folder, not in graph files.
+- [x] Connection node with a `connection` output socket; its connection setting is a
       picker of library connections, so swapping DeepSeek for Ollama is one pick.
-- [ ] A graph keeps only the connection's id; opening a graph whose id is missing shows it
+- [x] A graph keeps only the connection's id; opening a graph whose id is missing shows it
       plainly on the node and in a problem, and the graph still opens.
+
+Proof:
+
+- Canvas package: `ConnectionOption`, `CanvasController.connectionOptions`, the connection
+  setting control (arrows step through the connections, the name opens the list, an unknown
+  id shows as "missing: id") and the connection list on the canvas, with "Manage
+  connections" when the app gives `onManageConnections`. 6 new tests in
+  `test/connection_picker_test.dart`: none, a name and a missing id shown; one click swaps and
+  undo puts it back; the list opens under the row, marks the current one and a pick sets it;
+  Escape and a click outside close it unchanged; the empty list says where to add one; new
+  connections reach nodes already drawn (shown to fail when the node cache ignores them).
+- Core: `connectionNodeType()` (output `connection`, setting "Use") and `missingConnections`.
+  2 new tests: the saved graph holds only the id; a missing id is a problem.
+- Studio: `connections_page.dart`, `connections.json` in the studio folder, the Connections
+  button and the picker's "Manage connections". 7 new tests in `test/connections_test.dart`:
+  add from presets (a second Ollama gets `ollama-2`), saved outside graphs and back at the next
+  start; Test lists models and a tap picks one; a key that is missing says which variable to
+  set; Edit refuses another computer's address and a key pasted as the key name (without
+  repeating it); Delete asks first; one click on the canvas swaps DeepSeek for Ollama and the
+  graph text holds no address or key name; a graph with a missing connection opens, says so,
+  and the node shows it; a connections file with a key in it is reported at start and the key
+  is never written back.
+- Looked at rendered images of the Connection node with its list open, the Connections page
+  after Test, and the Edit dialog.
+
+Not proven here, for the owner to try on Windows: Test against a real Ollama, SGLang and
+DeepSeek, and how the page feels.
+
+Plan changes from stage 2:
+
+- Presets live with the studio app (`apps/dihuang_studio/presets/connections/`), because the
+  core may not name an engine.
+- A key is only a variable name everywhere: in the connection, on the page and in messages.
 
 ### Stage 3: One agent that runs
 

@@ -7,7 +7,9 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yueming_dihuang/yueming_dihuang.dart';
 
+import 'connections_page.dart';
 import 'demo.dart';
+import 'presets.dart';
 import 'settings_page.dart';
 import 'storage.dart';
 
@@ -23,11 +25,15 @@ class DihuangStudio extends StatefulWidget {
     super.key,
     this.storage,
     this.picker = const SystemFilePicker(),
+    this.lister = defaultLister,
   });
 
   /// Where settings and the recovery copy live; null keeps them in memory.
   final StudioStorage? storage;
   final FilePicker picker;
+
+  /// Lists a connection's models (Test on the Connections page).
+  final ModelLister lister;
 
   @override
   State<DihuangStudio> createState() => DihuangStudioState();
@@ -36,7 +42,11 @@ class DihuangStudio extends StatefulWidget {
 class DihuangStudioState extends State<DihuangStudio> {
   late final StudioStorage storage = widget.storage ?? MemoryStorage();
   final settings = SettingsStore(coreSettings);
-  final types = demoTypes();
+  final types = demoTypes()..register(connectionNodeType());
+  final connections = ConnectionLibrary();
+
+  /// The bundled connection presets, offered by Add on the Connections page.
+  List<Connection> presets = const [];
   late GraphDocument doc = GraphDocument(demoEditor(types));
   late final canvas = CanvasController(
     prefs: CanvasPrefs.fromStore(settings),
@@ -57,11 +67,26 @@ class DihuangStudioState extends State<DihuangStudio> {
     super.initState();
     _watch();
     settings.addListener(_settingsChanged);
+    connections.addListener(_connectionsChanged);
     _life = AppLifecycleListener(onExitRequested: _exitRequested);
     _start();
   }
 
   Future<void> _start() async {
+    final saved = await storage.readConnections();
+    if (saved != null) {
+      try {
+        _loadingConnections = true;
+        _connectionProblems = connections.loadJson(jsonDecode(saved));
+      } on FormatException {
+        _connectionProblems = const [
+          GraphProblem('bad_format', 'The connections file is not JSON.'),
+        ];
+      } finally {
+        _loadingConnections = false;
+      }
+      _showConnections();
+    }
     final text = await storage.readSettings();
     if (text != null) {
       try {
@@ -73,6 +98,16 @@ class DihuangStudioState extends State<DihuangStudio> {
     }
     final r = readRecovery(await storage.readRecovery(), types);
     if (mounted && r != null) setState(() => recovery = r);
+    if (mounted && _connectionProblems.isNotEmpty) {
+      unawaited(
+        _tell('Some of your connections could not be read', [
+          for (final p in _connectionProblems) p.message,
+        ]),
+      );
+    }
+    // Last, as reading app assets takes a moment.
+    final (bundled, _) = await loadConnectionPresets(rootBundle);
+    presets = bundled;
   }
 
   @override
@@ -81,6 +116,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     _edits?.cancel();
     _autosave?.cancel();
     settings.removeListener(_settingsChanged);
+    connections.removeListener(_connectionsChanged);
     canvas.dispose();
     super.dispose();
   }
@@ -102,6 +138,47 @@ class DihuangStudioState extends State<DihuangStudio> {
     );
     if (settings.value('files.autosave') != true) _autosave?.cancel();
   }
+
+  // ---- connections ------------------------------------------------------
+
+  bool _loadingConnections = false;
+
+  /// Problems found when the connections file was read at start.
+  List<GraphProblem> _connectionProblems = const [];
+  List<GraphProblem> get connectionProblems => _connectionProblems;
+
+  void _connectionsChanged() {
+    _showConnections();
+    if (_loadingConnections) return;
+    storage.writeConnections(
+      const JsonEncoder.withIndent('  ').convert(connections.toJson()),
+    );
+  }
+
+  void _showConnections() {
+    canvas.connectionOptions = [
+      for (final c in connections.all)
+        ConnectionOption(
+          c.id,
+          c.name,
+          detail: [
+            c.model.isEmpty ? 'no model picked' : c.model,
+            c.baseUrl,
+          ].join(' · '),
+        ),
+    ];
+  }
+
+  void openConnections() => _navigator.currentState!.push(
+    MaterialPageRoute<void>(
+      builder: (_) => ConnectionsPage(
+        library: connections,
+        presets: presets,
+        settings: settings,
+        lister: widget.lister,
+      ),
+    ),
+  );
 
   // ---- recovery copy ------------------------------------------------------
 
@@ -126,7 +203,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     if (r == null) return;
     _use(GraphDocument.unsaved(_editorFor(r.load.graph), path: r.path));
     setState(() => recovery = null);
-    _problems(r.load.problems);
+    _problems([...r.load.problems, ..._missing(r.load.graph)]);
   }
 
   Future<void> discardRecovery() async {
@@ -205,7 +282,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     await _clearRecovery();
     _use(GraphDocument(_editorFor(load.graph), path: path));
     canvas.fit();
-    _problems(load.problems);
+    _problems([...load.problems, ..._missing(load.graph)]);
   }
 
   /// Saves to the document's file, asking where the first time. Returns
@@ -227,6 +304,9 @@ class DihuangStudioState extends State<DihuangStudio> {
     await _clearRecovery();
     return true;
   }
+
+  List<GraphProblem> _missing(Graph g) =>
+      missingConnections(g, types, (id) => connections.byId(id) != null);
 
   void _problems(List<GraphProblem> problems) {
     if (problems.isEmpty) return;
@@ -325,6 +405,7 @@ class DihuangStudioState extends State<DihuangStudio> {
             'Ctrl+Shift+S',
             () => save(askWhere: true),
           ),
+          _action('studio-connections', 'Connections', '', openConnections),
           _action('studio-settings', 'Settings', '', openSettings),
           const SizedBox(width: 8),
         ],
@@ -386,7 +467,11 @@ class DihuangStudioState extends State<DihuangStudio> {
         child: Stack(
           children: [
             Positioned.fill(
-              child: NodeCanvas(controller: canvas, autofocus: true),
+              child: NodeCanvas(
+                controller: canvas,
+                autofocus: true,
+                onManageConnections: openConnections,
+              ),
             ),
             Positioned(
               left: 12,
