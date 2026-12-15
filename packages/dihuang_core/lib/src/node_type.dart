@@ -83,6 +83,7 @@ class NodeType {
     required this.typeId,
     required this.title,
     this.category = 'General',
+    this.description = '',
     this.version = 1,
     this.inputs = const [],
     this.outputs = const [],
@@ -96,6 +97,9 @@ class NodeType {
   final String typeId;
   final String title;
   final String category;
+
+  /// One short line for the node library: what the node does.
+  final String description;
   final int version;
   final List<SocketSpec> inputs;
   final List<SocketSpec> outputs;

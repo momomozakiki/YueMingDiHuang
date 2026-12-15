@@ -9,6 +9,7 @@ NodeTypeRegistry demoTypes() => NodeTypeRegistry()
       typeId: 'demo.text',
       title: 'Text',
       category: 'Demo',
+      description: 'A piece of text you type, such as a prompt.',
       outputs: const [SocketSpec('text', 'text')],
       settings: const [
         SettingSpec('value', SettingKind.multiline, defaultValue: 'Hello'),
@@ -20,6 +21,7 @@ NodeTypeRegistry demoTypes() => NodeTypeRegistry()
       typeId: 'demo.number',
       title: 'Number',
       category: 'Demo',
+      description: 'A number from 0 to 100, whole or with decimals.',
       outputs: const [SocketSpec('value', 'number')],
       settings: const [
         SettingSpec(
@@ -43,6 +45,7 @@ NodeTypeRegistry demoTypes() => NodeTypeRegistry()
       typeId: 'demo.show',
       title: 'Show',
       category: 'Demo',
+      description: 'Shows the text and number linked into it.',
       inputs: const [
         SocketSpec('text', 'text'),
         SocketSpec('number', 'number'),

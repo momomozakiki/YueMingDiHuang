@@ -36,7 +36,8 @@ a connection is its own node; a light process.
 | 1b | Canvas viewport: grid, pan, zoom | done |
 | 1c | Nodes: draw, sockets, settings widgets, select, move, delete | done |
 | 1d | Links: drag to connect, type check, re-route, delete | done |
-| 1e | Add-node menu, keys, copy and paste, save and load, Settings page | next |
+| 1e | Canvas tools: add-node menus, node library, copy and paste, groups, minimap | done |
+| 1f | Files and Settings page: save, open, autosave, every setting in one place | next |
 | 2 | Connections: DeepSeek, Ollama, SGLang | queued |
 | 3 | One agent that runs | queued |
 | 4 | Tools layer and MCP server | queued |
@@ -291,19 +292,65 @@ Plan changes from 1d:
 - The add-node search built here (`NodeSearch`) is the one 1e opens with double-click and the
   right-click menu.
 
-### Stage 1e: Menus, keys, files, Settings
+### Stage 1e: Canvas tools
 
-Goal: a usable editor in the studio app.
+Goal: everything you need to build a graph on the canvas, without menus you have to hunt for.
+(Split from the old 1e so each review stays small; files and the Settings page moved to 1f.)
 
-- [ ] Double-click empty canvas opens search at the pointer; right-click opens a menu by category
-      with search at the top; a node library panel with a short description per node.
-- [ ] Keys: Ctrl+Z; Ctrl+Y and Ctrl+Shift+Z; Ctrl+C, Ctrl+X, Ctrl+V at the pointer; Ctrl+Shift+V
-      keeps links in; Ctrl+D; Ctrl+S, Ctrl+O. The clipboard holds graph JSON.
-- [ ] Ctrl+G puts a titled group box around the selection; dragging the box moves its nodes.
-- [ ] Minimap in a corner, on by default (setting), click and drag to move the view.
-- [ ] Save and load graph files; autosave (setting, default 30 s).
-- [ ] Settings page listing every setting with default, group, reset and change log.
-- [ ] You can build, save and reopen a small graph in the Windows app.
+- [x] Double-click on empty canvas opens the search at the pointer; right-click on empty canvas
+      opens the same search sorted by category with headings; a node library panel lists every
+      type by category with a short description, and a click adds the node mid-view.
+- [x] Right-click on a node opens its menu: copy, duplicate, collapse, group, delete.
+- [x] Keys: Ctrl+C, Ctrl+X, Ctrl+V at the pointer; Ctrl+Shift+V also keeps links coming in;
+      Ctrl+D. The clipboard holds graph JSON; when it holds something else or can't be read, the
+      last copy on the canvas is pasted.
+- [x] Ctrl+G puts a titled group box around the selection; dragging the title moves the group and
+      the nodes inside (Shift snaps); the corner resizes; double-click renames; Delete removes the
+      group and keeps its nodes. Groups are saved in the file and undo as one step each.
+- [x] Minimap in a corner, on by default (`canvas.minimap`), click and drag to move the view.
+
+Proof:
+
+- Core: `Group` with `AddGroup`, `SetGroup` and `RemoveItems(groups:)` (all undoable, saved in
+  the file, refused with `bad_box` or `no_group`); `clip.dart` (copy, read, plan a paste with
+  predicted ids, links between copied nodes and, by choice, links coming in; nodes in a group;
+  the box around nodes); `NodeType.description`; the `canvas.minimap` setting. 10 new tests in
+  `test/clip_group_test.dart`, 113 core tests in all.
+- Widget: `GroupsPainter`, `Minimap`, `NodeLibrary`, the grouped `NodeSearch`, and the add, copy,
+  paste and group parts of `CanvasController` and `NodeCanvas`. 21 tests in
+  `test/canvas_tools_test.dart`: double-click search and adding with one undo, slow clicks and a
+  double-click on a node opening nothing, right-click headings and order, filtering with the
+  description shown, Enter adding at the click; panel adds not stacking; node menu duplicate,
+  collapse and delete, closing by Esc or click with no change; copy and paste at the mouse with
+  links and one undo, Ctrl+Shift+V keeping the incoming link, fallback to the last copy for other
+  text and a refused clipboard, cut and paste back, Ctrl+D; group box size, title drag with one
+  undo, Shift snapping, corner resize with the smallest size, rename and Esc, Delete keeping
+  nodes, a click in the group body panning; minimap place and click-to-centre maths, hidden by
+  the setting and for an empty graph; library categories, descriptions, folding, filter, pick.
+  All 104 widget tests pass (83 earlier ones unchanged, apart from test clicks now waiting out
+  the double-click time and the minimap off unless a test turns it on).
+- Studio: the library panel on the left with a Hide nodes button; a test adds a node from it.
+- Looked at rendered images: a gold-bordered group with its title behind its nodes and a resize
+  mark; the right-click search with category headings and the description line; the node menu
+  with its shortcut keys; the minimap with groups, nodes and the view box.
+
+Plan changes from 1e:
+
+- 1e split into 1e (canvas tools) and 1f (files and Settings page).
+- A group carries the nodes whose middle is inside it when its title is dragged; a click inside
+  the body acts as empty canvas, so you can still pan and box-select there.
+- Right-click opens on release, as menus do on Windows; Ctrl+right drag still cuts links.
+
+### Stage 1f: Files and Settings page
+
+Goal: build a graph, save it, close the app and open it again, with every setting in one place.
+
+- [ ] Save and open graph files (Ctrl+S, Ctrl+Shift+S, Ctrl+O), with a file name in the title
+      and a mark for unsaved changes; problems in a file are listed, not fatal.
+- [ ] Autosave to a recovery file (setting, default 30 s after a change; off allowed), offered
+      back when the app starts after a crash.
+- [ ] Settings page listing every setting with its default, group, reset and change log.
+- [ ] You can build, save and reopen a small graph in the Windows app (checked on Windows).
 
 ### Stage 2: Connections
 

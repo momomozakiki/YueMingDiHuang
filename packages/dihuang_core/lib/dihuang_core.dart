@@ -4,6 +4,7 @@
 library;
 
 export 'src/author.dart';
+export 'src/clip.dart';
 export 'src/commands.dart';
 export 'src/editor.dart';
 export 'src/graph.dart';

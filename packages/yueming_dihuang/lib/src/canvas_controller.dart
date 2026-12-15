@@ -129,6 +129,8 @@ class CanvasController extends ChangeNotifier {
     _selected.clear();
     _selectedLinks.clear();
     _selectedPoint = null;
+    _selectedGroup = null;
+    _groupDrag = null;
     _hoverLink = null;
     _link = null;
     _order.clear();
@@ -172,6 +174,10 @@ class CanvasController extends ChangeNotifier {
       if (_hoverLink != null && !e.graph.links.containsKey(_hoverLink)) {
         _hoverLink = null;
       }
+      if (_selectedGroup != null &&
+          !e.graph.groups.containsKey(_selectedGroup)) {
+        _selectedGroup = null;
+      }
       final point = _selectedPoint;
       if (point != null &&
           (e.graph.links[point.link]?.via.length ?? 0) <= point.index) {
@@ -198,7 +204,8 @@ class CanvasController extends ChangeNotifier {
     };
     if (setEquals(next, _selected) &&
         _selectedLinks.isEmpty &&
-        _selectedPoint == null) {
+        _selectedPoint == null &&
+        _selectedGroup == null) {
       return;
     }
     _selected
@@ -206,6 +213,7 @@ class CanvasController extends ChangeNotifier {
       ..addAll(next);
     _selectedLinks.clear();
     _selectedPoint = null;
+    _selectedGroup = null;
     notifyListeners();
   }
 
@@ -215,17 +223,19 @@ class CanvasController extends ChangeNotifier {
     if (!_selected.remove(id)) _selected.add(id);
     _selectedLinks.clear();
     _selectedPoint = null;
+    _selectedGroup = null;
     notifyListeners();
   }
 
   void selectAll() => select(_layouts.keys);
   void clearSelection() => select(const []);
 
-  /// Whether anything (node, link or reroute point) is picked.
+  /// Whether anything (node, link, reroute point or group) is picked.
   bool get hasSelection =>
       _selected.isNotEmpty ||
       _selectedLinks.isNotEmpty ||
-      _selectedPoint != null;
+      _selectedPoint != null ||
+      _selectedGroup != null;
 
   /// Draws [ids] on top of the others, keeping their order among themselves.
   void bringToFront(Iterable<String> ids) {
@@ -276,6 +286,10 @@ class CanvasController extends ChangeNotifier {
   CanvasPoint shownPosition(String id) {
     final at = _layouts[id]!.bounds;
     final base = CanvasPoint(at.left, at.top);
+    final group = _groupDrag;
+    if (group != null) {
+      return group.nodes.contains(id) ? base + _groupOffset() : base;
+    }
     if (!_selected.contains(id) || _dragOffset == const CanvasPoint(0, 0)) {
       return base;
     }
@@ -323,6 +337,12 @@ class CanvasController extends ChangeNotifier {
   void deleteSelection() {
     final e = _editor;
     if (e == null) return;
+    final group = _selectedGroup;
+    if (group != null) {
+      _selectedGroup = null;
+      e.applyOne(RemoveItems(groups: [group]), label: 'Delete group');
+      return;
+    }
     final point = _selectedPoint;
     if (point != null) {
       final link = e.graph.links[point.link];
@@ -380,6 +400,270 @@ class CanvasController extends ChangeNotifier {
   void undo() => _editor?.undo();
   void redo() => _editor?.redo();
 
+  // ---- adding, copy and paste ------------------------------------------
+
+  /// Where the mouse last was over the canvas (canvas units), for pasting.
+  CanvasPoint? pointer;
+
+  /// The middle of the view, canvas units.
+  CanvasPoint get viewCenter => _viewport.toCanvas(_center);
+
+  /// Adds a node of [type] with its top left corner at [at] and picks it.
+  String? addNode(NodeType type, CanvasPoint at) {
+    final e = _editor;
+    if (e == null) return null;
+    final r = e.applyOne(AddNode(type.typeId, at), label: 'Add ${type.title}');
+    if (r.problems.isNotEmpty) return null;
+    final id = r.created.single;
+    select([id]);
+    return id;
+  }
+
+  /// Adds a node of [type] in the middle of the view, a grid step further
+  /// down and right while another node already starts at that spot, so
+  /// nodes added one after another don't hide each other.
+  String? addNodeInView(NodeType type) {
+    final e = _editor;
+    if (e == null) return null;
+    final step = _prefs.gridSpacing;
+    var at = snapToGrid(
+      CanvasPoint(viewCenter.x - 90, viewCenter.y - 40),
+      step,
+    );
+    final taken = {for (final n in e.graph.nodes.values) n.position};
+    for (var i = 0; i < 50 && taken.contains(at); i++) {
+      at = CanvasPoint(at.x + step, at.y + step);
+    }
+    return addNode(type, at);
+  }
+
+  /// The last copy, kept in case the system clipboard can't be read.
+  String? lastCopy;
+
+  /// The selected nodes as clipboard text, or null when none is picked.
+  String? copySelection() {
+    final e = _editor;
+    if (e == null || _selected.isEmpty) return null;
+    return lastCopy = copyNodesText(e.graph, _selected);
+  }
+
+  /// Copies, then deletes the selected nodes: one undo step for the delete.
+  String? cutSelection() {
+    final text = copySelection();
+    if (text != null) deleteSelection();
+    return text;
+  }
+
+  /// Pastes clipboard [text] with its top left corner at [at] (the mouse,
+  /// else the middle of the view) and picks the new nodes. With
+  /// [keepIncoming] links into the copied nodes from nodes still in the
+  /// graph are made again. Returns the new node ids, or null when [text] is
+  /// not copied nodes.
+  List<String>? paste(
+    String? text, {
+    CanvasPoint? at,
+    bool keepIncoming = false,
+  }) {
+    final e = _editor;
+    final clip = readClip(text);
+    if (e == null || clip == null) return null;
+    final plan = planPaste(
+      e.graph,
+      e.types,
+      clip,
+      at ?? pointer ?? viewCenter,
+      keepIncoming: keepIncoming,
+    );
+    if (plan.nodes.isEmpty) return const [];
+    final r = e.apply(plan.commands, label: 'Paste');
+    if (r.problems.isNotEmpty) return null;
+    select(plan.nodes);
+    bringToFront(plan.nodes);
+    return plan.nodes;
+  }
+
+  /// Copies the selected nodes next to themselves (one grid step down and
+  /// right), with the links between them; the copies are picked.
+  List<String>? duplicate() {
+    final e = _editor;
+    if (e == null || _selected.isEmpty) return null;
+    final box = graphBounds([for (final id in _selected) _layouts[id]!])!;
+    final step = _prefs.gridSpacing;
+    return paste(
+      copyNodesText(e.graph, _selected),
+      at: CanvasPoint(box.left + step, box.top + step),
+    );
+  }
+
+  // ---- groups ---------------------------------------------------------
+
+  String? _selectedGroup;
+  ({String id, List<String> nodes, CanvasRect box})? _groupDrag;
+  CanvasPoint _groupRaw = const CanvasPoint(0, 0);
+  bool _groupSnaps = false;
+  ({String id, CanvasRect box})? _groupResize;
+
+  /// The picked group, or null.
+  String? get selectedGroup => _selectedGroup;
+
+  void selectGroup(String id) {
+    if (_editor?.graph.groups[id] == null) return;
+    _selected.clear();
+    _selectedLinks.clear();
+    _selectedPoint = null;
+    _selectedGroup = id;
+    notifyListeners();
+  }
+
+  /// Puts a group around the selected nodes and picks it.
+  String? groupSelection({String title = 'Group'}) {
+    final e = _editor;
+    if (e == null || _selected.isEmpty) return null;
+    final box = groupBoxAround([for (final id in _selected) _layouts[id]!]);
+    final r = e.applyOne(AddGroup(title, box), label: 'Group');
+    if (r.problems.isNotEmpty) return null;
+    selectGroup(r.created.single);
+    return r.created.single;
+  }
+
+  /// Where a group is drawn now, following a drag or resize.
+  CanvasRect groupShown(Group g) {
+    final resize = _groupResize;
+    if (resize != null && resize.id == g.id) return resize.box;
+    final drag = _groupDrag;
+    if (drag == null || drag.id != g.id) return g.box;
+    final o = _groupOffset();
+    return CanvasRect(
+      g.box.left + o.x,
+      g.box.top + o.y,
+      g.box.right + o.x,
+      g.box.bottom + o.y,
+    );
+  }
+
+  CanvasPoint _groupOffset() {
+    final drag = _groupDrag;
+    if (drag == null) return const CanvasPoint(0, 0);
+    if (!_groupSnaps) return _groupRaw;
+    final corner = CanvasPoint(drag.box.left, drag.box.top);
+    final snapped = snapToGrid(corner + _groupRaw, _prefs.gridSpacing);
+    return CanvasPoint(snapped.x - corner.x, snapped.y - corner.y);
+  }
+
+  /// Starts dragging a group by its title bar: it carries the nodes whose
+  /// middle is inside it.
+  void startGroupDrag(String id) {
+    final g = _editor?.graph.groups[id];
+    if (g == null) return;
+    _groupDrag = (id: id, nodes: nodesInGroup(g, _layouts), box: g.box);
+    _groupRaw = const CanvasPoint(0, 0);
+    selectGroup(id);
+  }
+
+  void dragGroupBy(double dx, double dy, {bool snap = false}) {
+    if (_groupDrag == null) return;
+    _groupRaw = CanvasPoint(_groupRaw.x + dx, _groupRaw.y + dy);
+    _groupSnaps = snap || _prefs.snapAlways;
+    notifyListeners();
+  }
+
+  /// Puts the group and its nodes down: one undo step.
+  void endGroupDrag() {
+    final drag = _groupDrag;
+    final e = _editor;
+    if (drag == null || e == null) return;
+    final o = _groupOffset();
+    final to = {for (final id in drag.nodes) id: shownPosition(id)};
+    _groupDrag = null;
+    _groupRaw = const CanvasPoint(0, 0);
+    _groupSnaps = false;
+    if (o != const CanvasPoint(0, 0)) {
+      final b = drag.box;
+      e.apply([
+        if (to.isNotEmpty) MoveNodes(to),
+        SetGroup(
+          drag.id,
+          box: CanvasRect(
+            b.left + o.x,
+            b.top + o.y,
+            b.right + o.x,
+            b.bottom + o.y,
+          ),
+        ),
+      ], label: 'Move group');
+    }
+    notifyListeners();
+  }
+
+  /// Lets go of a group drag or resize without changing anything.
+  void cancelGroupDrag() {
+    if (_groupDrag == null && _groupResize == null) return;
+    _groupDrag = null;
+    _groupResize = null;
+    _groupRaw = const CanvasPoint(0, 0);
+    _groupSnaps = false;
+    notifyListeners();
+  }
+
+  /// Smallest size a group can be resized to.
+  static const minGroupWidth = 120.0, minGroupHeight = 70.0;
+
+  /// Shows a group's bottom right corner at [corner] while it is resized.
+  void resizeGroup(String id, CanvasPoint corner) {
+    final g = _editor?.graph.groups[id];
+    if (g == null) return;
+    final b = g.box;
+    _groupResize = (
+      id: id,
+      box: CanvasRect(
+        b.left,
+        b.top,
+        corner.x < b.left + minGroupWidth ? b.left + minGroupWidth : corner.x,
+        corner.y < b.top + minGroupHeight ? b.top + minGroupHeight : corner.y,
+      ),
+    );
+    notifyListeners();
+  }
+
+  /// Sets the resized box: one undo step.
+  void endResize() {
+    final r = _groupResize;
+    _groupResize = null;
+    final g = r == null ? null : _editor?.graph.groups[r.id];
+    if (r != null && g != null && g.box != r.box) {
+      _editor!.applyOne(SetGroup(r.id, box: r.box), label: 'Resize group');
+    }
+    notifyListeners();
+  }
+
+  /// Renames a group (empty keeps the old name).
+  void renameGroup(String id, String title) {
+    final g = _editor?.graph.groups[id];
+    final t = title.trim();
+    if (g == null || t.isEmpty || t == g.title) return;
+    _editor!.applyOne(SetGroup(id, title: t), label: 'Rename group');
+  }
+
+  /// The group whose resize corner is at [p], within [radius].
+  String? groupCornerAt(CanvasPoint p, double radius) {
+    final e = _editor;
+    if (e == null) return null;
+    for (final g in e.graph.groupsInOrder.reversed) {
+      final b = g.box;
+      if ((p.x - b.right).abs() <= radius && (p.y - b.bottom).abs() <= radius) {
+        return g.id;
+      }
+    }
+    return null;
+  }
+
+  /// Puts the middle of the view on [p] (the minimap).
+  void centerOn(CanvasPoint p) {
+    final now = viewCenter;
+    final z = _viewport.zoom;
+    panBy((now.x - p.x) * z, (now.y - p.y) * z);
+  }
+
   // ---- links --------------------------------------------------------------
 
   final Set<String> _selectedLinks = {};
@@ -407,6 +691,7 @@ class CanvasController extends ChangeNotifier {
     if (_editor?.graph.links[id] == null) return;
     _selected.clear();
     _selectedPoint = null;
+    _selectedGroup = null;
     _selectedLinks
       ..clear()
       ..add(id);
@@ -417,6 +702,7 @@ class CanvasController extends ChangeNotifier {
   void selectPoint(String link, int index) {
     _selected.clear();
     _selectedLinks.clear();
+    _selectedGroup = null;
     _selectedPoint = (link: link, index: index);
     notifyListeners();
   }

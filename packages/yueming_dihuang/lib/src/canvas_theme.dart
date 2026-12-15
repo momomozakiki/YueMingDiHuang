@@ -18,6 +18,9 @@ class CanvasTheme {
     this.missingType = const Color(0xFFC0504D),
     this.boxFill = const Color(0x22D9B44A),
     this.boxBorder = const Color(0xAAD9B44A),
+    this.groupFill = const Color(0x1A8FA6C8),
+    this.groupTitle = const Color(0x338FA6C8),
+    this.groupBorder = const Color(0x558FA6C8),
     this.socketColors = const {
       'text': Color(0xFF7FBF7F),
       'number': Color(0xFF6FA8DC),
@@ -32,6 +35,7 @@ class CanvasTheme {
   final Color nodeBackground, nodeTitle, nodeBorder, selectedBorder;
   final Color nodeText, mutedText, fieldBackground, missingType;
   final Color boxFill, boxBorder;
+  final Color groupFill, groupTitle, groupBorder;
 
   /// Socket colours by socket type. Other types get a colour made from
   /// their name, so a type always has the same colour.

@@ -1,7 +1,12 @@
 import 'package:dihuang_studio/main.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yueming_dihuang/yueming_dihuang.dart';
+
+/// Text inside a node on the canvas (the library lists the same titles).
+Finder onCanvas(String text) =>
+    find.descendant(of: find.byType(NodeView), matching: find.text(text));
 
 void main() {
   testWidgets('the studio opens on the canvas, which pans and zooms', (
@@ -13,7 +18,7 @@ void main() {
 
     final c = tester.widget<NodeCanvas>(find.byType(NodeCanvas)).controller;
     final g = await tester.startGesture(
-      const Offset(700, 500),
+      const Offset(500, 520),
       kind: PointerDeviceKind.mouse,
     );
     await g.moveBy(const Offset(40, 30));
@@ -23,7 +28,7 @@ void main() {
     expect(c.viewport.pan.y, 30);
 
     final wheel = TestPointer(1, PointerDeviceKind.mouse);
-    await tester.sendEventToBinding(wheel.hover(const Offset(700, 500)));
+    await tester.sendEventToBinding(wheel.hover(const Offset(500, 520)));
     await tester.sendEventToBinding(wheel.scroll(const Offset(0, -100)));
     await tester.pump();
     expect(find.text('110%'), findsOneWidget);
@@ -34,17 +39,19 @@ void main() {
   ) async {
     await tester.pumpWidget(const DihuangStudio());
     expect(find.byType(NodeView), findsNWidgets(3));
-    expect(find.text('Text'), findsOneWidget);
-    expect(find.text('Number'), findsOneWidget);
-    expect(find.text('Show'), findsOneWidget);
+    expect(onCanvas('Text'), findsOneWidget);
+    expect(onCanvas('Number'), findsOneWidget);
+    expect(onCanvas('Show'), findsOneWidget);
 
     final c = tester.widget<NodeCanvas>(find.byType(NodeCanvas)).controller;
     expect(c.editor!.graph.links, hasLength(2));
     final show = c.layouts.keys.last;
     final before = c.layouts[show]!.bounds;
     // Drag the Show node by its title bar.
+    // The canvas starts right of the node library.
+    final origin = tester.getTopLeft(find.byType(NodeCanvas));
     final g = await tester.startGesture(
-      Offset(before.left + 60, before.top + 10),
+      origin + Offset(before.left + 60, before.top + 10),
       kind: PointerDeviceKind.mouse,
     );
     await g.moveBy(const Offset(50, 20));
@@ -54,5 +61,27 @@ void main() {
     expect(c.layouts[show]!.bounds.left, before.left + 50);
     expect(c.layouts[show]!.bounds.top, before.top + 20);
     expect(c.isSelected(show), isTrue);
+  });
+
+  testWidgets('the node library adds a node; the button hides it', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const DihuangStudio());
+    expect(find.byType(NodeLibrary), findsOneWidget);
+    expect(
+      find.text('A number from 0 to 100, whole or with decimals.'),
+      findsOneWidget,
+    );
+    final c = tester.widget<NodeCanvas>(find.byType(NodeCanvas)).controller;
+    await tester.tap(find.byKey(const ValueKey('library-item-demo.show')));
+    await tester.pump();
+    expect(c.editor!.graph.nodes, hasLength(4));
+    expect(c.selected, hasLength(1));
+    expect(find.byKey(const ValueKey('dihuang-minimap')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('studio-library-toggle')));
+    await tester.pump();
+    expect(find.byType(NodeLibrary), findsNothing);
+    expect(find.text('Nodes'), findsOneWidget);
   });
 }

@@ -33,6 +33,7 @@ class NodeSearch extends StatefulWidget {
     required this.onPick,
     required this.onClose,
     this.title,
+    this.grouped = false,
   });
 
   final List<SearchEntry> entries;
@@ -42,6 +43,10 @@ class NodeSearch extends StatefulWidget {
 
   /// A line above the box, such as which link is being joined.
   final String? title;
+
+  /// Sorts the types by category, with a heading for each, while nothing is
+  /// typed (the right-click menu).
+  final bool grouped;
 
   static const width = 260.0;
   static const rowHeight = 28.0;
@@ -56,10 +61,34 @@ class _NodeSearchState extends State<NodeSearch> {
   final _focus = FocusNode();
   int _index = 0;
 
-  List<SearchEntry> get _shown => [
-    for (final e in widget.entries)
-      if (searchMatches(e, _text.text)) e,
-  ];
+  bool get _headings => widget.grouped && _text.text.trim().isEmpty;
+
+  List<SearchEntry> get _shown {
+    final shown = [
+      for (final e in widget.entries)
+        if (searchMatches(e, _text.text)) e,
+    ];
+    if (_headings) {
+      shown.sort((a, b) {
+        final c = a.type.category.compareTo(b.type.category);
+        return c != 0 ? c : a.type.title.compareTo(b.type.title);
+      });
+    }
+    return shown;
+  }
+
+  /// The rows to show: a heading (string) before each category when
+  /// grouped, else only the entries.
+  List<Object> _rows(List<SearchEntry> shown) {
+    if (!_headings) return shown;
+    final rows = <Object>[];
+    String? last;
+    for (final e in shown) {
+      if (e.type.category != last) rows.add(last = e.type.category);
+      rows.add(e);
+    }
+    return rows;
+  }
 
   @override
   void initState() {
@@ -102,6 +131,10 @@ class _NodeSearchState extends State<NodeSearch> {
   Widget build(BuildContext context) {
     final t = widget.theme;
     final shown = _shown;
+    final rows = _rows(shown);
+    final active = shown.isEmpty
+        ? null
+        : shown[_index.clamp(0, shown.length - 1)];
     final style = TextStyle(color: t.nodeText, fontSize: 13);
     return Focus(
       onKeyEvent: _key,
@@ -155,14 +188,30 @@ class _NodeSearchState extends State<NodeSearch> {
               SizedBox(
                 height:
                     NodeSearch.rowHeight *
-                    (shown.length < NodeSearch.maxRows
-                        ? shown.length
+                    (rows.length < NodeSearch.maxRows
+                        ? rows.length
                         : NodeSearch.maxRows),
                 child: ListView.builder(
                   padding: EdgeInsets.zero,
-                  itemCount: shown.length,
+                  itemCount: rows.length,
                   itemExtent: NodeSearch.rowHeight,
-                  itemBuilder: (context, i) => _row(shown[i], i == _index),
+                  itemBuilder: (context, i) {
+                    final r = rows[i];
+                    return r is SearchEntry
+                        ? _row(r, identical(r, active))
+                        : _heading(r as String);
+                  },
+                ),
+              ),
+            if (active != null && active.type.description.isNotEmpty)
+              Padding(
+                key: const ValueKey('dihuang-search-about'),
+                padding: const EdgeInsets.fromLTRB(4, 6, 4, 2),
+                child: Text(
+                  active.type.description,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: style.copyWith(color: t.mutedText, fontSize: 12),
                 ),
               ),
           ],
@@ -170,6 +219,20 @@ class _NodeSearchState extends State<NodeSearch> {
       ),
     );
   }
+
+  Widget _heading(String category) => Container(
+    key: ValueKey('search-heading-$category'),
+    padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+    alignment: Alignment.bottomLeft,
+    child: Text(
+      category.toUpperCase(),
+      style: TextStyle(
+        color: widget.theme.mutedText,
+        fontSize: 11,
+        letterSpacing: .6,
+      ),
+    ),
+  );
 
   Widget _row(SearchEntry e, bool active) {
     final t = widget.theme;

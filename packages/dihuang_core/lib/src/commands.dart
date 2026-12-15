@@ -1,6 +1,7 @@
 import 'graph.dart';
 import 'node_type.dart';
 import 'problem.dart';
+import 'viewport.dart';
 
 /// What applying a command did.
 class CommandOutcome {
@@ -61,7 +62,11 @@ sealed class GraphCommand {
         for (final e in (json['to'] as Map).entries)
           e.key as String: CanvasPoint.fromJson(e.value),
       }),
-      'remove' => RemoveItems(nodes: strings('nodes'), links: strings('links')),
+      'remove' => RemoveItems(
+        nodes: strings('nodes'),
+        links: strings('links'),
+        groups: strings('groups'),
+      ),
       'restore' => RestoreItems(
         nodes: [
           for (final n in (json['nodes'] as List? ?? const []))
@@ -71,6 +76,19 @@ sealed class GraphCommand {
           for (final l in (json['links'] as List? ?? const []))
             Link.fromJson((l as Map).cast()),
         ],
+        groups: [
+          for (final g in (json['groups'] as List? ?? const []))
+            Group.fromJson((g as Map).cast()),
+        ],
+      ),
+      'add_group' => AddGroup(
+        json['title'] as String? ?? 'Group',
+        _box(json['box']),
+      ),
+      'set_group' => SetGroup(
+        json['group'] as String,
+        title: json['title'] as String?,
+        box: json['box'] == null ? null : _box(json['box']),
       ),
       'add_link' => AddLink(
         SocketRef.fromJson(json['from']),
@@ -98,6 +116,10 @@ sealed class GraphCommand {
     };
   }
 }
+
+CanvasRect _box(Object? json) => Group.fromJson({'id': 'g0', 'box': json}).box;
+
+List<double> _boxJson(CanvasRect b) => [b.left, b.top, b.right, b.bottom];
 
 GraphProblem _noNode(String id) =>
     GraphProblem('no_node', 'There is no node $id.', ids: [id]);
@@ -205,14 +227,25 @@ class MoveNodes extends GraphCommand {
 
 /// Removes nodes (with every link that touches them) and links.
 class RemoveItems extends GraphCommand {
-  const RemoveItems({this.nodes = const [], this.links = const []});
+  const RemoveItems({
+    this.nodes = const [],
+    this.links = const [],
+    this.groups = const [],
+  });
   final List<String> nodes, links;
+
+  /// Groups to remove; the nodes inside them stay.
+  final List<String> groups;
 
   @override
   String get op => 'remove';
 
   @override
-  Map<String, Object?> argsJson() => {'nodes': nodes, 'links': links};
+  Map<String, Object?> argsJson() => {
+    'nodes': nodes,
+    'links': links,
+    if (groups.isNotEmpty) 'groups': groups,
+  };
 
   @override
   CommandOutcome apply(Graph graph, NodeTypeRegistry types) {
@@ -222,6 +255,9 @@ class RemoveItems extends GraphCommand {
       for (final id in links)
         if (!graph.links.containsKey(id))
           GraphProblem('no_link', 'There is no link $id.', ids: [id]),
+      for (final id in groups)
+        if (!graph.groups.containsKey(id))
+          GraphProblem('no_group', 'There is no group $id.', ids: [id]),
     ];
     if (problems.isNotEmpty) return CommandOutcome.refused(problems);
     final linkIds = {
@@ -230,9 +266,16 @@ class RemoveItems extends GraphCommand {
     };
     final removedLinks = [for (final id in linkIds) graph.links.remove(id)!];
     final removedNodes = [for (final id in nodes) graph.nodes.remove(id)!];
+    final removedGroups = [for (final id in groups) graph.groups.remove(id)!];
     return CommandOutcome.ok(
-      [RestoreItems(nodes: removedNodes, links: removedLinks)],
-      touched: [...nodes, ...linkIds],
+      [
+        RestoreItems(
+          nodes: removedNodes,
+          links: removedLinks,
+          groups: removedGroups,
+        ),
+      ],
+      touched: [...nodes, ...linkIds, ...groups],
     );
   }
 }
@@ -240,9 +283,14 @@ class RemoveItems extends GraphCommand {
 /// Puts back nodes and links with their own ids (undo of a remove, and
 /// later paste).
 class RestoreItems extends GraphCommand {
-  const RestoreItems({this.nodes = const [], this.links = const []});
+  const RestoreItems({
+    this.nodes = const [],
+    this.links = const [],
+    this.groups = const [],
+  });
   final List<Node> nodes;
   final List<Link> links;
+  final List<Group> groups;
 
   @override
   String get op => 'restore';
@@ -251,6 +299,7 @@ class RestoreItems extends GraphCommand {
   Map<String, Object?> argsJson() => {
     'nodes': [for (final n in nodes) n.toJson()],
     'links': [for (final l in links) l.toJson()],
+    if (groups.isNotEmpty) 'groups': [for (final g in groups) g.toJson()],
   };
 
   @override
@@ -262,6 +311,9 @@ class RestoreItems extends GraphCommand {
       for (final l in links)
         if (graph.links.containsKey(l.id))
           GraphProblem('id_taken', 'Link id ${l.id} is in use.', ids: [l.id]),
+      for (final g in groups)
+        if (graph.groups.containsKey(g.id))
+          GraphProblem('id_taken', 'Group id ${g.id} is in use.', ids: [g.id]),
     ];
     if (problems.isNotEmpty) return CommandOutcome.refused(problems);
     for (final n in nodes) {
@@ -297,15 +349,25 @@ class RestoreItems extends GraphCommand {
       graph.links[l.id] = l;
       graph.reserveId(l.id);
     }
+    for (final g in groups) {
+      graph.groups[g.id] = g;
+      graph.reserveId(g.id);
+    }
+    final ids = [
+      ...nodes.map((n) => n.id),
+      ...links.map((l) => l.id),
+      ...groups.map((g) => g.id),
+    ];
     return CommandOutcome.ok(
       [
         RemoveItems(
           nodes: [for (final n in nodes) n.id],
           links: [for (final l in links) l.id],
+          groups: [for (final g in groups) g.id],
         ),
       ],
-      created: [...nodes.map((n) => n.id), ...links.map((l) => l.id)],
-      touched: [...nodes.map((n) => n.id), ...links.map((l) => l.id)],
+      created: ids,
+      touched: ids,
     );
   }
 }
@@ -413,6 +475,86 @@ class AddLink extends GraphCommand {
       ],
       created: [id],
       touched: [id, if (old != null) old.id],
+    );
+  }
+}
+
+/// Adds a titled group box.
+class AddGroup extends GraphCommand {
+  const AddGroup(this.title, this.box);
+  final String title;
+  final CanvasRect box;
+
+  @override
+  String get op => 'add_group';
+
+  @override
+  Map<String, Object?> argsJson() => {'title': title, 'box': _boxJson(box)};
+
+  @override
+  CommandOutcome apply(Graph graph, NodeTypeRegistry types) {
+    if (box.width <= 0 || box.height <= 0) {
+      return CommandOutcome.refused([
+        const GraphProblem('bad_box', 'A group needs a width and a height.'),
+      ]);
+    }
+    final id = graph.takeGroupId();
+    graph.groups[id] = Group(id: id, title: title, box: box);
+    return CommandOutcome.ok(
+      [
+        RemoveItems(groups: [id]),
+      ],
+      created: [id],
+      touched: [id],
+    );
+  }
+}
+
+/// Renames, moves or resizes a group (its nodes move with [MoveNodes]).
+class SetGroup extends GraphCommand {
+  const SetGroup(this.group, {this.title, this.box});
+  final String group;
+  final String? title;
+  final CanvasRect? box;
+
+  @override
+  String get op => 'set_group';
+
+  @override
+  Map<String, Object?> argsJson() => {
+    'group': group,
+    if (title != null) 'title': title,
+    if (box != null) 'box': _boxJson(box!),
+  };
+
+  @override
+  CommandOutcome apply(Graph graph, NodeTypeRegistry types) {
+    final g = graph.groups[group];
+    if (g == null) {
+      return CommandOutcome.refused([
+        GraphProblem('no_group', 'There is no group $group.', ids: [group]),
+      ]);
+    }
+    final b = box;
+    if (b != null && (b.width <= 0 || b.height <= 0)) {
+      return CommandOutcome.refused([
+        GraphProblem(
+          'bad_box',
+          'A group needs a width and a height.',
+          ids: [group],
+        ),
+      ]);
+    }
+    graph.groups[group] = g.copyWith(title: title, box: box);
+    return CommandOutcome.ok(
+      [
+        SetGroup(
+          group,
+          title: title == null ? null : g.title,
+          box: b == null ? null : g.box,
+        ),
+      ],
+      touched: [group],
     );
   }
 }

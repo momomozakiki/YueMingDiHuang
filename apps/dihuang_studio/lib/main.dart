@@ -9,8 +9,9 @@ void main() {
 }
 
 /// The studio app. It shows a small demo graph whose nodes you can select,
-/// move, collapse, edit, delete and link; the full add-node menu, files,
-/// the Settings page and the dashboard arrive in later stages.
+/// move, collapse, edit, delete, link, copy and group, with the node library
+/// on the left; files, the Settings page and the dashboard arrive in later
+/// stages.
 class DihuangStudio extends StatefulWidget {
   const DihuangStudio({super.key});
 
@@ -25,6 +26,8 @@ class _DihuangStudioState extends State<DihuangStudio> {
     editor: demoEditor(),
   );
 
+  bool library = true;
+
   @override
   void dispose() {
     canvas.dispose();
@@ -38,6 +41,34 @@ class _DihuangStudioState extends State<DihuangStudio> {
       colorSchemeSeed: const Color(0xFF8A6D1F),
       brightness: Brightness.dark,
     ),
-    home: Scaffold(body: NodeCanvas(controller: canvas, autofocus: true)),
+    home: Scaffold(
+      body: Row(
+        children: [
+          if (library)
+            NodeLibrary(
+              types: canvas.editor!.types.all,
+              onPick: canvas.addNodeInView,
+            ),
+          Expanded(
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: NodeCanvas(controller: canvas, autofocus: true),
+                ),
+                Positioned(
+                  left: 12,
+                  bottom: 12,
+                  child: FilledButton.tonal(
+                    key: const ValueKey('studio-library-toggle'),
+                    onPressed: () => setState(() => library = !library),
+                    child: Text(library ? 'Hide nodes' : 'Nodes'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
   );
 }

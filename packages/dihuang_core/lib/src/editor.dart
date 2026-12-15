@@ -185,7 +185,8 @@ class GraphEditor {
   _run(List<GraphCommand> commands) {
     final done = <CommandOutcome>[];
     final nodeCounter = graph.nextNodeNumber,
-        linkCounter = graph.nextLinkNumber;
+        linkCounter = graph.nextLinkNumber,
+        groupCounter = graph.nextGroupNumber;
     for (final c in commands) {
       final outcome = c.apply(graph, types);
       if (!outcome.applied) {
@@ -197,7 +198,11 @@ class GraphEditor {
             }
           }
         }
-        graph.rewindCounters(node: nodeCounter, link: linkCounter);
+        graph.rewindCounters(
+          node: nodeCounter,
+          link: linkCounter,
+          group: groupCounter,
+        );
         return (
           problems: outcome.problems,
           inverse: const [],
