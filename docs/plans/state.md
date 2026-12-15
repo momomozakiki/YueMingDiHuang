@@ -33,8 +33,8 @@ a connection is its own node; a light process.
 | 0 | Repository skeleton | done |
 | 1a | Graph model in dihuang_core | done |
 | 1r | Interaction research: features from other node editors, tested | done |
-| 1b | Canvas viewport: grid, pan, zoom | next |
-| 1c | Nodes: draw, sockets, settings widgets, select, move, delete | queued |
+| 1b | Canvas viewport: grid, pan, zoom | done |
+| 1c | Nodes: draw, sockets, settings widgets, select, move, delete | next |
 | 1d | Links: drag to connect, type check, re-route, delete | queued |
 | 1e | Add-node menu, keys, copy and paste, save and load, Settings page | queued |
 | 2 | Connections: DeepSeek, Ollama, SGLang | queued |
@@ -150,12 +150,42 @@ behaviour gets a widget test in the stage that builds it.
 
 Goal: a grid you can move around smoothly.
 
-- [ ] Grid with minor and major lines that thin out when zoomed far out.
-- [ ] Pan: left drag on empty canvas, middle drag, Space+drag, touchpad two-finger scroll.
-- [ ] Zoom around the pointer with the wheel, pinch or Ctrl+wheel; + and - zoom, 0 is 100%,
+- [x] Grid with minor and major lines that thin out when zoomed far out.
+- [x] Pan: left drag on empty canvas, middle drag, Space+drag, touchpad two-finger scroll.
+- [x] Zoom around the pointer with the wheel, pinch or Ctrl+wheel; + and - zoom, 0 is 100%,
       `.` fits; 1.1 per step and 10% to 300% are settings.
-- [ ] Setting for the design-tool style: left drag selects, wheel pans, Ctrl+wheel zooms.
-- [ ] Screen-to-canvas maths in pure Dart, unit tested; every gesture above widget tested.
+- [x] Setting for the design-tool style: left drag selects, wheel pans, Ctrl+wheel zooms.
+- [x] Screen-to-canvas maths in pure Dart, unit tested; every gesture above widget tested.
+
+Proof:
+
+- Maths: `CanvasViewport`, `CanvasRect`, `GridLevel` and `CanvasPrefs` in
+  `packages/dihuang_core/lib/src/viewport.dart`; 19 tests in `test/viewport_test.dart`
+  (round trips at many zooms, zoom keeps the point under the pointer still, clamping, n steps in
+  and out come back, fit, grid thinning with no crowding and a smooth fade, settings defaults,
+  refusals, and an agent changing an ordinary canvas setting).
+- Widget: `NodeCanvas`, `CanvasController`, `GridPainter` in `packages/yueming_dihuang`;
+  23 widget tests in `test/node_canvas_test.dart`, one per gesture: left, middle, Ctrl, touch and
+  touchpad pans; wheel, limits, touchpad pinch, touch pinch, keys, Ctrl+keys left alone, fit on an
+  empty canvas; the zoom buttons, and a press on a button not panning; the design-tool style
+  (left drag, Space and middle drag, wheel, Shift+wheel, Ctrl+wheel); settings driving step and
+  range; grid line counts at 100% and 10%; grab and grabbing cursors.
+- Studio app opens on the canvas; its test pans and zooms it.
+- Looked at rendered images of the canvas at 100%, 30% and 250%: lines evenly spaced, every fifth
+  brighter, minor lines fainter when zoomed out.
+
+Plan changes from 1b:
+
+- The core class is `CanvasViewport` (Flutter already has a `Viewport`). `pan` in the saved view
+  is the screen position of the canvas origin: `screen = canvas * zoom + pan`.
+- Fit never zooms above 100%, so a tiny graph is not blown up; an empty canvas fits to 100% at
+  the origin.
+- Scroll events from a touchpad pan, like its pan-zoom events, so two-finger scroll never zooms.
+- Settings keys: `canvas.zoom_min`, `canvas.zoom_max` (percent), `canvas.zoom_step`,
+  `canvas.grid_spacing`, `canvas.drag_style` (`pan` or `select`).
+- To check on a real Windows PC (tests cannot show these): one wheel event per notch, and whether
+  the touchpad sends pan-zoom events (Flutter's docs say precision touchpads do). If a notch sends
+  several events, zoom will be faster than one step and the step will be scaled by distance.
 
 ### Stage 1c: Nodes
 

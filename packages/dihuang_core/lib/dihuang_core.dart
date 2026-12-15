@@ -12,3 +12,4 @@ export 'src/graph_format.dart';
 export 'src/node_type.dart';
 export 'src/problem.dart';
 export 'src/settings.dart';
+export 'src/viewport.dart';
