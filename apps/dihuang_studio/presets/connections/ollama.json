@@ -7,5 +7,10 @@
   "model": "",
   "max_label": "secret",
   "on_exceed": "block",
-  "models": { "path": "/api/tags", "list": "models", "id": "name" }
+  "models": {
+    "path": "/api/tags",
+    "list": "models",
+    "id": "name"
+  },
+  "chat_path": "/v1/chat/completions"
 }

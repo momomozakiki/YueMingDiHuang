@@ -1,0 +1,545 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'connection.dart';
+import 'model_list.dart' show ReadEnvironment;
+
+String? _platformEnvironment(String name) => Platform.environment[name];
+
+/// One message of a chat: `system`, `user` or `assistant`.
+class ChatMessage {
+  const ChatMessage(this.role, this.content);
+  final String role;
+  final String content;
+
+  Map<String, Object?> toJson() => {'role': role, 'content': content};
+}
+
+/// What to ask the model.
+class ChatRequest {
+  const ChatRequest({required this.messages, required this.maxTokens});
+  final List<ChatMessage> messages;
+
+  /// The most tokens the model may write (`max_tokens`).
+  final int maxTokens;
+}
+
+/// Text that arrived while the reply streams in: the new [content] and
+/// [thinking] since the last piece (thinking is the reasoning some models
+/// send apart from the answer).
+class ChatPiece {
+  const ChatPiece({this.content = '', this.thinking = ''});
+  final String content;
+  final String thinking;
+  bool get isEmpty => content.isEmpty && thinking.isEmpty;
+}
+
+/// Stops a call or a run that is under way. One stop is enough; later
+/// calls do nothing.
+class StopSignal {
+  final _done = Completer<void>();
+  bool get stopped => _done.isCompleted;
+  Future<void> get whenStopped => _done.future;
+  void stop() {
+    if (!_done.isCompleted) _done.complete();
+  }
+}
+
+/// How a chat call ended: the whole reply, or one plain problem.
+class ChatResult {
+  const ChatResult.ok({
+    required this.content,
+    this.thinking = '',
+    this.finishReason = '',
+    this.inputTokens,
+    this.outputTokens,
+  }) : code = null,
+       message = null,
+       retryable = false;
+
+  const ChatResult.failed(
+    this.code,
+    this.message, {
+    this.retryable = false,
+    this.content = '',
+    this.thinking = '',
+  }) : finishReason = '',
+       inputTokens = null,
+       outputTokens = null;
+
+  final String content;
+  final String thinking;
+
+  /// `stop`, `length` (stopped at the output token limit), or what the
+  /// server said; empty when it said nothing.
+  final String finishReason;
+
+  /// Token counts when the server sent them; null when it didn't.
+  final int? inputTokens, outputTokens;
+
+  /// A short stable name, such as `not_running` or `key_refused`.
+  final String? code;
+
+  /// One plain sentence for a person. Never holds the key.
+  final String? message;
+
+  /// True when trying again may help (a busy or failing server) and no text
+  /// had arrived yet, so a second try can't repeat what was shown.
+  final bool retryable;
+
+  bool get ok => code == null;
+
+  /// True when the model stopped because it reached the output token limit.
+  bool get hitLimit => finishReason == 'length';
+
+  ChatResult _replaceKey(String key) {
+    if (ok || !message!.contains(key)) return this;
+    return ChatResult.failed(
+      code!,
+      message!.replaceAll(key, '•••'),
+      retryable: retryable,
+      content: content,
+      thinking: thinking,
+    );
+  }
+
+  @override
+  String toString() => ok ? 'reply: $content' : '$code: $message';
+}
+
+/// The limits a chat call works within (settings `runs.call_seconds` and
+/// `connections.local_any_host`).
+class ChatLimits {
+  const ChatLimits({this.seconds = 300, this.localAnyHost = false});
+  final int seconds;
+  final bool localAnyHost;
+}
+
+/// The longest single line of a streamed answer that is read. A longer line
+/// means the server isn't sending a chat stream.
+const _maxLineChars = 1 << 20;
+
+/// Sends [request] to the server behind [c] in the OpenAI chat style and
+/// streams the reply: [onPiece] gets each new piece of text as it arrives.
+///
+/// The same rules as the model list test apply: the key is read by name at
+/// call time and never kept, it is sent only over https or to this machine,
+/// no redirect is followed, and no message holds the key. The whole call is
+/// bounded by [limits]'s seconds. [stop] ends the call early.
+Future<ChatResult> streamChat(
+  Connection c,
+  ChatRequest request, {
+  ChatLimits limits = const ChatLimits(),
+  ReadEnvironment? readEnvironment,
+  void Function(ChatPiece piece)? onPiece,
+  StopSignal? stop,
+}) async {
+  final problems = c.check(localAnyHost: limits.localAnyHost);
+  if (problems.isNotEmpty) {
+    return ChatResult.failed(problems.first.code, problems.first.message);
+  }
+  if (c.model.trim().isEmpty) {
+    return ChatResult.failed(
+      'no_model',
+      '${c.name} has no model picked. Pick one on the Connections page.',
+    );
+  }
+  final base = c.uri!;
+  final where =
+      '${base.scheme}://${base.host}${base.hasPort ? ':${base.port}' : ''}';
+
+  String? key;
+  final ref = c.credentialRef;
+  if (ref != null) {
+    key = (readEnvironment ?? _platformEnvironment)(ref);
+    if (key == null || key.trim().isEmpty) {
+      return ChatResult.failed(
+        'key_missing',
+        'No key found for ${c.name}. Set the environment variable $ref to '
+            'your key, then restart the app.',
+      );
+    }
+    key = key.trim();
+    if (base.scheme != 'https' && !Connection.isThisMachine(base.host)) {
+      return const ChatResult.failed(
+        'key_not_safe',
+        'The key is only sent over https:// or to this machine.',
+      );
+    }
+  }
+
+  final client = HttpClient()
+    ..connectionTimeout = Duration(seconds: limits.seconds)
+    ..findProxy = c.hosted
+        ? HttpClient.findProxyFromEnvironment
+        : (_) => 'DIRECT';
+  final reader = _StreamReader(onPiece);
+  var why = ''; // why the client was closed early: 'stop' or 'time'
+  void close(String reason) {
+    if (why.isNotEmpty) return;
+    why = reason;
+    client.close(force: true);
+  }
+
+  final timer = Timer(Duration(seconds: limits.seconds), () => close('time'));
+  if (stop != null) unawaited(stop.whenStopped.then((_) => close('stop')));
+
+  ChatResult ended() => why == 'stop'
+      ? ChatResult.failed(
+          'stopped',
+          'Stopped.',
+          content: reader.content.toString(),
+          thinking: reader.thinking.toString(),
+        )
+      : ChatResult.failed(
+          'timed_out',
+          reader.started
+              ? 'The reply from $where took longer than ${limits.seconds} '
+                    'seconds, so it was stopped. You can raise "Call seconds" '
+                    'under Runs in Settings.'
+              : 'No answer from $where within ${limits.seconds} seconds.',
+          retryable: !reader.started,
+          content: reader.content.toString(),
+          thinking: reader.thinking.toString(),
+        );
+
+  ChatResult result;
+  try {
+    if (stop?.stopped ?? false) {
+      result = const ChatResult.failed('stopped', 'Stopped.');
+    } else {
+      result = await _call(client, base, key, c, request, reader, where);
+      if (why.isNotEmpty) result = ended();
+    }
+  } on SocketException catch (e) {
+    if (why.isNotEmpty) {
+      result = ended();
+    } else if (e.message.contains('host lookup') ||
+        (e.osError?.message.contains('host') ?? false)) {
+      result = ChatResult.failed(
+        'wrong_address',
+        'Couldn\'t find the server $where. Check the address.',
+      );
+    } else if (reader.started) {
+      result = reader.cutOff(where);
+    } else {
+      result = ChatResult.failed(
+        'not_running',
+        'Nothing answered at $where. Is the engine running?',
+      );
+    }
+  } on HandshakeException {
+    result = why.isNotEmpty
+        ? ended()
+        : ChatResult.failed(
+            'tls_failed',
+            'Couldn\'t make a secure connection to $where.',
+          );
+  } on HttpException {
+    result = why.isNotEmpty
+        ? ended()
+        : reader.started
+        ? reader.cutOff(where)
+        : ChatResult.failed(
+            'broke_off',
+            'The connection to $where broke off before the reply started.',
+            retryable: true,
+          );
+  } finally {
+    timer.cancel();
+    client.close(force: true);
+  }
+  final k = key;
+  return k == null || k.isEmpty ? result : result._replaceKey(k);
+}
+
+Future<ChatResult> _call(
+  HttpClient client,
+  Uri base,
+  String? key,
+  Connection c,
+  ChatRequest r,
+  _StreamReader reader,
+  String where,
+) async {
+  final request = await client.postUrl(base.replace(path: c.chatPath));
+  request.followRedirects = false;
+  request.headers
+    ..contentType = ContentType.json
+    ..set(HttpHeaders.acceptHeader, 'text/event-stream, application/json');
+  if (key != null) {
+    request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
+  }
+  request.add(
+    utf8.encode(
+      jsonEncode({
+        'model': c.model,
+        'messages': [for (final m in r.messages) m.toJson()],
+        'stream': true,
+        'stream_options': {'include_usage': true},
+        'max_tokens': r.maxTokens,
+      }),
+    ),
+  );
+  final response = await request.close();
+  final status = response.statusCode;
+  if (status != 200) {
+    final said = await _errorText(response);
+    return _statusProblem(status, said, c, where);
+  }
+  final type = response.headers.contentType?.mimeType ?? '';
+  if (type == 'application/json') {
+    // The server ignored `stream` and sent the whole reply at once.
+    final body = await _readAll(response);
+    return body == null ? _notAChat(where) : _wholeReply(body, reader, where);
+  }
+  final lines = response
+      .cast<List<int>>()
+      .transform(utf8.decoder)
+      .transform(const LineSplitter());
+  await for (final line in lines) {
+    if (line.length > _maxLineChars) return _notAChat(where);
+    final problem = reader.line(line, where);
+    if (problem != null) return problem;
+    if (reader.finished) break;
+  }
+  return reader.result(where);
+}
+
+ChatResult _notAChat(String where) => ChatResult.failed(
+  'not_a_chat',
+  '$where answered, but not with a chat reply. Check the chat path and the '
+      'engine.',
+);
+
+ChatResult _statusProblem(int status, String said, Connection c, String w) {
+  final detail = said.isEmpty ? '' : ' It said: $said';
+  if (status >= 300 && status < 400) {
+    return ChatResult.failed(
+      'redirect',
+      '$w sent the request somewhere else. Check the address; this app '
+          'doesn\'t follow a redirect.',
+    );
+  }
+  if (status == 401 || status == 403) {
+    return ChatResult.failed(
+      'key_refused',
+      c.credentialRef == null
+          ? '$w needs a key. Give the name of the environment variable that '
+                'holds it.'
+          : '$w refused the key in ${c.credentialRef}. Check the key.',
+    );
+  }
+  if (status == 402) {
+    return ChatResult.failed(
+      'no_balance',
+      '$w says the account has no balance left.$detail',
+    );
+  }
+  if (status == 404) {
+    return ChatResult.failed(
+      'not_found',
+      '$w has no chat at ${c.chatPath}, or doesn\'t have the model '
+          '${c.model}.$detail',
+    );
+  }
+  if (status == 429) {
+    return ChatResult.failed(
+      'busy',
+      '$w is busy or the rate limit was reached.$detail',
+      retryable: true,
+    );
+  }
+  if (status >= 500) {
+    return ChatResult.failed(
+      'server_error',
+      '$w answered with error $status.$detail',
+      retryable: true,
+    );
+  }
+  return ChatResult.failed(
+    'request_refused',
+    '$w refused the request (error $status).$detail',
+  );
+}
+
+/// The server's own error text, shortened, or empty. Read from the two
+/// shapes engines use: `{"error": {"message"}}` and `{"message"}`.
+Future<String> _errorText(HttpClientResponse response) async {
+  final body = await _readAll(response, limit: 64 * 1024);
+  if (body == null) return '';
+  return _messageIn(body);
+}
+
+String _messageIn(Object? json) {
+  if (json is! Map<String, Object?>) return '';
+  final error = json['error'];
+  final text = switch (error) {
+    {'message': final String m} => m,
+    final String m => m,
+    _ => json['message'] is String ? json['message'] as String : '',
+  };
+  final one = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  return one.length <= 200 ? one : '${one.substring(0, 199)}…';
+}
+
+Future<Object?> _readAll(
+  HttpClientResponse response, {
+  int limit = 16 * 1024 * 1024,
+}) async {
+  final bytes = <int>[];
+  await for (final chunk in response) {
+    bytes.addAll(chunk);
+    if (bytes.length > limit) return null;
+  }
+  try {
+    return jsonDecode(utf8.decode(bytes));
+  } on FormatException {
+    return null;
+  }
+}
+
+ChatResult _wholeReply(Object? json, _StreamReader reader, String where) {
+  if (json is! Map<String, Object?>) return _notAChat(where);
+  final said = _messageIn(json);
+  if (said.isNotEmpty && json['choices'] == null) {
+    return ChatResult.failed('server_error', '$where said: $said');
+  }
+  final choices = json['choices'];
+  if (choices is! List<Object?> || choices.isEmpty) return _notAChat(where);
+  final first = choices.first;
+  if (first is! Map<String, Object?>) return _notAChat(where);
+  final message = first['message'];
+  if (message is! Map<String, Object?>) return _notAChat(where);
+  final piece = ChatPiece(
+    content: _text(message['content']),
+    thinking: _text(message['reasoning_content'] ?? message['reasoning']),
+  );
+  reader.add(piece);
+  reader.finishReason = _text(first['finish_reason']);
+  reader.usage(json['usage']);
+  reader.finished = true;
+  return reader.result(where);
+}
+
+String _text(Object? v) => v is String ? v : '';
+
+/// Reads a server-sent event stream in the OpenAI chat shape: lines
+/// `data: {json}`, ended by `data: [DONE]`. Each chunk's
+/// `choices[].delta` carries `content` and thinking as `reasoning_content`
+/// (or `reasoning`); token counts come in `usage`, on the last content chunk
+/// or a chunk of their own.
+class _StreamReader {
+  _StreamReader(this.onPiece);
+
+  final void Function(ChatPiece)? onPiece;
+  final content = StringBuffer();
+  final thinking = StringBuffer();
+  String finishReason = '';
+  int? inputTokens, outputTokens;
+  bool started = false;
+  bool finished = false;
+
+  void add(ChatPiece piece) {
+    if (piece.isEmpty) return;
+    started = true;
+    content.write(piece.content);
+    thinking.write(piece.thinking);
+    onPiece?.call(piece);
+  }
+
+  void usage(Object? u) {
+    if (u is! Map<String, Object?>) return;
+    if (u['prompt_tokens'] is int) inputTokens = u['prompt_tokens'] as int;
+    if (u['completion_tokens'] is int) {
+      outputTokens = u['completion_tokens'] as int;
+    }
+  }
+
+  /// Reads one line; a problem ends the call.
+  ChatResult? line(String line, String where) {
+    if (!line.startsWith('data:')) {
+      // Blank lines, `: comments` and other fields carry nothing. A plain
+      // JSON error line (some engines send one) is read for its message.
+      final t = line.trim();
+      if (t.startsWith('{')) return _jsonError(t, where);
+      return null;
+    }
+    final payload = line.substring(5).trim();
+    if (payload.isEmpty) return null;
+    if (payload == '[DONE]') {
+      finished = true;
+      return null;
+    }
+    final Object? json;
+    try {
+      json = jsonDecode(payload);
+    } on FormatException {
+      return _notAChat(where);
+    }
+    if (json is! Map<String, Object?>) return _notAChat(where);
+    if (json['error'] != null || json['object'] == 'error') {
+      return _failedWith(_messageIn(json), where);
+    }
+    usage(json['usage']);
+    final choices = json['choices'];
+    if (choices is! List<Object?>) {
+      return json.containsKey('usage') ? null : _notAChat(where);
+    }
+    for (final choice in choices) {
+      if (choice is! Map<String, Object?>) return _notAChat(where);
+      final delta = choice['delta'];
+      if (delta is Map<String, Object?>) {
+        add(
+          ChatPiece(
+            content: _text(delta['content']),
+            thinking: _text(delta['reasoning_content'] ?? delta['reasoning']),
+          ),
+        );
+      }
+      final reason = choice['finish_reason'];
+      if (reason is String && reason.isNotEmpty) {
+        finishReason = reason.length <= 40 ? reason : reason.substring(0, 40);
+      }
+    }
+    return null;
+  }
+
+  ChatResult? _jsonError(String text, String where) {
+    Object? json;
+    try {
+      json = jsonDecode(text);
+    } on FormatException {
+      return null;
+    }
+    final said = _messageIn(json);
+    return said.isEmpty ? null : _failedWith(said, where);
+  }
+
+  ChatResult _failedWith(String said, String where) => ChatResult.failed(
+    'server_error',
+    said.isEmpty ? '$where sent an error.' : '$where said: $said',
+    retryable: !started,
+    content: content.toString(),
+    thinking: thinking.toString(),
+  );
+
+  ChatResult cutOff(String where) => ChatResult.failed(
+    'cut_off',
+    'The reply from $where stopped before it was finished.',
+    content: content.toString(),
+    thinking: thinking.toString(),
+  );
+
+  ChatResult result(String where) {
+    if (!finished && finishReason.isEmpty) return cutOff(where);
+    return ChatResult.ok(
+      content: content.toString(),
+      thinking: thinking.toString(),
+      finishReason: finishReason,
+      inputTokens: inputTokens,
+      outputTokens: outputTokens,
+    );
+  }
+}

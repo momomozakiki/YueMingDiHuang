@@ -1,0 +1,702 @@
+import 'dart:async';
+import 'dart:io' show Platform;
+import 'dart:math';
+
+import 'chat.dart';
+import 'connection.dart';
+import 'graph.dart';
+import 'model_list.dart' show ReadEnvironment;
+import 'node_type.dart';
+import 'problem.dart';
+import 'settings.dart';
+
+const promptNodeTypeId = 'core.prompt';
+const agentNodeTypeId = 'core.agent';
+const outputNodeTypeId = 'core.output';
+
+/// The Prompt node: text you type, sent to an agent.
+NodeType promptNodeType() => NodeType(
+  typeId: promptNodeTypeId,
+  title: 'Prompt',
+  category: 'Agents',
+  description: 'Text you type, such as a question, to send to an agent.',
+  outputs: const [SocketSpec('text', 'text')],
+  settings: const [
+    SettingSpec('text', SettingKind.multiline, label: 'Text', defaultValue: ''),
+  ],
+);
+
+/// The Agent node: sends its prompt to the model behind its connection and
+/// streams the reply out.
+NodeType agentNodeType() => NodeType(
+  typeId: agentNodeTypeId,
+  title: 'Agent',
+  category: 'Agents',
+  description:
+      'Asks the model behind its connection and streams the reply. '
+      'Instructions say how it should answer.',
+  inputs: const [
+    SocketSpec('connection', 'connection', required: true),
+    SocketSpec('prompt', 'text', required: true),
+  ],
+  outputs: const [SocketSpec('reply', 'text')],
+  settings: const [
+    SettingSpec(
+      'instructions',
+      SettingKind.multiline,
+      label: 'Instructions',
+      defaultValue: '',
+    ),
+  ],
+);
+
+/// The Output node: shows the text linked into it, as it streams in.
+NodeType outputNodeType() => NodeType(
+  typeId: outputNodeTypeId,
+  title: 'Output',
+  category: 'Agents',
+  description: 'Shows the text linked into it, such as an agent\'s reply.',
+  inputs: const [SocketSpec('text', 'text', required: true)],
+  showsResult: true,
+);
+
+/// The node types a run understands, apart from Connection.
+List<NodeType> agentNodeTypes() => [
+  promptNodeType(),
+  agentNodeType(),
+  outputNodeType(),
+];
+
+/// Runs and what they may do (stage 3). Read them with [RunLimits.of].
+const runSettings = [
+  SettingDef.number(
+    'runs.call_seconds',
+    group: SettingGroup.ordinary,
+    defaultValue: 300,
+    min: 10,
+    max: 3600,
+    description:
+        'Longest one agent call may take, in seconds, reply included. A '
+        'call that takes longer is stopped.',
+  ),
+  SettingDef.number(
+    'runs.retries',
+    group: SettingGroup.ordinary,
+    defaultValue: 2,
+    min: 0,
+    max: 10,
+    description:
+        'Times to try a call again when the server is busy or fails before '
+        'any reply arrives.',
+  ),
+  SettingDef.number(
+    'runs.max_output_tokens',
+    group: SettingGroup.safety,
+    defaultValue: 4096,
+    min: 16,
+    max: 393216,
+    description:
+        'Most tokens one agent call may write. A bigger number can cost more '
+        'on a paid service.',
+  ),
+  SettingDef.choice(
+    'runs.cost_ask',
+    group: SettingGroup.safety,
+    defaultValue: 'every_run',
+    choices: ['every_run', 'once_per_session'],
+    description:
+        'When to ask before a run uses a service that may cost money: every '
+        'run, or once per connection each time the app is open.',
+  ),
+  SettingDef.choice(
+    'runs.data_ask',
+    group: SettingGroup.safety,
+    defaultValue: 'first_time',
+    choices: ['every_run', 'first_time'],
+    description:
+        'When to ask before a run sends your text off this PC: every run, or '
+        'the first time for each connection each time the app is open.',
+  ),
+];
+
+/// The limits a run works within, from settings.
+class RunLimits {
+  const RunLimits({
+    this.callSeconds = 300,
+    this.retries = 2,
+    this.maxOutputTokens = 4096,
+    this.costAsk = 'every_run',
+    this.dataAsk = 'first_time',
+    this.localAnyHost = false,
+  });
+
+  factory RunLimits.of(SettingsStore s) => RunLimits(
+    callSeconds: s.value('runs.call_seconds') as int,
+    retries: s.value('runs.retries') as int,
+    maxOutputTokens: s.value('runs.max_output_tokens') as int,
+    costAsk: s.value('runs.cost_ask') as String,
+    dataAsk: s.value('runs.data_ask') as String,
+    localAnyHost: s.value('connections.local_any_host') as bool,
+  );
+
+  final int callSeconds;
+  final int retries;
+  final int maxOutputTokens;
+  final String costAsk;
+  final String dataAsk;
+  final bool localAnyHost;
+}
+
+/// Why a run must ask before it uses a connection.
+enum AskReason {
+  /// A hosted service, which may charge for each call.
+  costsMoney,
+
+  /// The text leaves this PC.
+  leavesPc,
+}
+
+/// One connection a run wants to use, and why it asks first.
+class ApprovalAsk {
+  const ApprovalAsk(this.connection, this.reasons);
+  final Connection connection;
+  final Set<AskReason> reasons;
+}
+
+/// Asks the owner; true means go ahead. Only the app asks, never an agent.
+typedef Approve = Future<bool> Function(List<ApprovalAsk> asks);
+
+/// What the owner said yes to while the app is open. Nothing here is saved,
+/// so each time the app opens it asks again.
+class RunApprovals {
+  final _costs = <String>{};
+  final _data = <String>{};
+
+  /// A hosted service may charge, so it counts as costing money.
+  static bool costsMoney(Connection c) => c.hosted;
+
+  /// Text sent to a hosted service or another computer leaves this PC.
+  static bool leavesPc(Connection c) =>
+      c.hosted || !Connection.isThisMachine(c.uri?.host ?? '');
+
+  /// A yes is for this connection at this address; a changed address asks
+  /// again.
+  static String _key(Connection c) => '${c.id} ${c.baseUrl.trim()}';
+
+  /// What must be asked before [connections] are used under [limits].
+  List<ApprovalAsk> needed(Iterable<Connection> connections, RunLimits limits) {
+    final asks = <ApprovalAsk>[];
+    final seen = <String>{};
+    for (final c in connections) {
+      if (!seen.add(_key(c))) continue;
+      final reasons = <AskReason>{
+        if (costsMoney(c) &&
+            (limits.costAsk != 'once_per_session' || !_costs.contains(_key(c))))
+          AskReason.costsMoney,
+        if (leavesPc(c) &&
+            (limits.dataAsk != 'first_time' || !_data.contains(_key(c))))
+          AskReason.leavesPc,
+      };
+      if (reasons.isNotEmpty) asks.add(ApprovalAsk(c, reasons));
+    }
+    return asks;
+  }
+
+  /// Remembers a yes to [asks].
+  void grant(List<ApprovalAsk> asks) {
+    for (final a in asks) {
+      final key = _key(a.connection);
+      if (a.reasons.contains(AskReason.costsMoney)) _costs.add(key);
+      if (a.reasons.contains(AskReason.leavesPc)) _data.add(key);
+    }
+  }
+
+  /// Forgets every yes.
+  void clear() {
+    _costs.clear();
+    _data.clear();
+  }
+}
+
+/// Where one node is in a run.
+enum NodeRunStatus { waiting, running, done, failed, skipped, stopped }
+
+/// What a node shows during and after a run. [text] and [thinking] are
+/// the whole text so far, not only the newest piece.
+class NodeRunState {
+  const NodeRunState(
+    this.status, {
+    this.text = '',
+    this.thinking = '',
+    this.message = '',
+  });
+
+  final NodeRunStatus status;
+  final String text;
+  final String thinking;
+
+  /// A plain sentence: a problem, a retry, or a note such as "stopped at the
+  /// output token limit".
+  final String message;
+
+  @override
+  String toString() => '${status.name}: $message';
+}
+
+/// How a run ended.
+enum RunOutcome {
+  /// Every needed node ran.
+  done,
+
+  /// The graph can't run as it is; [RunResult.problems] say why. Nothing
+  /// was sent.
+  cantRun,
+
+  /// The owner said no when asked. Nothing was sent.
+  refused,
+
+  /// A node failed.
+  failed,
+
+  /// Stopped by the owner.
+  stopped,
+}
+
+class RunResult {
+  const RunResult(
+    this.outcome, {
+    this.problems = const [],
+    this.message = '',
+    this.outputTokens,
+  });
+  final RunOutcome outcome;
+  final List<GraphProblem> problems;
+  final String message;
+
+  /// Tokens written by all agents, when every server reported them.
+  final int? outputTokens;
+}
+
+/// Waits before a retry; tests pass one that doesn't wait.
+typedef RetryWait = Future<void> Function(Duration delay);
+
+Future<void> _realWait(Duration d) => Future<void>.delayed(d);
+
+/// The wait before retry [attempt] (1, 2, ...): 1 s, 2 s, 4 s, up to 30 s.
+Duration retryDelay(int attempt) =>
+    Duration(seconds: min(30, 1 << (attempt - 1)));
+
+/// Runs the part of [graph] that feeds its Output nodes, one node at a time.
+///
+/// Before anything is sent the whole graph is checked, and a run that would
+/// use a service that may cost money or send text off this PC asks first
+/// through [approve], as the settings in [limits] say. [onNode] hears every
+/// change of a node's state, including each streamed piece of a reply.
+Future<RunResult> runGraph({
+  required Graph graph,
+  required NodeTypeRegistry types,
+  required Connection? Function(String id) connectionById,
+  required RunApprovals approvals,
+  required Approve approve,
+  RunLimits limits = const RunLimits(),
+  void Function(String nodeId, NodeRunState state)? onNode,
+  ReadEnvironment? readEnvironment,
+  StopSignal? stop,
+  RetryWait wait = _realWait,
+}) async {
+  final plan = planRun(
+    graph,
+    types,
+    connectionById,
+    limits: limits,
+    readEnvironment: readEnvironment,
+  );
+  if (plan.problems.isNotEmpty) {
+    return RunResult(
+      RunOutcome.cantRun,
+      problems: plan.problems,
+      message: plan.problems.first.message,
+    );
+  }
+  final asks = approvals.needed(plan.connections.values, limits);
+  if (asks.isNotEmpty) {
+    if (!await approve(asks)) {
+      return const RunResult(
+        RunOutcome.refused,
+        message: 'Not run: you said no, so nothing was sent.',
+      );
+    }
+    approvals.grant(asks);
+  }
+  void tell(String id, NodeRunState s) => onNode?.call(id, s);
+  for (final id in plan.order) {
+    tell(id, const NodeRunState(NodeRunStatus.waiting));
+  }
+
+  final values = <SocketRef, String>{};
+  int? tokens = 0;
+  String? failedNode;
+  final showsFailure = <String>{}; // Output nodes already showing it
+  var stopped = false;
+  for (final id in plan.order) {
+    final node = graph.nodes[id]!;
+    String input(String key) {
+      final link = graph.linkInto(SocketRef(id, key));
+      return link == null ? '' : values[link.from] ?? '';
+    }
+
+    if (failedNode != null || stopped) {
+      if (showsFailure.contains(id)) continue;
+      tell(
+        id,
+        NodeRunState(
+          stopped ? NodeRunStatus.stopped : NodeRunStatus.skipped,
+          message: stopped
+              ? 'Stopped before it ran.'
+              : 'Didn\'t run, because $failedNode failed.',
+        ),
+      );
+      continue;
+    }
+    if (stop?.stopped ?? false) {
+      stopped = true;
+      tell(
+        id,
+        const NodeRunState(
+          NodeRunStatus.stopped,
+          message: 'Stopped before it ran.',
+        ),
+      );
+      continue;
+    }
+    switch (node.typeId) {
+      case promptNodeTypeId:
+        final text = _setting(node, types, 'text');
+        values[SocketRef(id, 'text')] = text;
+        tell(id, NodeRunState(NodeRunStatus.done, text: text));
+      case connectionNodeTypeId:
+        values[SocketRef(id, 'connection')] = _setting(
+          node,
+          types,
+          'connection',
+        );
+        tell(id, const NodeRunState(NodeRunStatus.done));
+      case outputNodeTypeId:
+        final link = graph.linkInto(SocketRef(id, 'text'));
+        final from = link == null ? null : plan.thinking[link.from];
+        tell(
+          id,
+          NodeRunState(
+            NodeRunStatus.done,
+            text: input('text'),
+            thinking: from ?? '',
+          ),
+        );
+      case agentNodeTypeId:
+        final c = plan.connections[input('connection')]!;
+        final outputs = [
+          for (final l in graph.links.values)
+            if (l.from == SocketRef(id, 'reply') &&
+                graph.nodes[l.to.node]?.typeId == outputNodeTypeId)
+              l.to.node,
+        ];
+        final r = await _runAgent(
+          id,
+          c,
+          _messages(_setting(node, types, 'instructions'), input('prompt')),
+          limits,
+          readEnvironment,
+          stop,
+          wait,
+          (s) {
+            tell(id, s);
+            if (s.status == NodeRunStatus.running) {
+              for (final o in outputs) {
+                tell(o, s);
+              }
+            }
+          },
+        );
+        if (!r.ok) {
+          final status = r.code == 'stopped'
+              ? NodeRunStatus.stopped
+              : NodeRunStatus.failed;
+          tell(
+            id,
+            NodeRunState(
+              status,
+              text: r.content,
+              thinking: r.thinking,
+              message: r.message!,
+            ),
+          );
+          if (status == NodeRunStatus.stopped) {
+            stopped = true;
+          } else {
+            failedNode = '${c.name} in $id';
+            // Show the failure where the reply would have been too.
+            for (final o in outputs) {
+              showsFailure.add(o);
+              tell(
+                o,
+                NodeRunState(
+                  NodeRunStatus.failed,
+                  text: r.content,
+                  thinking: r.thinking,
+                  message: r.message!,
+                ),
+              );
+            }
+          }
+          continue;
+        }
+        values[SocketRef(id, 'reply')] = r.content;
+        plan.thinking[SocketRef(id, 'reply')] = r.thinking;
+        final out = r.outputTokens;
+        tokens = out == null || tokens == null ? null : tokens + out;
+        tell(
+          id,
+          NodeRunState(
+            NodeRunStatus.done,
+            text: r.content,
+            thinking: r.thinking,
+            message: r.hitLimit
+                ? 'Stopped at the output token limit '
+                      '(${limits.maxOutputTokens}). You can raise "Max output '
+                      'tokens" under Runs in Settings.'
+                : '',
+          ),
+        );
+    }
+  }
+  if (stopped) {
+    return const RunResult(RunOutcome.stopped, message: 'Stopped.');
+  }
+  if (failedNode != null) {
+    return RunResult(RunOutcome.failed, message: '$failedNode failed.');
+  }
+  return RunResult(RunOutcome.done, outputTokens: tokens);
+}
+
+List<ChatMessage> _messages(String instructions, String prompt) => [
+  if (instructions.trim().isNotEmpty) ChatMessage('system', instructions),
+  ChatMessage('user', prompt),
+];
+
+String _setting(Node node, NodeTypeRegistry types, String key) {
+  final v =
+      node.settings[key] ?? types[node.typeId]?.setting(key)?.defaultValue;
+  return v is String ? v : '';
+}
+
+Future<ChatResult> _runAgent(
+  String id,
+  Connection c,
+  List<ChatMessage> messages,
+  RunLimits limits,
+  ReadEnvironment? readEnvironment,
+  StopSignal? stop,
+  RetryWait wait,
+  void Function(NodeRunState) tell,
+) async {
+  final request = ChatRequest(
+    messages: messages,
+    maxTokens: limits.maxOutputTokens,
+  );
+  for (var attempt = 0; ; attempt++) {
+    final content = StringBuffer(), thinking = StringBuffer();
+    tell(
+      NodeRunState(
+        NodeRunStatus.running,
+        message: attempt == 0
+            ? 'Asking ${c.name}…'
+            : 'Trying again ($attempt of ${limits.retries})…',
+      ),
+    );
+    final r = await streamChat(
+      c,
+      request,
+      limits: ChatLimits(
+        seconds: limits.callSeconds,
+        localAnyHost: limits.localAnyHost,
+      ),
+      readEnvironment: readEnvironment,
+      stop: stop,
+      onPiece: (p) {
+        content.write(p.content);
+        thinking.write(p.thinking);
+        tell(
+          NodeRunState(
+            NodeRunStatus.running,
+            text: content.toString(),
+            thinking: thinking.toString(),
+            message: 'Answering…',
+          ),
+        );
+      },
+    );
+    if (r.ok || !r.retryable || attempt >= limits.retries) return r;
+    if (stop?.stopped ?? false) return r;
+    final delay = retryDelay(attempt + 1);
+    tell(
+      NodeRunState(
+        NodeRunStatus.running,
+        message:
+            '${r.message} Trying again in ${delay.inSeconds} s '
+            '(${attempt + 1} of ${limits.retries}).',
+      ),
+    );
+    await Future.any([wait(delay), if (stop != null) stop.whenStopped]);
+    if (stop?.stopped ?? false) {
+      return const ChatResult.failed('stopped', 'Stopped.');
+    }
+  }
+}
+
+/// What a run will do, worked out before anything is sent: the nodes in the
+/// order they run, the connections the agents use, or the problems that
+/// stop the run.
+class RunPlan {
+  RunPlan(this.order, this.connections, this.problems);
+  final List<String> order;
+
+  /// By connection id.
+  final Map<String, Connection> connections;
+  final List<GraphProblem> problems;
+
+  /// Thinking of each agent's reply, passed to the Output nodes it feeds.
+  final thinking = <SocketRef, String>{};
+}
+
+/// Checks [graph] and orders the nodes that feed its Output nodes. Every
+/// problem is found, not only the first, so the owner can fix them in one go.
+RunPlan planRun(
+  Graph graph,
+  NodeTypeRegistry types,
+  Connection? Function(String id) connectionById, {
+  RunLimits limits = const RunLimits(),
+  ReadEnvironment? readEnvironment,
+}) {
+  final env = readEnvironment ?? (String name) => Platform.environment[name];
+  final problems = <GraphProblem>[];
+  void p(String code, String message, List<String> ids) =>
+      problems.add(GraphProblem(code, message, ids: ids));
+
+  final targets = [
+    for (final n in graph.nodesInOrder)
+      if (n.typeId == outputNodeTypeId) n.id,
+  ];
+  if (targets.isEmpty) {
+    p(
+      'no_output',
+      'Nothing to run: add an Output node and link an agent\'s reply into it.',
+      const [],
+    );
+    return RunPlan(const [], const {}, problems);
+  }
+
+  const runnable = {
+    promptNodeTypeId,
+    agentNodeTypeId,
+    outputNodeTypeId,
+    connectionNodeTypeId,
+  };
+  final order = <String>[];
+  final done = <String>{}, visiting = <String>{};
+  void visit(String id) {
+    if (done.contains(id)) return;
+    if (!visiting.add(id)) {
+      p('loop', 'Node $id is part of a loop, so it can\'t run.', [id]);
+      return;
+    }
+    final node = graph.nodes[id]!;
+    final type = types[node.typeId];
+    if (type == null || !runnable.contains(node.typeId)) {
+      p(
+        'cant_run_node',
+        'Node $id (${type?.title ?? node.typeId}) can\'t run yet: only '
+            'Prompt, Agent, Output and Connection nodes run in this version.',
+        [id],
+      );
+    } else {
+      for (final input in type.inputs) {
+        final link = graph.linkInto(SocketRef(id, input.key));
+        if (link == null) {
+          if (input.required) {
+            p(
+              'missing_input',
+              '${type.title} $id needs a link into "${input.label}".',
+              [id, input.key],
+            );
+          }
+        } else {
+          visit(link.from.node);
+        }
+      }
+    }
+    visiting.remove(id);
+    done.add(id);
+    order.add(id);
+  }
+
+  for (final t in targets) {
+    visit(t);
+  }
+
+  final connections = <String, Connection>{};
+  for (final id in order) {
+    final node = graph.nodes[id]!;
+    switch (node.typeId) {
+      case promptNodeTypeId:
+        if (_setting(node, types, 'text').trim().isEmpty) {
+          p('empty_prompt', 'Prompt $id is empty. Type what to ask.', [id]);
+        }
+      case connectionNodeTypeId:
+        final cid = _setting(node, types, 'connection');
+        if (cid.isEmpty) {
+          p(
+            'no_connection',
+            'Connection $id has none picked. Pick one on the node.',
+            [id],
+          );
+          continue;
+        }
+        final c = connectionById(cid);
+        if (c == null) {
+          p(
+            'missing_connection',
+            'Connection $id uses "$cid", which is not in your connections. '
+                'Add it on the Connections page or pick another.',
+            [id, cid],
+          );
+          continue;
+        }
+        if (connections.containsKey(cid)) continue;
+        final found = c.check(localAnyHost: limits.localAnyHost);
+        for (final f in found) {
+          p(f.code, '${c.name}: ${f.message}', [id, cid]);
+        }
+        if (c.model.trim().isEmpty) {
+          p(
+            'no_model',
+            '${c.name} has no model picked. Pick one on the Connections page.',
+            [id, cid],
+          );
+        }
+        final ref = c.credentialRef;
+        if (ref != null) {
+          final key = env(ref);
+          if (key == null || key.trim().isEmpty) {
+            p(
+              'key_missing',
+              'No key found for ${c.name}. Set the environment variable $ref '
+                  'to your key, then restart the app.',
+              [id, cid],
+            );
+          }
+        }
+        connections[cid] = c;
+    }
+  }
+  return RunPlan(order, connections, problems);
+}

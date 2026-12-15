@@ -88,6 +88,7 @@ class NodeType {
     this.inputs = const [],
     this.outputs = const [],
     this.settings = const [],
+    this.showsResult = false,
   }) {
     _unique([for (final s in inputs) s.key], 'input');
     _unique([for (final s in outputs) s.key], 'output');
@@ -104,6 +105,10 @@ class NodeType {
   final List<SocketSpec> inputs;
   final List<SocketSpec> outputs;
   final List<SettingSpec> settings;
+
+  /// True for a node that shows what a run produced (such as an Output
+  /// node), so it gets room in its body for the text.
+  final bool showsResult;
 
   SocketSpec? input(String key) => _find(inputs, key);
   SocketSpec? output(String key) => _find(outputs, key);
