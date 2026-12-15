@@ -110,10 +110,19 @@ jobs:
           path: apps/dihuang_studio/build/installer/*.exe
           if-no-files-found: error
 
-      - name: Draft release
+      - name: Release page
+        # A tag pushed by git gets a new draft release. A tag made on GitHub's
+        # "Draft a new release" page already has its release; the installer
+        # is added to it.
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $setup = Get-ChildItem apps/dihuang_studio/build/installer/*.exe | Select-Object -First 1
-          gh release create $env:GITHUB_REF_NAME $setup.FullName --draft --title "YueMingDiHuang Studio $env:GITHUB_REF_NAME" --notes-file apps/dihuang_studio/installer/RELEASE_NOTES.md
+          gh release view $env:GITHUB_REF_NAME --json tagName 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME $setup.FullName --clobber
+          } else {
+            gh release create $env:GITHUB_REF_NAME $setup.FullName --draft --title "YueMingDiHuang Studio $env:GITHUB_REF_NAME" --notes-file apps/dihuang_studio/installer/RELEASE_NOTES.md
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Could not put the installer on the release" }

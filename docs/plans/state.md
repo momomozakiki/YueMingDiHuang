@@ -986,7 +986,8 @@ Proof (8b):
   YuemingSGLang's settings, connections and engine call, its tools as `HostNode`s with their
   own approvals and labels, and the canvas as a new editor tab beside the chat page). Every
   step is one the example host does and tests. Nothing was changed in YuemingSGLang.
-- Tag: `v0.8.0` on the merge of PR 18.
+- Tag: `v0.8.0`, made by the owner on GitHub's "Draft a new release" page, since pushing tags from here
+  is refused. The Release workflow then adds the installer to that release.
 
 Plan changes from 8a:
 
