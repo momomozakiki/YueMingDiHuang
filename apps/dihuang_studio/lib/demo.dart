@@ -59,8 +59,8 @@ NodeTypeRegistry demoTypes() => NodeTypeRegistry()
 
 /// A small starter graph: two sources linked into a Show node, laid out
 /// left to right.
-GraphEditor demoEditor() {
-  final editor = GraphEditor(Graph(), demoTypes());
+GraphEditor demoEditor([NodeTypeRegistry? types]) {
+  final editor = GraphEditor(Graph(), types ?? demoTypes());
   editor.apply([
     const AddNode('demo.text', CanvasPoint(80, 80)), // n1
     const AddNode('demo.number', CanvasPoint(80, 280)), // n2

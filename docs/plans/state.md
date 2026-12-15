@@ -37,8 +37,8 @@ a connection is its own node; a light process.
 | 1c | Nodes: draw, sockets, settings widgets, select, move, delete | done |
 | 1d | Links: drag to connect, type check, re-route, delete | done |
 | 1e | Canvas tools: add-node menus, node library, copy and paste, groups, minimap | done |
-| 1f | Files and Settings page: save, open, autosave, every setting in one place | next |
-| 2 | Connections: DeepSeek, Ollama, SGLang | queued |
+| 1f | Files and Settings page: save, open, recovery copy, every setting in one place | done |
+| 2 | Connections: DeepSeek, Ollama, SGLang | next |
 | 3 | One agent that runs | queued |
 | 4 | Tools layer and MCP server | queued |
 | 5 | Builder agent node | queued |
@@ -345,12 +345,44 @@ Plan changes from 1e:
 
 Goal: build a graph, save it, close the app and open it again, with every setting in one place.
 
-- [ ] Save and open graph files (Ctrl+S, Ctrl+Shift+S, Ctrl+O), with a file name in the title
-      and a mark for unsaved changes; problems in a file are listed, not fatal.
-- [ ] Autosave to a recovery file (setting, default 30 s after a change; off allowed), offered
-      back when the app starts after a crash.
-- [ ] Settings page listing every setting with its default, group, reset and change log.
-- [ ] You can build, save and reopen a small graph in the Windows app (checked on Windows).
+- [x] New, Open, Save and Save as (Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S, and buttons in the top
+      bar), with the file name in the bar and "not saved" while there are changes; before New,
+      Open or closing the app with unsaved changes it asks Save, Don't save or Cancel. A file
+      that isn't a graph says why and keeps the open graph; problems inside a file are listed and
+      the rest opens.
+- [x] Recovery copy: 30 s after a change (setting; can be off) the unsaved graph is copied to the
+      studio's own folder, never over your file. Saving, New, Open and closing cleanly delete it.
+      At the next start it is offered back with Bring it back or Discard.
+- [x] Settings page listing every setting by section with its description, value, default,
+      limits, Ordinary or Safety mark, a Reset button, agents' proposals to approve or reject, and
+      the change log with who and when. Changes apply at once and are saved with the log.
+- [ ] Checked on Windows: build, save, close and reopen a small graph. The Windows build passes in
+      CI; the round trip by hand is for the owner to try.
+
+Proof:
+
+- Core: `GraphDocument` (path, name, unsaved flag from the editor's change count), recovery copy
+  text and reading it back, settings listeners, a settings file with values, the change log (kept
+  to `settings.log_entries`) and open proposals, three new settings. 9 new tests in
+  `test/document_test.dart`, 122 core tests in all.
+- Studio: `storage.dart` (the studio folder, `%LOCALAPPDATA%\YueMingDiHuang` on Windows, files
+  written beside the target and then swapped in so a crash never leaves half a file; the system
+  open and save dialogs through `file_selector`, BSD licence), `settings_page.dart`, and the top
+  bar, recovery bar, keys and close prompt in `main.dart`. 15 new tests in
+  `test/studio_files_test.dart`: unsaved mark, first save asking where, later saves in place,
+  cancelled dialog, Save as; Ctrl+O; Cancel, Don't save and Save before Open and New; a file that
+  isn't a graph; a file with a broken link; the close prompt; recovery copy after 30 s and gone
+  after saving, the wait setting and turning it off, Bring it back saving to the old path,
+  Discard; saved settings reaching the canvas; every setting on the page, a typed value applied,
+  saved and logged, a value out of limits refused, Reset; minimap switch; an agent's proposal
+  approved and another rejected.
+- Looked at rendered images of the top bar, the recovery bar and the Settings page.
+
+Plan changes from 1f:
+
+- Autosave writes a recovery copy, not your file, so an unfinished change never overwrites a good
+  file; this is what the setting now says.
+- The canvas stays free of file code, so YuemingSGLang can embed it and keep its own files.
 
 ### Stage 2: Connections
 

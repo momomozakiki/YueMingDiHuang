@@ -127,6 +127,17 @@ class SettingChange {
     'at': at.toUtc().toIso8601String(),
     if (proposal != null) 'proposal': proposal,
   };
+
+  static SettingChange fromJson(Map<String, Object?> json) => SettingChange(
+    sequence: json['sequence'] as int,
+    kind: SettingChangeKind.values.byName(json['kind'] as String),
+    key: json['key'] as String,
+    from: json['from'],
+    to: json['to'],
+    author: Author.fromJson((json['author'] as Map).cast()),
+    at: DateTime.parse(json['at'] as String),
+    proposal: json['proposal'] as int?,
+  );
 }
 
 /// A looser safety value an agent asked for, waiting for the owner.
@@ -151,7 +162,19 @@ class SettingProposal {
     'author': author.toJson(),
     'reason': reason,
   };
+
+  static SettingProposal fromJson(Map<String, Object?> json) => SettingProposal(
+    json['id'] as int,
+    json['key'] as String,
+    json['value']!,
+    Author.fromJson((json['author'] as Map).cast()),
+    (json['reason'] as String?) ?? '',
+  );
 }
+
+/// The settings file: values, change log and open proposals.
+const settingsFormatName = 'yueming_dihuang.settings';
+const settingsFormatVersion = 1;
 
 /// The answer to a settings call: done, waiting for the owner, or refused.
 class SettingResult {
@@ -187,6 +210,17 @@ class SettingsStore {
   final _log = <SettingChange>[];
   final _proposals = <int, SettingProposal>{};
   int _sequence = 0, _nextProposal = 1;
+
+  final _listeners = <void Function()>[];
+
+  /// Called after every change, reset, proposal, decision and load.
+  void addListener(void Function() listener) => _listeners.add(listener);
+  void removeListener(void Function() listener) => _listeners.remove(listener);
+  void _notify() {
+    for (final l in List.of(_listeners)) {
+      l();
+    }
+  }
 
   Iterable<SettingDef> get defs => _defs.values;
   SettingDef? def(String key) => _defs[key];
@@ -323,11 +357,84 @@ class SettingsStore {
       final def = _defs[e.key];
       if (def == null || e.value == null || def.check(e.value) != null) {
         skipped.add(e.key);
+      } else if (e.value == _defs[e.key]!.defaultValue) {
+        _values.remove(e.key);
       } else {
         _values[e.key] = e.value!;
       }
     }
+    _notify();
     return skipped;
+  }
+
+  /// Everything to save: values that differ from the default, the last
+  /// [logLimit] log entries (the `settings.log_entries` setting when it
+  /// exists) and the open proposals.
+  Map<String, Object?> stateToJson({int? logLimit}) {
+    final limit =
+        logLimit ??
+        (_defs.containsKey('settings.log_entries')
+            ? (value('settings.log_entries') as num).toInt()
+            : 500);
+    final log = _log.length > limit ? _log.sublist(_log.length - limit) : _log;
+    return {
+      'format': settingsFormatName,
+      'version': settingsFormatVersion,
+      'values': toJson(),
+      'log': [for (final c in log) c.toJson()],
+      'proposals': [for (final p in _proposals.values) p.toJson()],
+    };
+  }
+
+  /// Loads a saved settings file. Returns what could not be used (a bad
+  /// value, an unknown setting, a broken log line); the rest still loads.
+  List<String> loadState(Map<String, Object?> json) {
+    if (json['format'] != settingsFormatName) {
+      return ['not a settings file'];
+    }
+    final problems = <String>[];
+    final version = json['version'];
+    if (version is! int || version > settingsFormatVersion) {
+      problems.add('settings file version $version is newer than this app');
+    }
+    final values = json['values'];
+    if (values is Map) {
+      problems.addAll([
+        for (final k in loadJson(values.cast<String, Object?>()))
+          'setting $k: unknown or out of limits',
+      ]);
+    }
+    final log = json['log'];
+    if (log is List) {
+      for (final e in log) {
+        try {
+          _log.add(SettingChange.fromJson((e as Map).cast()));
+        } on Object {
+          problems.add('a change log line could not be read');
+        }
+      }
+      for (final c in _log) {
+        if (c.sequence > _sequence) _sequence = c.sequence;
+      }
+    }
+    final proposals = json['proposals'];
+    if (proposals is List) {
+      for (final e in proposals) {
+        try {
+          final p = SettingProposal.fromJson((e as Map).cast());
+          if (_defs[p.key]?.check(p.value) != null || _defs[p.key] == null) {
+            problems.add('proposal for ${p.key}: unknown or out of limits');
+            continue;
+          }
+          _proposals[p.id] = p;
+          if (p.id >= _nextProposal) _nextProposal = p.id + 1;
+        } on Object {
+          problems.add('a proposal could not be read');
+        }
+      }
+    }
+    _notify();
+    return problems;
   }
 
   void _set(
@@ -366,6 +473,7 @@ class SettingsStore {
         proposal: proposal,
       ),
     );
+    _notify();
   }
 
   SettingDef _need(String key) =>
@@ -383,6 +491,36 @@ const coreSettings = [
     description: 'How many steps undo keeps.',
   ),
   ...canvasSettings,
+  ...fileSettings,
+];
+
+/// Saving and the settings log (stage 1f).
+const fileSettings = [
+  SettingDef.toggle(
+    'files.autosave',
+    group: SettingGroup.ordinary,
+    defaultValue: true,
+    description:
+        'Keep a recovery copy of unsaved work, offered back if the app '
+        'closes without saving. Your own file is only written when you '
+        'save.',
+  ),
+  SettingDef.number(
+    'files.autosave_seconds',
+    group: SettingGroup.ordinary,
+    defaultValue: 30,
+    min: 5,
+    max: 600,
+    description: 'Seconds after a change before the recovery copy is written.',
+  ),
+  SettingDef.number(
+    'settings.log_entries',
+    group: SettingGroup.ordinary,
+    defaultValue: 500,
+    min: 50,
+    max: 10000,
+    description: 'How many settings changes the change log keeps.',
+  ),
 ];
 
 /// The canvas view settings (stage 1b). Read them with `CanvasPrefs`.
