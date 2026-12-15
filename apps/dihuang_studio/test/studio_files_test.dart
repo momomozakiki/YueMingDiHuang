@@ -85,7 +85,7 @@ void main() {
         disk.files[r'C:\graphs\first.json']!,
         s.types,
       );
-      expect(saved.graph.nodes, hasLength(4));
+      expect(saved.graph.nodes, hasLength(5));
 
       picker.lastSuggested = null;
       s.doc.editor.undo();
@@ -99,7 +99,7 @@ void main() {
           disk.files[r'C:\graphs\first.json']!,
           s.types,
         ).graph.nodes,
-        hasLength(3),
+        hasLength(4),
       );
     });
 
@@ -144,7 +144,7 @@ void main() {
       await tapKey(tester, 'studio-open');
       expect(find.text('Save changes to Untitled?'), findsOneWidget);
       await tapKey(tester, 'ask-cancel');
-      expect(s.doc.editor.graph.nodes, hasLength(4));
+      expect(s.doc.editor.graph.nodes, hasLength(5));
 
       await tapKey(tester, 'studio-open');
       await tapKey(tester, 'ask-drop');
@@ -159,7 +159,9 @@ void main() {
         hasLength(2),
       );
       expect(title(tester), 'Untitled');
-      expect(s.doc.editor.graph.nodes, isEmpty);
+      // New starts on the starter graph again, with nothing to undo.
+      expect(s.doc.editor.graph.nodes, hasLength(4));
+      expect(s.doc.editor.canUndo, isFalse);
     });
 
     testWidgets('a file that is not a graph says why and keeps the graph', (
@@ -171,7 +173,7 @@ void main() {
       await tapKey(tester, 'studio-open');
       expect(find.text('Couldn\'t open bad.json'), findsOneWidget);
       expect(find.textContaining('not a'), findsOneWidget);
-      expect(s.doc.editor.graph.nodes, hasLength(3));
+      expect(s.doc.editor.graph.nodes, hasLength(4));
     });
 
     testWidgets('a file with problems opens and lists them', (tester) async {
@@ -227,7 +229,7 @@ void main() {
       expect(disk.recovery, isNull);
       await tester.pump(const Duration(seconds: 2));
       final r = readRecovery(disk.recovery, s.types)!;
-      expect(r.load.graph.nodes, hasLength(4));
+      expect(r.load.graph.nodes, hasLength(5));
       expect(r.path, isNull);
       picker.save = '/g/a.json';
       await ctrl(tester, LogicalKeyboardKey.keyS);
@@ -278,7 +280,7 @@ void main() {
       final s = await studio(tester);
       await tapKey(tester, 'recovery-discard');
       expect(disk.recovery, isNull);
-      expect(s.doc.editor.graph.nodes, hasLength(3));
+      expect(s.doc.editor.graph.nodes, hasLength(4));
     });
   });
 

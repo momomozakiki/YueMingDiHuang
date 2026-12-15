@@ -409,7 +409,27 @@ class CanvasController extends ChangeNotifier {
     ], label: collapse ? 'Collapse' : 'Expand');
   }
 
-  /// Sets one setting of one node (null goes back to the default).
+  // ---- runs ---------------------------------------------------------------
+
+  Map<String, NodeRunState> _runStates = const {};
+
+  /// Where each node is in the current or last run, by node id. Not part of
+  /// the graph and not undone: the app sets it while a run goes.
+  Map<String, NodeRunState> get runStates => _runStates;
+
+  /// Sets one node's run state; nodes drawn again pick it up.
+  void setRunState(String nodeId, NodeRunState state) {
+    _runStates = Map.unmodifiable({..._runStates, nodeId: state});
+    notifyListeners();
+  }
+
+  /// Forgets every run state, as before the first run.
+  void clearRunStates() {
+    if (_runStates.isEmpty) return;
+    _runStates = const {};
+    notifyListeners();
+  }
+
   // ---- connections ------------------------------------------------------
 
   List<ConnectionOption> _connections = const [];
@@ -422,6 +442,7 @@ class CanvasController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Sets one setting of one node (null goes back to the default).
   List<GraphProblem> setSetting(String node, String key, Object? value) {
     final e = _editor;
     if (e == null) return const [];

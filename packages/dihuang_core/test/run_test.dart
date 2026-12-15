@@ -582,6 +582,37 @@ void main() {
       expect(s.change('runs.retries', 5, author: agent).done, isTrue);
     });
   });
+
+  test('a host can put in its own chat call', () async {
+    final seen = <ChatRequest>[];
+    final states = <String, NodeRunState>{};
+    final r = await runGraph(
+      graph: agentGraph(prompt: 'Ping').graph,
+      types: registry(),
+      connectionById: (id) => local('http://127.0.0.1:1'),
+      approvals: RunApprovals(),
+      approve: (_) async => fail_('a local run does not ask'),
+      onNode: (id, s) => states[id] = s,
+      chat:
+          (
+            c,
+            request, {
+            limits = const ChatLimits(),
+            readEnvironment,
+            onPiece,
+            stop,
+          }) async {
+            seen.add(request);
+            onPiece?.call(const ChatPiece(content: 'Po', thinking: 't'));
+            onPiece?.call(const ChatPiece(content: 'ng'));
+            return const ChatResult.ok(content: 'Pong', thinking: 't');
+          },
+    );
+    expect(r.outcome, RunOutcome.done);
+    expect(seen.single.messages.last.content, 'Ping');
+    expect(states['n4']!.text, 'Pong');
+    expect(states['n4']!.thinking, 't');
+  });
 }
 
 Never fail_(String why) => throw StateError(why);

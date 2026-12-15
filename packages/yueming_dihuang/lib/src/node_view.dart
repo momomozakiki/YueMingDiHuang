@@ -1,4 +1,5 @@
 import 'package:dihuang_core/dihuang_core.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter/widgets.dart';
 
 import 'canvas_controller.dart' show ConnectionOption;
@@ -20,6 +21,7 @@ class NodeView extends StatelessWidget {
     required this.onSetting,
     this.connections = const [],
     this.onOpenPicker,
+    this.run,
   });
 
   final Node node;
@@ -38,6 +40,9 @@ class NodeView extends StatelessWidget {
   /// list of connections for setting [key].
   final void Function(String key)? onOpenPicker;
 
+  /// Where this node is in the current or last run; null before any run.
+  final NodeRunState? run;
+
   @override
   Widget build(BuildContext context) {
     final x0 = layout.bounds.left, y0 = layout.bounds.top;
@@ -46,6 +51,12 @@ class NodeView extends StatelessWidget {
     Offset at(CanvasPoint p) => Offset(p.x - x0, p.y - y0);
     final t = type;
     final title = node.title ?? t?.title ?? node.typeId;
+    final r = run;
+    final runColor = switch (r?.status) {
+      NodeRunStatus.running => theme.running,
+      NodeRunStatus.failed => theme.failed,
+      _ => null,
+    };
 
     final children = <Widget>[
       // Card.
@@ -55,8 +66,10 @@ class NodeView extends StatelessWidget {
             color: theme.nodeBackground,
             borderRadius: BorderRadius.circular(6),
             border: Border.all(
-              color: selected ? theme.selectedBorder : theme.nodeBorder,
-              width: selected ? 2 : 1,
+              color: selected
+                  ? theme.selectedBorder
+                  : runColor ?? theme.nodeBorder,
+              width: selected || runColor != null ? 2 : 1,
             ),
           ),
         ),
@@ -94,6 +107,7 @@ class NodeView extends StatelessWidget {
                   ),
                 ),
               ),
+              if (r != null) _runMark(r),
             ],
           ),
         ),
@@ -158,6 +172,55 @@ class NodeView extends StatelessWidget {
           ),
         );
       }
+      final result = layout.result;
+      if (result != null) {
+        children.add(
+          Positioned.fromRect(
+            rect: local(result),
+            child: ResultView(
+              key: ValueKey('result-${node.id}'),
+              nodeId: node.id,
+              state: r,
+              theme: theme,
+            ),
+          ),
+        );
+      }
+    }
+
+    // A note under a node without a result area: why it failed, or what it
+    // is doing now (asking, trying again). It sits outside the node's box.
+    if (r != null &&
+        layout.result == null &&
+        r.message.isNotEmpty &&
+        r.status != NodeRunStatus.done) {
+      children.add(
+        Positioned(
+          left: 0,
+          top: layout.height + 4,
+          width: layout.width,
+          child: Container(
+            key: ValueKey('run-note-${node.id}'),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            decoration: BoxDecoration(
+              color: theme.controlBackground,
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: runColor ?? theme.nodeBorder),
+            ),
+            child: Text(
+              r.message,
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                color: r.status == NodeRunStatus.failed
+                    ? theme.failed
+                    : theme.mutedText,
+              ),
+            ),
+          ),
+        ),
+      );
     }
 
     // Socket dots go last so they sit over the card's edge.
@@ -190,6 +253,25 @@ class NodeView extends StatelessWidget {
         width: layout.width,
         height: layout.height,
         child: Stack(clipBehavior: Clip.none, children: children),
+      ),
+    );
+  }
+
+  Widget _runMark(NodeRunState r) {
+    final (text, color) = switch (r.status) {
+      NodeRunStatus.waiting => ('…', theme.mutedText),
+      NodeRunStatus.running => ('●', theme.running),
+      NodeRunStatus.done => ('✓', theme.done),
+      NodeRunStatus.failed => ('!', theme.failed),
+      NodeRunStatus.skipped => ('–', theme.mutedText),
+      NodeRunStatus.stopped => ('■', theme.mutedText),
+    };
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Text(
+        text,
+        key: ValueKey('run-${node.id}-${r.status.name}'),
+        style: TextStyle(color: color, fontWeight: FontWeight.w700),
       ),
     );
   }
@@ -538,6 +620,138 @@ class _TextFieldState extends State<_TextField> {
             ? TextInputType.multiline
             : TextInputType.text,
         onSubmitted: (_) => focus?.unfocus(),
+      ),
+    );
+  }
+}
+
+/// The text a result node shows: the thinking (dimmer) and the reply,
+/// scrolled to the end while it streams in, with a Copy button.
+class ResultView extends StatefulWidget {
+  const ResultView({
+    super.key,
+    required this.nodeId,
+    required this.state,
+    required this.theme,
+  });
+
+  final String nodeId;
+  final NodeRunState? state;
+  final CanvasTheme theme;
+
+  @override
+  State<ResultView> createState() => _ResultViewState();
+}
+
+class _ResultViewState extends State<ResultView> {
+  final _scroll = ScrollController();
+  var _copied = false;
+
+  @override
+  void didUpdateWidget(ResultView old) {
+    super.didUpdateWidget(old);
+    final grew =
+        (widget.state?.text.length ?? 0) > (old.state?.text.length ?? 0) ||
+        (widget.state?.thinking.length ?? 0) >
+            (old.state?.thinking.length ?? 0);
+    // Follow the end while text streams in, unless scrolled up to read.
+    if (grew && _scroll.hasClients) {
+      final p = _scroll.position;
+      if (p.pixels >= p.maxScrollExtent - 24) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_scroll.hasClients) {
+            _scroll.jumpTo(_scroll.position.maxScrollExtent);
+          }
+        });
+      }
+    }
+    if (widget.state?.text != old.state?.text) _copied = false;
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.theme;
+    final s = widget.state;
+    final id = widget.nodeId;
+    final spans = <InlineSpan>[];
+    if (s == null) {
+      spans.add(
+        TextSpan(
+          text: 'Run the graph to see the reply here.',
+          style: TextStyle(color: t.mutedText),
+        ),
+      );
+    } else {
+      if (s.thinking.isNotEmpty) {
+        spans.add(
+          TextSpan(
+            text: '${s.thinking.trim()}\n\n',
+            style: TextStyle(
+              color: t.mutedText,
+              fontStyle: FontStyle.italic,
+              fontSize: 11,
+            ),
+          ),
+        );
+      }
+      spans.add(TextSpan(text: s.text.trimLeft()));
+      if (s.message.isNotEmpty) {
+        spans.add(
+          TextSpan(
+            text: '${s.text.isEmpty ? '' : '\n\n'}${s.message}',
+            style: TextStyle(
+              color: s.status == NodeRunStatus.failed ? t.failed : t.mutedText,
+              fontSize: 12,
+            ),
+          ),
+        );
+      }
+    }
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: t.fieldBackground,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: SingleChildScrollView(
+              controller: _scroll,
+              padding: const EdgeInsets.fromLTRB(6, 4, 6, 18),
+              child: Text.rich(
+                TextSpan(children: spans),
+                key: ValueKey('result-text-$id'),
+                style: TextStyle(color: t.nodeText, fontSize: 12),
+              ),
+            ),
+          ),
+          if (s != null && s.text.isNotEmpty)
+            Positioned(
+              right: 4,
+              bottom: 2,
+              child: GestureDetector(
+                key: ValueKey('copy-$id'),
+                onTap: () async {
+                  await Clipboard.setData(ClipboardData(text: s.text));
+                  if (mounted) setState(() => _copied = true);
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  color: t.controlBackground,
+                  child: Text(
+                    _copied ? 'Copied' : 'Copy',
+                    style: TextStyle(color: t.controlText, fontSize: 11),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

@@ -195,13 +195,11 @@ void main() {
       s.connections.add(p, localAnyHost: false);
     }
     expect(s.types[connectionNodeTypeId], isNotNull);
-    s.doc.editor.apply([
-      const AddNode(connectionNodeTypeId, CanvasPoint(700, 120)),
-      const SetSetting('n4', 'connection', 'deepseek'),
-    ]);
+    // The starter graph's Connection node.
+    s.doc.editor.apply([const SetSetting('n2', 'connection', 'deepseek')]);
     await tester.pumpAndSettle();
     Finder shown(String t) => find.descendant(
-      of: find.byKey(const ValueKey('setting-n4-connection')),
+      of: find.byKey(const ValueKey('setting-n2-connection')),
       matching: find.text(t),
     );
     expect(shown('DeepSeek'), findsOneWidget);
@@ -209,7 +207,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('connection-connection-more')));
     await tester.pumpAndSettle();
     expect(shown('Ollama on this PC'), findsOneWidget);
-    expect(s.doc.editor.graph.nodes['n4']!.settings['connection'], 'ollama');
+    expect(s.doc.editor.graph.nodes['n2']!.settings['connection'], 'ollama');
 
     final text = s.doc.text();
     expect(text, contains('"connection": "ollama"'));

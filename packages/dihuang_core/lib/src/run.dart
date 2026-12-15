@@ -280,6 +280,16 @@ class RunResult {
 /// Waits before a retry; tests pass one that doesn't wait.
 typedef RetryWait = Future<void> Function(Duration delay);
 
+/// Makes one chat call; [streamChat] unless a test or host puts in its own.
+typedef ChatCall = Future<ChatResult> Function(
+  Connection c,
+  ChatRequest request, {
+  ChatLimits limits,
+  ReadEnvironment? readEnvironment,
+  void Function(ChatPiece piece)? onPiece,
+  StopSignal? stop,
+});
+
 Future<void> _realWait(Duration d) => Future<void>.delayed(d);
 
 /// The wait before retry [attempt] (1, 2, ...): 1 s, 2 s, 4 s, up to 30 s.
@@ -303,6 +313,7 @@ Future<RunResult> runGraph({
   ReadEnvironment? readEnvironment,
   StopSignal? stop,
   RetryWait wait = _realWait,
+  ChatCall chat = streamChat,
 }) async {
   final plan = planRun(
     graph,
@@ -408,6 +419,7 @@ Future<RunResult> runGraph({
           readEnvironment,
           stop,
           wait,
+          chat,
           (s) {
             tell(id, s);
             if (s.status == NodeRunStatus.running) {
@@ -497,6 +509,7 @@ Future<ChatResult> _runAgent(
   ReadEnvironment? readEnvironment,
   StopSignal? stop,
   RetryWait wait,
+  ChatCall chat,
   void Function(NodeRunState) tell,
 ) async {
   final request = ChatRequest(
@@ -513,7 +526,7 @@ Future<ChatResult> _runAgent(
             : 'Trying again ($attempt of ${limits.retries})…',
       ),
     );
-    final r = await streamChat(
+    final r = await chat(
       c,
       request,
       limits: ChatLimits(

@@ -258,7 +258,7 @@ class _NodeCanvasState extends State<NodeCanvas> {
     // A setting control keeps the pointer (and focus, for typing). Zoomed
     // out below the detail zoom there are no controls: the row moves the
     // node like the rest of the body.
-    if (part == NodePart.setting && !_simple) {
+    if ((part == NodePart.setting || part == NodePart.result) && !_simple) {
       if (!_c.isSelected(hit!)) _c.select([hit]);
       _c.bringToFront([hit]);
       return;
@@ -853,7 +853,8 @@ class _NodeCanvasState extends State<NodeCanvas> {
         identical(old.layout, layout) &&
         old.selected == selected &&
         identical(old.theme, widget.theme) &&
-        identical(old.connections, _c.connectionOptions)) {
+        identical(old.connections, _c.connectionOptions) &&
+        identical(old.run, _c.runStates[id])) {
       return old.widget;
     }
     final view = RepaintBoundary(
@@ -866,6 +867,7 @@ class _NodeCanvasState extends State<NodeCanvas> {
         onSetting: (key, value) => _c.setSetting(id, key, value),
         connections: _c.connectionOptions,
         onOpenPicker: (key) => _openPicker(id, key),
+        run: _c.runStates[id],
       ),
     );
     _views[id] = _CachedView(
@@ -874,6 +876,7 @@ class _NodeCanvasState extends State<NodeCanvas> {
       selected,
       widget.theme,
       _c.connectionOptions,
+      _c.runStates[id],
       view,
     );
     return view;
@@ -1310,6 +1313,7 @@ class _CachedView {
     this.selected,
     this.theme,
     this.connections,
+    this.run,
     this.widget,
   );
   final Node node;
@@ -1317,6 +1321,7 @@ class _CachedView {
   final bool selected;
   final CanvasTheme theme;
   final List<ConnectionOption> connections;
+  final NodeRunState? run;
   final Widget widget;
 }
 
