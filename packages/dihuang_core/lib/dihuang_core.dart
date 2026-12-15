@@ -9,6 +9,7 @@ export 'src/chat.dart';
 export 'src/clip.dart';
 export 'src/commands.dart';
 export 'src/connection.dart';
+export 'src/dashboard.dart';
 export 'src/document.dart';
 export 'src/editor.dart';
 export 'src/graph.dart';

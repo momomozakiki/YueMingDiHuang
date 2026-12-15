@@ -40,6 +40,8 @@ class GraphEvent {
     required this.label,
     required this.commands,
     required this.touched,
+    this.path = const [],
+    this.inside = const [],
   });
 
   final int sequence;
@@ -53,6 +55,15 @@ class GraphEvent {
   /// Every node and link id the change touched.
   final List<String> touched;
 
+  /// Where the change was made: the Subgraph node ids from the top when it
+  /// was made inside one (through a [SubgraphEditor]), else empty.
+  final List<String> path;
+
+  /// The node and link ids the change touched at [path] (empty when [path]
+  /// is), so a listener can show the nodes inside the subgraph and not
+  /// only the Subgraph node.
+  final List<String> inside;
+
   Map<String, Object?> toJson() => {
     'sequence': sequence,
     'kind': kind.name,
@@ -60,13 +71,19 @@ class GraphEvent {
     'label': label,
     'commands': commands,
     'touched': touched,
+    if (path.isNotEmpty) 'path': path,
+    if (path.isNotEmpty) 'inside': inside,
   };
 }
 
+/// Where a change was made, kept with its undo step.
+typedef _Where = ({List<String> path, List<String> inside});
+
 class _Step {
-  _Step(this.label, this.author, this.undo);
+  _Step(this.label, this.author, this.undo, this.where);
   final String label;
   final Author author;
+  final _Where? where;
 
   /// Commands that reverse the step, in order.
   List<GraphCommand> undo;
@@ -86,6 +103,9 @@ class GraphEditor {
   final _events = StreamController<GraphEvent>.broadcast(sync: true);
   int _sequence = 0;
   int _historyLimit;
+
+  /// Set by [SubgraphEditor] for the change it is making on this editor.
+  _Where? _where;
 
   Stream<GraphEvent> get events => _events.stream;
 
@@ -131,7 +151,7 @@ class GraphEditor {
     if (run.problems.isNotEmpty) {
       return EditResult._(run.problems, const [], null);
     }
-    _undo.add(_Step(label ?? _labelFor(commands), author, run.inverse));
+    _undo.add(_Step(label ?? _labelFor(commands), author, run.inverse, _where));
     _redo.clear();
     _trim();
     final event = _emit(
@@ -140,6 +160,7 @@ class GraphEditor {
       _undo.last.label,
       commands,
       run.touched,
+      _where,
     );
     return EditResult._(const [], run.created, event);
   }
@@ -175,7 +196,7 @@ class GraphEditor {
     }
     step.undo = run.inverse;
     to.add(step);
-    return _emit(kind, author, step.label, commands, run.touched);
+    return _emit(kind, author, step.label, commands, run.touched, step.where);
   }
 
   ({
@@ -233,8 +254,9 @@ class GraphEditor {
     Author author,
     String label,
     List<GraphCommand> commands,
-    List<String> touched,
-  ) {
+    List<String> touched, [
+    _Where? where,
+  ]) {
     final event = GraphEvent(
       sequence: ++_sequence,
       kind: kind,
@@ -242,6 +264,8 @@ class GraphEditor {
       label: label,
       commands: [for (final c in commands) c.toJson()],
       touched: touched,
+      path: where?.path ?? const [],
+      inside: where?.inside ?? const [],
     );
     _events.add(event);
     return event;
@@ -368,11 +392,13 @@ class SubgraphEditor extends GraphEditor {
       inside = graphToJson(level.graph);
     }
     _mine = (commands: commands, touched: tried.event?.touched ?? const []);
+    root._where = (path: path, inside: _mine!.touched);
     final done = root.apply(
       [SetSubgraph(path.first, inside)],
       author: author,
       label: label ?? tried.event?.label,
     );
+    root._where = null;
     _mine = null;
     if (!done.applied) return EditResult._(done.problems, const [], null);
     return EditResult._(const [], tried.created, _lastEvent);
@@ -386,8 +412,9 @@ class SubgraphEditor extends GraphEditor {
     Author author,
     String label,
     List<GraphCommand> commands,
-    List<String> touched,
-  ) => _lastEvent = super._emit(kind, author, label, commands, touched);
+    List<String> touched, [
+    _Where? where,
+  ]) => _lastEvent = super._emit(kind, author, label, commands, touched, where);
 
   @override
   GraphEvent? undo({Author author = Author.owner}) {
@@ -400,9 +427,13 @@ class SubgraphEditor extends GraphEditor {
   }
 
   /// Stops following [root]. The root editor stays open.
+  ///
+  /// The cancel is not waited for: its future comes from the root zone, so
+  /// awaiting it never ends under a test's fake clock (a Flutter widget
+  /// test), and nothing needs it to have finished.
   @override
-  Future<void> close() async {
-    await _rootEvents.cancel();
-    await super.close();
+  Future<void> close() {
+    unawaited(_rootEvents.cancel());
+    return super.close();
   }
 }

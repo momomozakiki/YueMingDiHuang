@@ -45,8 +45,8 @@ a connection is its own node; a light process.
 | 4 | Tools layer and MCP server | done |
 | 5 | Builder agent node | done |
 | 6 | Canvas inside a canvas | done |
-| 7 | Dashboard | next |
-| 8 | Plug into YuemingSGLang | queued |
+| 7 | Dashboard | done |
+| 8 | Plug into YuemingSGLang | next |
 | 9 | Multi-agent runs | queued |
 
 ### Stage 0: Repository skeleton
@@ -840,18 +840,99 @@ a run with a Subgraph on a local model.
 Goal: one compact panel shows the owner how many agents the file has, what each is doing and
 what it cost, and who made what, so a big build made by agents stays easy to follow.
 
-- [ ] A Dashboard panel in the studio, beside the canvas, that can be hidden: counts of Agent
+- [x] A Dashboard panel in the studio, beside the canvas, that can be hidden: counts of Agent
       and Builder nodes in the whole file, inside Subgraphs too, and by level.
-- [ ] Live progress while a run or build goes: waiting, running, done, failed and skipped,
+- [x] Live progress while a run or build goes: waiting, running, done, failed and skipped,
       with output tokens per agent and in all, and how long each took; no polling.
-- [ ] Who made what: recent changes with their author (owner, an MCP agent by name, or a
+- [x] Who made what: recent changes with their author (owner, an MCP agent by name, or a
       Builder by node), from the edit events, with a cap from Settings on how many are kept.
-- [ ] A click on a row picks that node, opening its Subgraph when it is inside one.
-- [ ] The same summary as a read-only MCP tool, so an outside agent can check progress
+- [x] A click on a row picks that node, opening its Subgraph when it is inside one.
+- [x] The same summary as a read-only MCP tool, so an outside agent can check progress
       without reading the whole graph.
-- [ ] Tested with widget tests and pictures, at the studio's smallest size too.
+- [x] Tested with widget tests and pictures, at the studio's smallest size too.
 
-### Stages 8 and 9
+Proof:
 
-Plug into YuemingSGLang (8) and multi-agent runs (9). Their goals are written in full when
-the stage before is done, using what the earlier stages taught.
+- Core: `dashboard.dart` with `DashboardTracker` (fed by the edit events and by each node's
+  run state, so nothing polls) and `DashboardSummary`: every Agent and Builder node in the file
+  with its id in the whole file ("n5/n2"), level, state, output tokens and time taken; the
+  count of nodes in each state; tokens in all; and recent changes, newest first, each with
+  who made it, what, when, the Subgraph it was made in and the nodes it touched. The file is
+  walked again only when the editor's sequence changes, not on every streamed piece.
+- An edit event now says where a change was made: `path` (the Subgraph ids from the top) and
+  `inside` (the ids touched there), kept with the undo step so undo and redo say it too.
+  Before, a change inside a Subgraph only named the Subgraph node.
+- A done Agent's run state carries its output tokens; a Builder's carries the build's.
+- Two settings: `dashboard.changes_kept` (50, from 5 to 1,000) and `dashboard.show` (off: the
+  Dashboard button under the canvas shows it), both ordinary.
+- Tool `get_dashboard` (17 tools now): read only, so it works with MCP access set to read
+  only; `changes` says how many recent changes to return (20 by default). Builders don't get
+  it; they work on a copy of the graph.
+- 17 core tests (dashboard_test, 282 core tests in all): counts by level with nested
+  Subgraphs; node titles; the walk is redone only on a new version; states, tokens and times
+  from a fake clock, and a new run starting the clock again; a real run through a Subgraph
+  feeding it; changes by the owner, an MCP agent and a Builder inside a Subgraph, then an
+  undo; links left out of a change's nodes; the cap and lowering it; the tool listed only
+  when the app gives a dashboard, as read only, reachable with read-only access, with its
+  `changes` limit and bad arguments.
+- Canvas package: `DashboardPanel`, a widget of its own so YuemingSGLang can use it too.
+  3 widget tests (an empty file; progress, tokens and times with thousands separators; changes
+  with who, what, when and where, and a change that touched no node can't be clicked).
+- Studio: 6 tests (71 in all): the button shows it and Hide hides it, kept as a setting;
+  counts inside Subgraphs, and a click opens the Subgraph and picks the agent, then one at the
+  top goes back out; a run seen mid-way (running) and after (done, 1,234 tokens, time) and the
+  same read through `get_dashboard`; an MCP agent's change inside a Subgraph and a Builder's
+  applied plan named by author, and a click on a change opens the Subgraph and picks its node;
+  the changes cap and another file forgetting the changes; the smallest window, 960 by 600,
+  with both side panels, a run and 14 changes, with no overflow and the list scrolling.
+- Looked at pictures at 1280 by 800 and at 960 by 600. At 960 the "Dashboard" and "Hide nodes"
+  buttons under the canvas covered the zoom buttons, so the Dashboard button now shows only
+  while the Dashboard is hidden (it has its own Hide); a test checks they don't overlap.
+- The Windows app keeps its window at least 960 by 600 (scaled for the screen), so the
+  studio is never smaller than the size tested. Checked by the Windows build in CI; trying it
+  by hand is for the owner.
+- Found and fixed: closing a `SubgraphEditor` awaited the cancel of its listener, whose future
+  comes from the root zone, so under a widget test's fake clock it never finished and an MCP
+  edit with a `path` hung. It no longer waits for the cancel.
+- Checked that the checks work: with no `path` on events, no time taken, the tool not read
+  only, the studio not feeding run states or edits to the Dashboard, the Builder's tokens
+  left out and changes kept across files, the tests failed.
+
+Plan changes from 7:
+
+- The Dashboard starts hidden. Shown by default it took 260 pixels from the canvas and covered
+  the right of the starter graph; one click shows it, and the choice is kept.
+- "Dashboard history" over days (7 days or 1,000 runs) moves to stage 9, where runs go on
+  for long and several at once; for now the Dashboard shows the current or last run and the
+  recent changes of the open file, in memory.
+- A running agent shows "running" with no clock ticking: a live timer would redraw every
+  second for nothing; the time shows once it stops.
+
+Not proven here, for the owner to try on Windows: the Dashboard during a real run and build on
+a local model, and the smallest window size.
+
+### Stage 8: Plug into YuemingSGLang
+
+Goal: YuemingSGLang can use the canvas as one of its pages, with its own engines, without
+copying code, and the studio keeps working on its own.
+
+- [ ] The canvas, Dashboard and tools can be put in another Flutter app as one widget that the
+      host gives its connections, settings, storage and chat call; nothing in it assumes the
+      studio. A small example host in this repository proves it.
+- [ ] YuemingSGLang's Dart and Flutter versions are supported (its app asks for Dart ^3.13.7);
+      CI builds the packages with the lowest version they claim.
+- [ ] A host can add its own node types (such as YuemingSGLang's tools) and its own engine
+      call, and a run uses them; tested with a fake host.
+- [ ] Text that tools bring into a run is checked against the connection's data label (moved
+      from stage 5): text marked private never goes to a hosted connection without the
+      owner's yes.
+- [ ] The package is pinned by a git tag, with a written guide for adding it to YuemingSGLang
+      in place of its create page, which keeps its chat page. Any change in YuemingSGLang
+      itself is made only on a branch there and only with the owner's yes.
+- [ ] Tested with widget tests and the example host on Windows in CI.
+
+### Stage 9: Multi-agent runs
+
+Its goals are written in full when stage 8 is done, using what it taught: several agents
+running at once within limits, runs that go on for long with their history kept over days,
+and a time limit per run.

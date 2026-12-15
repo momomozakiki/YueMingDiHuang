@@ -1,5 +1,6 @@
 import 'author.dart';
 import 'builder.dart' show builderSettings;
+import 'dashboard.dart' show dashboardSettings;
 import 'run.dart' show runSettings;
 import 'tools.dart' show mcpSettings;
 import 'subgraph.dart' show subgraphSettings;
@@ -500,6 +501,7 @@ const coreSettings = [
   ...runSettings,
   ...mcpSettings,
   ...builderSettings,
+  ...dashboardSettings,
   ...subgraphSettings,
 ];
 

@@ -32,7 +32,9 @@ tuned once measured. The stage that builds each feature implements its settings.
 | Test connection time limit (`connections.test_seconds`) | Ordinary | 10 s | 1 to 120 s | 2a |
 | Largest model list answer (`connections.answer_kb`) | Ordinary | 1,024 KB | 16 KB to 16 MB | 2a |
 | Local engine on another computer (`connections.local_any_host`) | Safety | Off: a local connection only talks to this machine | On | 2a |
-| Dashboard history | Ordinary | 7 days or 1,000 runs | Any | 7 |
+| Recent changes the Dashboard lists, with who made each (`dashboard.changes_kept`) | Ordinary | 50 | 5 to 1,000 | 7 |
+| Dashboard beside the canvas (`dashboard.show`) | Ordinary | Hidden (the Dashboard button shows it) | Shown | 7 |
+| Run history kept over days | Ordinary | 7 days or 1,000 runs | Any | 9 |
 | Calls a builder may make to its model in one build (`builder.rounds`) | Safety | 20 | 1 to 200 | 5 |
 | Agent and Builder nodes a builder may add in one build, inside Subgraphs too (`builder.agent_nodes_per_build`) | Safety | 10 | 1 to 100 | 5 |
 | Nodes of any kind a builder may add in one build, inside Subgraphs too (`builder.nodes_per_build`) | Safety | 40 | 1 to 500 | 5 |

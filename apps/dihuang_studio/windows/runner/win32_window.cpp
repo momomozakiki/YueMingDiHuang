@@ -18,6 +18,11 @@ namespace {
 
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
 
+/// The smallest window the studio is laid out and tested for, in logical
+/// pixels (the inside of the window, without its frame).
+constexpr int kMinClientWidth = 960;
+constexpr int kMinClientHeight = 600;
+
 /// Registry key for app theme preference.
 ///
 /// A value of 0 indicates apps should use dark mode. A non-zero or missing
@@ -197,6 +202,23 @@ Win32Window::MessageHandler(HWND hwnd,
 
       return 0;
     }
+    case WM_GETMINMAXINFO: {
+      // Keep the inside of the window at least kMinClientWidth by
+      // kMinClientHeight at this window's DPI; the frame is added on top.
+      auto info = reinterpret_cast<MINMAXINFO*>(lparam);
+      double scale = FlutterDesktopGetDpiForHWND(hwnd) / 96.0;
+      RECT window_rect, client_rect;
+      GetWindowRect(hwnd, &window_rect);
+      GetClientRect(hwnd, &client_rect);
+      LONG frame_width = (window_rect.right - window_rect.left) -
+                         (client_rect.right - client_rect.left);
+      LONG frame_height = (window_rect.bottom - window_rect.top) -
+                          (client_rect.bottom - client_rect.top);
+      info->ptMinTrackSize.x = Scale(kMinClientWidth, scale) + frame_width;
+      info->ptMinTrackSize.y = Scale(kMinClientHeight, scale) + frame_height;
+      return 0;
+    }
+
     case WM_SIZE: {
       RECT rect = GetClientArea();
       if (child_content_ != nullptr) {
