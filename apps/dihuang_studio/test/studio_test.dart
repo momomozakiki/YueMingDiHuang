@@ -34,20 +34,27 @@ void main() {
     expect(find.text('110%'), findsOneWidget);
   });
 
-  testWidgets('the demo graph shows three nodes that can be moved', (
+  testWidgets('the starter graph asks an agent; its nodes can be moved', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(const DihuangStudio());
-    expect(find.byType(NodeView), findsNWidgets(3));
-    expect(onCanvas('Text'), findsOneWidget);
-    expect(onCanvas('Number'), findsOneWidget);
-    expect(onCanvas('Show'), findsOneWidget);
+    expect(find.byType(NodeView), findsNWidgets(4));
+    expect(onCanvas('Prompt'), findsOneWidget);
+    expect(onCanvas('Connection'), findsOneWidget);
+    expect(onCanvas('Agent'), findsOneWidget);
+    expect(onCanvas('Output'), findsOneWidget);
+    expect(find.text('Say hello in five words.'), findsOneWidget);
 
     final c = tester.widget<NodeCanvas>(find.byType(NodeCanvas)).controller;
-    expect(c.editor!.graph.links, hasLength(2));
+    expect(c.editor!.graph.links, hasLength(3));
+    // Nothing to undo: the starter graph is where the history begins.
+    expect(c.editor!.canUndo, isFalse);
     final show = c.layouts.keys.last;
     final before = c.layouts[show]!.bounds;
-    // Drag the Show node by its title bar.
+    // Drag the Output node by its title bar.
     // The canvas starts right of the node library.
     final origin = tester.getTopLeft(find.byType(NodeCanvas));
     final g = await tester.startGesture(
@@ -69,13 +76,15 @@ void main() {
     await tester.pumpWidget(const DihuangStudio());
     expect(find.byType(NodeLibrary), findsOneWidget);
     expect(
-      find.text('A number from 0 to 100, whole or with decimals.'),
+      find.text('Text you type, such as a question, to send to an agent.'),
       findsOneWidget,
     );
+    // The stage 1 demo nodes are no longer offered.
+    expect(find.byKey(const ValueKey('library-item-demo.show')), findsNothing);
     final c = tester.widget<NodeCanvas>(find.byType(NodeCanvas)).controller;
-    await tester.tap(find.byKey(const ValueKey('library-item-demo.show')));
+    await tester.tap(find.byKey(const ValueKey('library-item-core.output')));
     await tester.pump();
-    expect(c.editor!.graph.nodes, hasLength(4));
+    expect(c.editor!.graph.nodes, hasLength(5));
     expect(c.selected, hasLength(1));
     expect(find.byKey(const ValueKey('dihuang-minimap')), findsOneWidget);
 

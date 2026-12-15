@@ -41,8 +41,8 @@ a connection is its own node; a light process.
 | 2a | Connection core: record, library, model list test, presets | done |
 | 2b | Connections in the studio: page, node, one-pick swap | done |
 | 3a | Run core: chat call, run engine, asking first, run settings | done |
-| 3b | Runs in the studio: Prompt, Agent and Output nodes, Run and Stop | next |
-| 4 | Tools layer and MCP server | queued |
+| 3b | Runs in the studio: Prompt, Agent and Output nodes, Run and Stop | done |
+| 4 | Tools layer and MCP server | next |
 | 5 | Builder agent node | queued |
 | 6 | Canvas inside a canvas | queued |
 | 7 | Dashboard | queued |
@@ -576,18 +576,72 @@ Plan changes from 3a:
 
 #### Stage 3b: Runs in the studio
 
-- [ ] Prompt, Agent and Output nodes in the studio; a new graph starts as Prompt and
+- [x] Prompt, Agent and Output nodes in the studio; a new graph starts as Prompt and
       Connection into Agent into Output.
-- [ ] Run and Stop in the top bar (and Ctrl+Enter); the reply streams into the Output node,
+- [x] Run and Stop in the top bar (and Ctrl+Enter); the reply streams into the Output node,
       thinking shown apart and dimmer.
-- [ ] Each node shows where it is in the run (waiting, running, done, failed) and a failure
+- [x] Each node shows where it is in the run (waiting, running, done, failed) and a failure
       says why on the node; problems found before the run are listed and point to the node.
-- [ ] Before a run that may cost money or sends text off this PC, one dialog says which
+- [x] Before a run that may cost money or sends text off this PC, one dialog says which
       connection, where the text goes and why it asks; Cancel sends nothing.
-- [ ] The five run settings show on the Settings page under Runs.
+- [x] The five run settings show on the Settings page under Runs.
 
-### Stages 4 to 9
+Proof:
 
-Tools layer and MCP server (4), builder agent node (5), canvas inside a canvas (6),
-dashboard (7), plug into YuemingSGLang (8) and multi-agent runs (9). Their goals are
-written in full when stage 3 is done, using what the earlier stages taught.
+- Core: the result area of a node type with `showsResult` (`NodeLayout.result`,
+  `NodePart.result`), and a `chat` parameter on `runGraph` so a host or a test can put in its
+  own chat call. 2 new core tests (189 in all).
+- Canvas: run states on `CanvasController` (`setRunState`, `clearRunStates`), a mark in each
+  node's title bar (waiting, running, done, failed, skipped, stopped), a coloured border while
+  running or failed, a note under a node that failed, and `ResultView` in the Output node:
+  thinking first in smaller grey italics, then the reply, Copy for the reply only, and it
+  follows the end while text streams in unless scrolled up. 7 new tests (117 in all).
+- Studio: 10 new tests in `test/run_test.dart` (38 studio tests in all), with a fake chat call
+  so nothing leaves the test: the starter graph picks the first saved connection without
+  counting as a change; a run on this PC asks nothing, Run turns into Stop, the reply and
+  thinking show piece by piece, Done at the end and the file is not marked changed; a paid
+  service shows the dialog with its name, address and both reasons, Cancel sends nothing and
+  says so, a no is not remembered, cost is asked again on the next run but data is not; with
+  no connection picked the problems are listed, nothing is sent, and a click picks the node;
+  Stop ends the run where it is; a failed agent shows why on the node, in Output and with a
+  Show button; Ctrl+Enter runs, also from inside the prompt box, and sends the text just typed;
+  a second Run during a run does nothing; New during a run stops it and drops its late news;
+  the five run settings are on the Settings page under Runs.
+- Checked that the checks work: with the result area not taking the pointer, the drag test
+  failed; with the node cache ignoring run states, 5 run view tests failed; with the prompt
+  box not closed before a run, the Ctrl+Enter test sent the old prompt and failed; with the
+  dialog skipped, the paid service test failed.
+- Looked at pictures of the studio mid-run, at the dialog and with problems listed.
+
+Plan changes from 3b:
+
+- The stage 1 demo nodes stay registered so older files open, but the node library no longer
+  offers them.
+- A prompt being typed is kept before a run starts, so Ctrl+Enter sends what is on screen.
+
+Not proven here, for the owner to try on Windows: a real run on Ollama or SGLang with Qwen, and
+on DeepSeek after the owner's yes.
+
+### Stage 4: Tools layer and MCP server
+
+Goal: an agent outside the studio, such as Claude Code, builds a small graph on the open canvas
+through MCP, and the owner sees it happen and can undo it.
+
+- [ ] Tools layer in dihuang_core: list node types, read the graph, add and remove nodes, link
+      and unlink, set a setting, move nodes, check the graph before a run. Each tool has a name,
+      a plain description and a JSON schema, and calls the same graph commands as the canvas.
+- [ ] One tool call is one undo step, made with an MCP author, so the change log and undo know
+      who made it. A bad call changes nothing and says why in one sentence.
+- [ ] Agents never see keys: connection tools give names and ids only; settings go through the
+      settings store, so an agent can make a safety setting stricter but only propose a looser one.
+- [ ] MCP server in the studio: off by default (a setting), listens only on this PC, needs a
+      token the studio shows; the MCP package is checked (licence, spec, a real client) before
+      it is used, with a fallback ready.
+- [ ] The canvas shows changes from MCP as they happen, and the owner can undo them; a run
+      started through MCP still asks the owner in the studio first.
+
+### Stages 5 to 9
+
+Builder agent node (5), canvas inside a canvas (6), dashboard (7), plug into YuemingSGLang (8)
+and multi-agent runs (9). Their goals are written in full when the stage before is done, using
+what the earlier stages taught.

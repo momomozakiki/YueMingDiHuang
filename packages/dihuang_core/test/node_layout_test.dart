@@ -65,6 +65,21 @@ void main() {
       expect(l.settings, isEmpty);
     });
 
+    test('a result node gets a text area under its rows', () {
+      final out = agentNodeTypes().firstWhere(
+        (t) => t.typeId == outputNodeTypeId,
+      );
+      final l = NodeLayout.of(node(outputNodeTypeId), out);
+      // Title 28, padding 6, one socket row 22, result 160 + 2, padding 6.
+      expect(l.result, const CanvasRect(6, 28 + 6 + 22, 214, 56 + 160));
+      expect(l.height, 28 + 6 + 22 + 162 + 6);
+      expect(l.partAt(l.result!.center), NodePart.result);
+      final shut = NodeLayout.of(node(outputNodeTypeId, collapsed: true), out);
+      expect(shut.result, isNull);
+      final plain = NodeLayout.of(node('test.number'), types['test.number']);
+      expect(plain.result, isNull);
+    });
+
     test('a node with a missing type still has a size', () {
       final l = NodeLayout.of(node('gone.type'), null);
       expect(l.height, 28 + 6 + 22 + 6);

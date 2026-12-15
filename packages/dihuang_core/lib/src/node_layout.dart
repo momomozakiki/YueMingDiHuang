@@ -14,6 +14,9 @@ abstract final class NodeMetrics {
   static const socketRow = 22.0;
   static const settingRow = 26.0;
   static const multilineRow = 70.0;
+
+  /// Height of the area where a result node (such as Output) shows text.
+  static const resultHeight = 160.0;
   static const padding = 6.0;
   static const socketRadius = 5.0;
 
@@ -34,6 +37,10 @@ enum NodePart {
 
   /// A setting row: its control takes the pointer.
   setting,
+
+  /// The result area of a node that shows a run's text: it takes the
+  /// pointer, so the text can be scrolled and copied.
+  result,
 }
 
 /// One setting row in a node's body.
@@ -53,6 +60,7 @@ class NodeLayout {
     required this.inputs,
     required this.outputs,
     required this.settings,
+    this.result,
   });
 
   /// Lays out [node] at its position. A node whose type is not registered
@@ -111,6 +119,16 @@ class NodeLayout {
       );
       top += h + 2;
     }
+    CanvasRect? result;
+    if (type?.showsResult ?? false) {
+      result = CanvasRect(
+        x + m,
+        top,
+        x + width - m,
+        top + NodeMetrics.resultHeight,
+      );
+      top += NodeMetrics.resultHeight + 2;
+    }
     final bottom = top + m;
     return NodeLayout._(
       nodeId: node.id,
@@ -120,6 +138,7 @@ class NodeLayout {
       inputs: inputs,
       outputs: outputs,
       settings: settings,
+      result: result,
     );
   }
 
@@ -132,6 +151,10 @@ class NodeLayout {
   final Map<String, CanvasPoint> inputs, outputs;
   final List<SettingRowLayout> settings;
 
+  /// Where a result node shows a run's text; null for other nodes and when
+  /// collapsed.
+  final CanvasRect? result;
+
   double get width => bounds.width;
   double get height => bounds.height;
 
@@ -143,6 +166,7 @@ class NodeLayout {
     for (final row in settings) {
       if (row.rect.contains(p)) return NodePart.setting;
     }
+    if (result?.contains(p) ?? false) return NodePart.result;
     return NodePart.body;
   }
 }

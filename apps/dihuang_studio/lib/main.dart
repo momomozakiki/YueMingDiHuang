@@ -11,6 +11,7 @@ import 'connections_page.dart';
 import 'demo.dart';
 import 'presets.dart';
 import 'settings_page.dart';
+import 'starter.dart';
 import 'storage.dart';
 
 void main() {
@@ -18,14 +19,17 @@ void main() {
 }
 
 /// The studio app: the canvas with the node library, graph files (New,
-/// Open, Save, Save as), a recovery copy of unsaved work, and the Settings
-/// page. It starts on a small demo graph.
+/// Open, Save, Save as), a recovery copy of unsaved work, the Connections
+/// and Settings pages, and runs (Run, Stop). It starts on a small graph
+/// that asks an agent one question.
 class DihuangStudio extends StatefulWidget {
   const DihuangStudio({
     super.key,
     this.storage,
     this.picker = const SystemFilePicker(),
     this.lister = defaultLister,
+    this.chat = streamChat,
+    this.readEnvironment,
   });
 
   /// Where settings and the recovery copy live; null keeps them in memory.
@@ -35,6 +39,13 @@ class DihuangStudio extends StatefulWidget {
   /// Lists a connection's models (Test on the Connections page).
   final ModelLister lister;
 
+  /// Makes a run's chat calls; tests put in a fake.
+  final ChatCall chat;
+
+  /// Reads environment variables (API keys) at run time; null reads the
+  /// real ones.
+  final ReadEnvironment? readEnvironment;
+
   @override
   State<DihuangStudio> createState() => DihuangStudioState();
 }
@@ -42,12 +53,12 @@ class DihuangStudio extends StatefulWidget {
 class DihuangStudioState extends State<DihuangStudio> {
   late final StudioStorage storage = widget.storage ?? MemoryStorage();
   final settings = SettingsStore(coreSettings);
-  final types = demoTypes()..register(connectionNodeType());
+  final types = _studioTypes();
   final connections = ConnectionLibrary();
 
   /// The bundled connection presets, offered by Add on the Connections page.
   List<Connection> presets = const [];
-  late GraphDocument doc = GraphDocument(demoEditor(types));
+  late GraphDocument doc = GraphDocument(_starter(''));
   late final canvas = CanvasController(
     prefs: CanvasPrefs.fromStore(settings),
     editor: doc.editor,
@@ -86,6 +97,12 @@ class DihuangStudioState extends State<DihuangStudio> {
         _loadingConnections = false;
       }
       _showConnections();
+      // The starter graph was made before the connections were read: pick
+      // the first one in it, if it is still untouched.
+      final first = connections.all.firstOrNull;
+      if (first != null && _untouchedStarter) {
+        _use(GraphDocument(_starter(first.id)));
+      }
     }
     final text = await storage.readSettings();
     if (text != null) {
@@ -219,8 +236,31 @@ class DihuangStudioState extends State<DihuangStudio> {
     historyLimit: (settings.value('editor.undo_steps') as num).toInt(),
   );
 
+  /// A fresh starter graph, with no undo step for making it.
+  GraphEditor _starter(String connection) =>
+      _editorFor(starterEditor(types, connection: connection).graph);
+
+  /// The starter graph as it was made: never saved, not changed, and its
+  /// Connection node picks nothing yet.
+  bool get _untouchedStarter {
+    if (doc.path != null || doc.dirty) return false;
+    final picks = [
+      for (final n in doc.editor.graph.nodes.values)
+        if (n.typeId == connectionNodeTypeId) n.settings['connection'],
+    ];
+    return picks.length == 1 && (picks.single ?? '') == '';
+  }
+
   void _use(GraphDocument next) {
-    setState(() => doc = next);
+    // A run of the old graph stops; its marks would sit on the wrong nodes.
+    _stop?.stop();
+    _runGeneration++;
+    canvas.clearRunStates();
+    setState(() {
+      doc = next;
+      _stop = null;
+      lastRun = null;
+    });
     canvas.attach(next.editor);
     _watch();
   }
@@ -263,7 +303,7 @@ class DihuangStudioState extends State<DihuangStudio> {
   Future<void> newGraph() async {
     if (!await _keepOrDrop()) return;
     await _clearRecovery();
-    _use(GraphDocument(_editorFor(Graph())));
+    _use(GraphDocument(_starter(connections.all.firstOrNull?.id ?? '')));
   }
 
   Future<void> open() async {
@@ -348,6 +388,137 @@ class DihuangStudioState extends State<DihuangStudio> {
     MaterialPageRoute<void>(builder: (_) => SettingsPage(store: settings)),
   );
 
+  // ---- runs ---------------------------------------------------------------
+
+  /// What the owner said yes to while the app is open; nothing is saved.
+  final approvals = RunApprovals();
+
+  /// Set while a run goes; Stop calls it.
+  StopSignal? _stop;
+  bool get running => _stop != null;
+
+  /// How the last run ended; null before the first run or once closed.
+  RunResult? lastRun;
+
+  /// Changes when the graph is swapped, so an old run's news is dropped.
+  int _runGeneration = 0;
+
+  /// Runs the graph: nodes feeding an Output node, in order. Asks first
+  /// when a connection may cost money or sends text off this PC.
+  Future<void> run() async {
+    if (running) return;
+    // A setting being typed (such as the prompt) is kept when its box
+    // loses focus: let that happen first, so the run sends what is shown.
+    final typing = FocusManager.instance.primaryFocus;
+    if (typing?.context?.findAncestorWidgetOfExactType<EditableText>() !=
+        null) {
+      typing!.unfocus();
+      await Future<void>.microtask(() {});
+      if (running) return;
+    }
+    final stop = StopSignal();
+    final generation = ++_runGeneration;
+    canvas.clearRunStates();
+    setState(() {
+      _stop = stop;
+      lastRun = null;
+    });
+    RunResult r;
+    try {
+      r = await runGraph(
+        graph: doc.editor.graph,
+        types: types,
+        connectionById: connections.byId,
+        approvals: approvals,
+        approve: _approve,
+        limits: RunLimits.of(settings),
+        readEnvironment: widget.readEnvironment,
+        stop: stop,
+        chat: widget.chat,
+        onNode: (id, state) {
+          if (mounted && generation == _runGeneration) {
+            canvas.setRunState(id, state);
+          }
+        },
+      );
+    } on Object catch (e) {
+      r = RunResult(RunOutcome.failed, message: 'The run broke: $e');
+    }
+    if (!mounted || generation != _runGeneration) return;
+    setState(() {
+      _stop = null;
+      lastRun = r;
+    });
+  }
+
+  /// Stops the run: a reply streaming in stops where it is.
+  void stopRun() => _stop?.stop();
+
+  /// The one question before a run that may cost money or sends text off
+  /// this PC. Only a yes here lets the run go on.
+  Future<bool> _approve(List<ApprovalAsk> asks) async {
+    final yes = await showDialog<bool>(
+      context: _dialogs,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        key: const ValueKey('approve-dialog'),
+        title: const Text('Send this run?'),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final a in asks) ...[
+                Text(
+                  '${a.connection.name} at ${a.connection.baseUrl}',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                if (a.reasons.contains(AskReason.costsMoney))
+                  const Text(
+                    '• It is a paid service, so this run may cost money.',
+                  ),
+                if (a.reasons.contains(AskReason.leavesPc))
+                  const Text(
+                    '• Your prompt and instructions leave this PC and go '
+                    'to it.',
+                  ),
+                const SizedBox(height: 8),
+              ],
+              const Text(
+                'Cancel sends nothing. You can change when this is asked '
+                'under Runs in Settings.',
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('approve-cancel'),
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('approve-run'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Run'),
+          ),
+        ],
+      ),
+    );
+    return yes ?? false;
+  }
+
+  /// Picks [ids] on the canvas and brings the first node into view.
+  void _point(List<String> ids) {
+    final nodes = [
+      for (final id in ids)
+        if (canvas.layouts.containsKey(id)) id,
+    ];
+    if (nodes.isEmpty) return;
+    canvas.select(nodes);
+    canvas.centerOn(canvas.layouts[nodes.first]!.bounds.center);
+  }
+
   // ---- build --------------------------------------------------------------
 
   @override
@@ -369,12 +540,14 @@ class DihuangStudioState extends State<DihuangStudio> {
             save(askWhere: true),
         const SingleActivator(LogicalKeyboardKey.keyO, control: true): open,
         const SingleActivator(LogicalKeyboardKey.keyN, control: true): newGraph,
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): run,
       },
       child: Scaffold(
         body: Column(
           children: [
             _bar(context),
             if (recovery != null) _recoveryBar(context),
+            if (running || lastRun != null) _runBar(context),
             Expanded(child: _work()),
           ],
         ),
@@ -405,6 +578,10 @@ class DihuangStudioState extends State<DihuangStudio> {
             'Ctrl+Shift+S',
             () => save(askWhere: true),
           ),
+          if (running)
+            _action('studio-stop', 'Stop', '', stopRun)
+          else
+            _action('studio-run', 'Run', 'Ctrl+Enter', run),
           _action('studio-connections', 'Connections', '', openConnections),
           _action('studio-settings', 'Settings', '', openSettings),
           const SizedBox(width: 8),
@@ -460,9 +637,82 @@ class DihuangStudioState extends State<DihuangStudio> {
     );
   }
 
+  Widget _runBar(BuildContext context) {
+    final r = lastRun;
+    final failed = [
+      for (final e in canvas.runStates.entries)
+        if (e.value.status == NodeRunStatus.failed) e.key,
+    ];
+    final (String text, Color color) = switch (r?.outcome) {
+      null => ('Running…', const Color(0xFF233042)),
+      RunOutcome.done => (
+        r!.outputTokens == null
+            ? 'Done.'
+            : 'Done. The agents wrote ${r.outputTokens} tokens.',
+        const Color(0xFF243A26),
+      ),
+      RunOutcome.cantRun => (
+        'Can\'t run yet. Click a problem to see its node.',
+        const Color(0xFF3B3322),
+      ),
+      RunOutcome.refused ||
+      RunOutcome.stopped => (r!.message, const Color(0xFF2C2D31)),
+      RunOutcome.failed => (r!.message, const Color(0xFF402626)),
+    };
+    return Material(
+      key: const ValueKey('run-status'),
+      color: color,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(text, key: const ValueKey('run-status-text')),
+                ),
+                if (r?.outcome == RunOutcome.failed && failed.isNotEmpty)
+                  TextButton(
+                    key: const ValueKey('run-show-failed'),
+                    onPressed: () => _point(failed),
+                    child: const Text('Show'),
+                  ),
+                if (r != null)
+                  IconButton(
+                    key: const ValueKey('run-status-close'),
+                    tooltip: 'Close',
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: () => setState(() => lastRun = null),
+                  ),
+              ],
+            ),
+            if (r != null)
+              for (final (i, p) in r.problems.indexed)
+                InkWell(
+                  key: ValueKey('run-problem-$i'),
+                  onTap: () => _point(p.ids),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Text('• ${p.message}'),
+                  ),
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _work() => Row(
     children: [
-      if (library) NodeLibrary(types: types.all, onPick: canvas.addNodeInView),
+      if (library)
+        NodeLibrary(
+          // The demo nodes stay registered, so older files still open,
+          // but are not offered.
+          types: types.all.where((t) => t.category != 'Demo'),
+          onPick: canvas.addNodeInView,
+        ),
       Expanded(
         child: Stack(
           children: [
@@ -487,4 +737,14 @@ class DihuangStudioState extends State<DihuangStudio> {
       ),
     ],
   );
+}
+
+/// Every node type the studio knows: Connection, the agent nodes, and the
+/// stage 1 demo nodes (only so files that use them still open).
+NodeTypeRegistry _studioTypes() {
+  final types = demoTypes()..register(connectionNodeType());
+  for (final t in agentNodeTypes()) {
+    types.register(t);
+  }
+  return types;
 }
