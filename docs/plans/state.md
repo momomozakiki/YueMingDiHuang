@@ -31,8 +31,8 @@ a connection is its own node; a light process.
 | Stage | Name | Status |
 |:-|:-|:-|
 | 0 | Repository skeleton | done |
-| 1a | Graph model in dihuang_core | next |
-| 1r | Interaction research: features from other node editors, tested | queued |
+| 1a | Graph model in dihuang_core | done |
+| 1r | Interaction research: features from other node editors, tested | next |
 | 1b | Canvas viewport: grid, pan, zoom | queued |
 | 1c | Nodes: draw, sockets, settings widgets, select, move, delete | queued |
 | 1d | Links: drag to connect, type check, re-route, delete | queued |
@@ -68,26 +68,55 @@ Proof (15 Dec 2026, Flutter 3.50.3, Dart 3.14.3, Linux):
 - Guards: with an engine name in package code, a `src/` import from the app and a
   Flutter import in dihuang_core planted, the guard file reported 3 failures; removed, all pass.
 - Secret scan: a planted `DEEPSEEK_API_KEY=...` line failed the scan with its file and line; clean tree passes.
-- CI: result is linked in the pull request. The Windows build runs only in CI (no Windows here).
+- CI: the first run failed because `dart format` had not been re-run on three files; fixed and
+  `tool/check.sh` added. Second run green on both jobs, including the Windows release build.
+  Merged as PR #1 on 15 Dec 2026.
 
 ### Stage 1a: Graph model in dihuang_core
 
 Goal: a pure-Dart graph model that the canvas, undo, tools and MCP will all share.
 
-- [ ] Node types (sockets with types, settings with kind, default and limits) in a registry.
-- [ ] Nodes, links and graphs with stable string ids made by the core and never reused.
-- [ ] Link rules: an input takes one link; output to many; types match or one side is `any`;
+- [x] Node types (sockets with types, settings with kind, default and limits) in a registry.
+- [x] Nodes, links and graphs with stable string ids made by the core and never reused.
+- [x] Link rules: an input takes one link; output to many; types match or one side is `any`;
       no self link; a broken rule returns a structured problem, not only an exception.
-- [ ] Every change is a command with a JSON form (name plus arguments).
-- [ ] Batches apply all or nothing, undo as one step and carry an author.
-- [ ] Undo and redo with a history size that is a setting (default 200).
-- [ ] An event stream with sequence numbers for every change.
-- [ ] Graph file JSON (format name, version 1, nodes, links, view) with a reserved
+- [x] Every change is a command with a JSON form (name plus arguments).
+- [x] Batches apply all or nothing, undo as one step and carry an author.
+- [x] Undo and redo with a history size that is a setting (default 200).
+- [x] An event stream with sequence numbers for every change.
+- [x] Graph file JSON (format name, version 1, nodes, links, view) with a reserved
       sub-graph field; unknown node types kept as missing nodes; broken links kept and
       reported; a newer version refused with a message.
-- [ ] Settings model: each setting has a default, limits, a group (ordinary or safety),
+- [x] Settings model: each setting has a default, limits, a group (ordinary or safety),
       who changed it and a reset.
-- [ ] Tests for every point above; analyze clean.
+- [x] Tests for every point above; analyze clean.
+
+Proof (15 Dec 2026, Dart 3.14.3): `dart test` in dihuang_core, 57 passed;
+`dart analyze --fatal-infos` no issues; `tool/check.sh` passes. Where each point is proven:
+- Types and registry: `model_test.dart` "node types".
+- Ids: `model_test.dart` "ids" (a deleted id is not handed out again, also after save and reload;
+  a refused add uses up no id, `commands_test.dart`).
+- Link rules: `model_test.dart` "link rules", 9 tests (replace and undo, fan-out, type mismatch,
+  `any` both ways, self link, unknown node or socket as problems, problem JSON).
+- Commands: `commands_test.dart` (all 8 commands round-trip through JSON; unknown name refused).
+- Batches: `editor_test.dart` "batches" (a batch whose third command fails leaves the saved file
+  identical; one undo and one redo per batch, same ids back; author in the event).
+- Undo: `editor_test.dart` "undo and redo" (205 steps keep the newest 200; limit 20 to 2,000;
+  every command type undone and redone back to the exact graph).
+- Events: `editor_test.dart` "events" (sequence 1 to 5 across edit, undo, redo; none when refused).
+- File: `graph_file_test.dart`, 11 tests (save, load, save gives the same text; sub-graph field kept;
+  missing type kept and saved unchanged; newer version refused with "Update the app").
+- Settings: `settings_test.dart`, 11 tests (limits; agent tightens safety directly, loosening needs a
+  proposal only the owner approves; log with who, when, from and to; reset; bad saved values skipped).
+
+What changed from the plan, and why:
+- A link in a file that points to a node not in the file, or a second link into one input, is
+  dropped and reported: it has no end to draw. A link that only breaks a type rule is kept.
+- Undo does not wind the id counters back, so ids stay unused for good; a refused batch does
+  wind them back, because no one saw those ids.
+- Files list nodes and links in the order they were made. Drawing order (bring to front) is
+  decided in 1c; if it needs saving, it becomes its own field.
+- `editor.undo_steps` is the first entry in `coreSettings`; each later stage adds its own.
 
 ### Stage 1r: Interaction research
 

@@ -1,7 +1,14 @@
-/// The graph model of the YueMingDiHuang node canvas.
-///
-/// This is the package's only public file: other packages import
-/// `package:dihuang_core/dihuang_core.dart` and never a file under `src/`.
+/// The pure-Dart core of YueMingDiHuang: graph model, commands, undo,
+/// graph files and settings. No Flutter here, so tools and the MCP server
+/// can use it too.
 library;
 
+export 'src/author.dart';
+export 'src/commands.dart';
+export 'src/editor.dart';
+export 'src/graph.dart';
+export 'src/graph_file.dart';
 export 'src/graph_format.dart';
+export 'src/node_type.dart';
+export 'src/problem.dart';
+export 'src/settings.dart';
