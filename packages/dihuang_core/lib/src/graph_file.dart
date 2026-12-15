@@ -123,6 +123,9 @@ LoadResult graphFromJson(Map<String, Object?> json, NodeTypeRegistry types) {
       }
     }
 
+    // Inputs that already have a link: one set lookup per link, where
+    // asking the graph each time looked through every link (n² on open).
+    final taken = <SocketRef>{};
     for (final raw in (json['links'] as List? ?? const [])) {
       final link = Link.fromJson((raw as Map).cast());
       if (graph.links.containsKey(link.id)) {
@@ -149,7 +152,7 @@ LoadResult graphFromJson(Map<String, Object?> json, NodeTypeRegistry types) {
         );
         continue;
       }
-      if (graph.linkInto(link.to) != null) {
+      if (taken.contains(link.to)) {
         problems.add(
           GraphProblem(
             'input_taken',
@@ -160,6 +163,7 @@ LoadResult graphFromJson(Map<String, Object?> json, NodeTypeRegistry types) {
         continue;
       }
       graph.links[link.id] = link;
+      taken.add(link.to);
       graph.reserveId(link.id);
       final typesKnown =
           types.typeOf(graph.nodes[link.from.node]!) != null &&

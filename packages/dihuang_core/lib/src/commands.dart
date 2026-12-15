@@ -331,11 +331,13 @@ class RestoreItems extends GraphCommand {
     // not re-checked: a file may hold links whose node type is missing.
     final linkProblems = <GraphProblem>[];
     final inputs = <SocketRef>{};
+    // Inputs the graph's own links take, read once rather than per link.
+    final taken = {for (final l in graph.links.values) l.to};
     for (final l in links) {
       for (final end in [l.from.node, l.to.node]) {
         if (!graph.nodes.containsKey(end)) linkProblems.add(_noNode(end));
       }
-      if (graph.linkInto(l.to) != null || !inputs.add(l.to)) {
+      if (taken.contains(l.to) || !inputs.add(l.to)) {
         linkProblems.add(
           GraphProblem(
             'input_taken',

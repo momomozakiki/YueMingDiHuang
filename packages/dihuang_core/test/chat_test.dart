@@ -429,6 +429,47 @@ void main() {
     expect(r.message, contains('Call seconds'));
   });
 
+  // Audit SEC-2: the longest-line check ran only once a whole line had
+  // arrived, so a server could send one endless line and the app kept it
+  // all in memory until the call time ran out.
+  test(
+    'one endless line is refused as it grows, not at the time limit',
+    () async {
+      server = await ChatServer.start((r, _) async {
+        r.response.headers.contentType = ContentType('text', 'event-stream');
+        final piece = 'x' * (64 * 1024);
+        // 3 MB with no line break, then the line stays open.
+        for (var i = 0; i < 48; i++) {
+          r.response.write(piece);
+          await r.response.flush();
+        }
+        await Future<void>.delayed(const Duration(seconds: 20));
+        await r.response.close();
+      });
+      final watch = Stopwatch()..start();
+      final r = await call(
+        conn(server.url),
+        limits: const ChatLimits(seconds: 8),
+      );
+      expect(r.code, 'not_a_chat');
+      expect(watch.elapsed, lessThan(const Duration(seconds: 4)));
+    },
+  );
+
+  test('a long line under the cap, then a break, is still read', () async {
+    final big = 'y' * 200000;
+    server = await ChatServer.start(
+      (r, _) => sse(r, [
+        chunk(content: big),
+        chunk(content: '!', finish: 'stop'),
+        done,
+      ]),
+    );
+    final r = await call(conn(server.url));
+    expect(r.ok, isTrue, reason: r.message);
+    expect(r.content, '$big!');
+  });
+
   test('a stop ends the call at once and keeps what came', () async {
     final stop = StopSignal();
     server = await ChatServer.start(

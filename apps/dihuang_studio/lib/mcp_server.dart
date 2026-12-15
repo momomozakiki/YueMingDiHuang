@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:dihuang_core/dihuang_core.dart';
 import 'package:mcp_dart/mcp_dart.dart';
+
+import 'event_store.dart';
 
 /// A new token: 32 random bytes from the system's secure source.
 String newMcpToken() {
@@ -40,7 +43,10 @@ class StudioMcpServer {
     required this.limits,
     required this.token,
     this.onChange,
-  });
+    DateTime Function()? clock,
+    EventStore? eventStore,
+  }) : _clock = clock ?? DateTime.now,
+       eventStore = eventStore ?? BoundedEventStore();
 
   final CanvasTools tools;
 
@@ -53,16 +59,50 @@ class StudioMcpServer {
   /// Called when the server starts or stops or an agent connects.
   final void Function()? onChange;
 
+  /// Recent messages, for an agent that reconnects. Bounded: the library's
+  /// own store keeps every message for as long as the studio runs.
+  final EventStore eventStore;
+
   StreamableMcpServer? _server;
-  final _clients = <String, String>{};
+
+  /// Agents on a session (older protocol): session id to the name it gave.
+  /// The entry goes when the session ends.
+  final _sessions = <String, String>{};
+
+  /// When each agent last made a request. The newer protocol has no
+  /// sessions, so an agent counts as connected while it keeps calling.
+  final _lastSeen = <String, DateTime>{};
+
+  /// How long an agent with no session stays listed after its last call.
+  static const seenWindow = Duration(minutes: 2);
+
+  final DateTime Function() _clock;
+  Timer? _expiry;
+  String _shown = '';
 
   bool get running => _server != null;
 
   /// The port it listens on, when running.
   int? get port => _server?.boundPort;
 
-  /// The agents connected now, by the name they gave.
-  List<String> get clients => _clients.values.toSet().toList()..sort();
+  /// The agents connected now, by the name they gave: those on an open
+  /// session and those that called within [seenWindow].
+  List<String> get clients {
+    final now = _clock();
+    return {
+      ..._sessions.values,
+      for (final e in _lastSeen.entries)
+        if (now.difference(e.value) < seenWindow) e.key,
+    }.toList()..sort();
+  }
+
+  /// Tells the app when the list changed, so a name that timed out goes.
+  void _changed() {
+    final now = clients.join('\n');
+    if (now == _shown) return;
+    _shown = now;
+    onChange?.call();
+  }
 
   /// Why it could not start, such as the port being in use.
   String? error;
@@ -84,7 +124,7 @@ class StudioMcpServer {
       },
       enableDnsRebindingProtection: true,
       allowedHosts: const {'127.0.0.1', 'localhost'},
-      eventStore: InMemoryEventStore(),
+      eventStore: eventStore,
     );
     try {
       await server.start();
@@ -97,6 +137,7 @@ class StudioMcpServer {
     }
     error = null;
     _server = server;
+    _expiry = Timer.periodic(const Duration(seconds: 15), (_) => _changed());
     onChange?.call();
   }
 
@@ -104,7 +145,11 @@ class StudioMcpServer {
     final s = _server;
     if (s == null) return;
     _server = null;
-    _clients.clear();
+    _expiry?.cancel();
+    _expiry = null;
+    _sessions.clear();
+    _lastSeen.clear();
+    _shown = '';
     await s.stop();
     onChange?.call();
   }
@@ -126,12 +171,25 @@ class StudioMcpServer {
     String client(RequestHandlerExtra extra) {
       final name =
           extra.clientInfo?.name ?? mcp.server.getClientVersion()?.name ?? '';
-      if (name.isNotEmpty && _clients[sessionId] != name) {
-        _clients[sessionId] = name;
-        onChange?.call();
+      if (name.isNotEmpty) {
+        // Without a session (newer protocol) the id is empty: not a session.
+        if (sessionId.isNotEmpty) _sessions[sessionId] = name;
+        _lastSeen[name] = _clock();
+        _changed();
       }
       return name.isEmpty ? 'MCP client' : name;
     }
+
+    // An agent that ends its session (or is closed) leaves the list.
+    final closed = mcp.server.onclose;
+    mcp.server.onclose = () {
+      closed?.call();
+      final name = _sessions.remove(sessionId);
+      if (name != null) {
+        if (!_sessions.containsValue(name)) _lastSeen.remove(name);
+        _changed();
+      }
+    };
 
     final readOnly = limits().readOnly;
     for (final spec in tools.specs(readOnly: readOnly)) {

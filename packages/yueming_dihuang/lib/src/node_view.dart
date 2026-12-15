@@ -316,6 +316,7 @@ class SettingControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final value = this.value;
     final box = BoxDecoration(
       color: theme.fieldBackground,
       borderRadius: BorderRadius.circular(4),
@@ -354,7 +355,10 @@ class SettingControl extends StatelessWidget {
           ),
         );
       case SettingKind.number:
-        final n = (value as num?) ?? 0;
+        // A file can hold the wrong kind of value (it opens with the problem
+        // listed); show the default then, and the arrows set a good value.
+        final fallback = spec.defaultValue;
+        final num n = value is num ? value : (fallback is num ? fallback : 0);
         final step =
             (n is int && (spec.min is! double) && (spec.max is! double))
             ? 1
@@ -384,7 +388,7 @@ class SettingControl extends StatelessWidget {
         );
       case SettingKind.choice:
         final choices = spec.choices;
-        final i = choices.indexOf(value as String? ?? '');
+        final i = choices.indexOf(value is String ? value : '');
         void go(int d) {
           if (choices.isEmpty) return;
           onChanged(choices[(i + d) % choices.length]);
@@ -398,7 +402,7 @@ class SettingControl extends StatelessWidget {
           onRight: () => go(1),
           middle: Center(
             child: Text(
-              value as String? ?? '',
+              value is String ? value : '',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -411,7 +415,7 @@ class SettingControl extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
             child: _TextField(
-              text: value as String? ?? '',
+              text: value is String ? value : '',
               theme: theme,
               hint: spec.label,
               multiline: spec.kind == SettingKind.multiline,
@@ -420,7 +424,7 @@ class SettingControl extends StatelessWidget {
           ),
         );
       case SettingKind.connection:
-        final id = value as String?;
+        final id = value is String ? value : null;
         final ids = [for (final c in connections) c.id];
         final i = id == null ? -1 : ids.indexOf(id);
         final missing = id != null && id.isNotEmpty && i < 0;

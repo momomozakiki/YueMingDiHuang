@@ -129,4 +129,47 @@ void main() {
     expect(e.graph.nodes[n]!.collapsed, isFalse);
     expect(e.graph.nodes[n]!.position, const CanvasPoint(1, 1));
   });
+
+  // Audit PERF-2: restore now reads the taken inputs once; it must refuse
+  // the same links as before.
+  test('restore refuses a link into an input that is taken', () {
+    final e = newEditor();
+    final a = add(e, 'test.text'), b = add(e, 'test.text');
+    final s = add(e, 'test.show');
+    e.applyOne(AddLink(out(a), inp(s)));
+    final clash = Link(id: 'l90', from: out(b), to: inp(s));
+    final r = e.applyOne(RestoreItems(links: [clash]));
+    expect(r.applied, isFalse);
+    expect(r.problems.single.code, 'input_taken');
+    expect(e.graph.links.containsKey('l90'), isFalse);
+  });
+
+  test('restore refuses two restored links into one input', () {
+    final e = newEditor();
+    final a = add(e, 'test.text'), b = add(e, 'test.text');
+    final s = add(e, 'test.show');
+    final r = e.applyOne(
+      RestoreItems(
+        links: [
+          Link(id: 'l90', from: out(a), to: inp(s)),
+          Link(id: 'l91', from: out(b), to: inp(s)),
+        ],
+      ),
+    );
+    expect(r.applied, isFalse);
+    expect(r.problems.map((p) => p.code), ['input_taken']);
+    expect(e.graph.links, isEmpty);
+  });
+
+  test('restore puts back links into free inputs', () {
+    final e = newEditor();
+    final a = add(e, 'test.text'), s = add(e, 'test.show');
+    final r = e.applyOne(
+      RestoreItems(
+        links: [Link(id: 'l90', from: out(a), to: inp(s))],
+      ),
+    );
+    expect(r.applied, isTrue);
+    expect(e.graph.linkInto(inp(s))?.id, 'l90');
+  });
 }
