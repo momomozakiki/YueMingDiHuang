@@ -145,6 +145,7 @@ class BuildPlan {
     required this.baseSequence,
     required this.commands,
     required this.lines,
+    this.added = const [],
   });
 
   /// The Builder node that made it.
@@ -159,6 +160,9 @@ class BuildPlan {
 
   /// What the plan changes, one plain line each, for the owner to read.
   final List<String> lines;
+
+  /// Ids of the nodes it adds, in order.
+  final List<String> added;
 
   bool get isEmpty => commands.isEmpty;
 }
@@ -347,6 +351,10 @@ Future<BuildResult> runBuild({
     baseSequence: baseSequence,
     commands: [for (final step in steps) ...step],
     lines: describePlan(base, copy, editor.types),
+    added: [
+      for (final n in copy.nodesInOrder)
+        if (!base.nodes.containsKey(n.id)) n.id,
+    ],
   );
   BuildResult end(BuildOutcome outcome, String message, {String report = ''}) {
     listening.cancel();

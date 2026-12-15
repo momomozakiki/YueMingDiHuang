@@ -8,7 +8,7 @@ them together. Later, agents can build agents on the canvas themselves through M
 
 ## Status
 
-Stages 1 to 4 are done: you can build a graph of nodes and links in the studio app, save it,
+Stages 1 to 5 are done: you can build a graph of nodes and links in the studio app, save it,
 open it again and change every setting on the Settings page. On the Connections page you add
 DeepSeek, Ollama or SGLang from a preset, press Test to list the models and pick one; a Connection
 node on the canvas picks a connection, and one click swaps it.
@@ -22,8 +22,14 @@ Agents on this PC, such as Claude Code, can build on the open canvas through MCP
 "MCP server" under MCP in Settings, press MCP in the top bar and copy the command it shows
 (`claude mcp add --transport http dihuang http://127.0.0.1:47821/mcp --header "Authorization:
 Bearer <token>"`). Each change an agent makes shows on the canvas at once as its own undo step,
-and a run it asks for waits for your yes. A Builder node that does the same from inside a graph
-comes next. See [docs/plans/state.md](docs/plans/state.md) for each stage's goal and proof.
+and a run it asks for waits for your yes.
+
+A Builder node does the same from inside a graph. Add one from the node list, link a Connection
+into it, type what you want in Request ("add an agent that checks the reply") and press Build.
+Its model uses the same tools on a copy of the graph; you see a list of what it would add,
+link, change and remove, and nothing changes until you press Apply (one undo step). Caps on
+how much one build may add are under Builder in Settings. A graph inside a graph comes next.
+See [docs/plans/state.md](docs/plans/state.md) for each stage's goal and proof.
 
 ## Layout
 

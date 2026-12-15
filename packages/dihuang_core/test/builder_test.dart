@@ -200,6 +200,7 @@ void main() {
       'Link n3.text → n4.prompt',
       'Link n4.reply → n5.text',
     ]);
+    expect(r.plan!.added, ['n3', 'n4', 'n5']);
 
     // The model saw the tools, the request and each tool's result.
     expect(script.tools.first, contains('edit_graph'));

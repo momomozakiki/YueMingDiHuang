@@ -693,25 +693,93 @@ command from the dialog (`claude mcp add ...`) and building on the open canvas.
 Goal: a Builder node, given a request in plain words and a connection, builds or changes the
 graph with the same tools as MCP, and the owner looks at the plan before anything changes.
 
-- [ ] Tool calls in the chat core: tool definitions are sent in the OpenAI-style `tools` field
+- [x] Tool calls in the chat core: tool definitions are sent in the OpenAI-style `tools` field
       and `tool_calls` in a streamed reply are read, checked against each engine's real format
       (DeepSeek, Ollama, SGLang) from their docs or recorded streams, not guessed.
-- [ ] A Builder node (request in, connection in, report out) runs a tool loop: the model calls
+- [x] A Builder node (request in, connection in, report out) runs a tool loop: the model calls
       the canvas tools as `Author.builder(<node id>)`, with a cap on rounds; it reads the graph
       freely but its edits are gathered as a plan.
-- [ ] The plan shows on the canvas before it is applied (a list of what it adds, links, changes
+- [x] The plan shows on the canvas before it is applied (a list of what it adds, links, changes
       and removes); Apply makes it one undo step, Discard drops it. "Builder applies its plan"
       can be loosened to apply within the caps, only by the owner.
-- [ ] Caps from Settings hold: agent nodes and nodes of any kind per build, agent nodes per
+- [x] Caps from Settings hold: agent nodes and nodes of any kind per build, agent nodes per
       graph; builders that make builders are off; a builder may not start runs unless the owner
       turns that on. Going over a cap stops the build and says which cap.
-- [ ] Text that tools bring into a run is checked against the connection's data label before it
-      is sent; a stricter label stops or asks, as the connection says.
-- [ ] Tested with a fake chat server that plays scripted tool calls (including bad ones and an
+- [ ] Moved to stage 8: text that tools bring into a run is checked against the connection's
+      data label. There is nothing to check yet (see plan changes).
+- [x] Tested with a fake chat server that plays scripted tool calls (including bad ones and an
       endless loop), so nothing paid is called; the owner can try it on Qwen locally.
 
-### Stages 6 to 9
+Proof:
 
-Canvas inside a canvas (6), dashboard (7), plug into YuemingSGLang (8)
-and multi-agent runs (9). Their goals are written in full when the stage before is done, using
+- Formats: SGLang and Ollama checked against streams recorded from the owner's engines (not
+  committed): SGLang sends the id and name first, then the arguments in pieces; Ollama sends a
+  whole call in one chunk; a call cut by the token limit ends with finish reason `length` and
+  half its JSON. DeepSeek from its docs (thinking mode and tool calls pages): tools in the
+  OpenAI form, results as `role: tool` with `tool_call_id`, and in thinking mode with tools
+  the earlier `reasoning_content` must be sent back or the API answers 400. So a connection
+  has `send_thinking_back` (on in the DeepSeek preset only), used only when tools are sent.
+  DeepSeek's streamed tool calls are not documented; they are read the same OpenAI way, and
+  a real call waits for the owner's yes (it costs money).
+- Core: `builder.dart` with the Builder node type, `runBuild`, `applyBuildPlan`,
+  `describePlan` and seven settings: `builder.rounds` (20), `builder.agent_nodes_per_build`
+  (10), `builder.nodes_per_build` (40), `builder.agent_nodes_per_graph` (50),
+  `builder.make_builders` (off), `builder.apply` (`after_owner_ok`), `builder.may_run` (off),
+  all safety. The builder edits a copy of the graph; the plan is the commands it made there
+  plus plain lines; Apply replays them on the graph as one undo step by the builder, and is
+  refused if the graph changed since the build started. 8 chat tool-call tests and 18 builder
+  tests (238 core tests in all), among them: a build leaves the graph untouched, its plan
+  applies to a graph that can run, and one undo takes it back; a cut, broken or unknown tool
+  call comes back to the model as an error and the build goes on; a model that never stops is
+  stopped by the round cap with its plan so far; each cap stops the build, names its setting
+  and drops only the edit that broke it; builders can't add Builders until the owner allows
+  it; `run_graph` is offered only with `builder.may_run` on; a hosted connection asks first
+  and a no sends nothing; Stop; and one build over real HTTP where the tool call streams in
+  pieces and the thinking and tool result go back in the next request.
+- Checked that the checks work: with edits going to the real graph, with the cap edit kept,
+  with no changed-graph check, with builders allowed to add Builders, with `run_graph` always
+  offered and with the cost and data question skipped, the builder tests failed.
+- Studio: a Build button shows when the graph has a Builder (with more than one, the selected
+  one is used); the Builder shows its progress and report in its body; a bar under the top
+  bar lists the plan with Apply and Discard. 5 studio tests (59 in all): Apply adds the nodes
+  as one undo step and picks them; Discard changes nothing; a plan made before an edit is not
+  applied; with two Builders, Build waits for one to be selected; a Builder with no request
+  says so and sends nothing. Looked at a picture of the plan bar and the Builder node.
+
+Plan changes from 5:
+
+- A build is not part of Run: the Builder has its own Build button, because it changes the
+  graph rather than producing text, and a run should not change what it is running.
+- Builders get the graph tools but not the settings tools: a settings change would take
+  effect at once, outside the plan the owner reviews.
+- "Builders that create builders" is on or off for now; a depth limit comes with stage 6,
+  when a graph can hold other graphs.
+- With `builder.may_run` on, a run the builder asks for runs the graph as it is now, without
+  the plan, and still asks the owner first.
+- The data label check moves to stage 8: no content carries a data label yet, and a
+  builder's tool results are the owner's own graph, which the existing "sends text off this
+  PC" question already covers. It is needed once file, web or YuemingSGLang tools bring
+  labelled data into a run.
+
+Not proven here, for the owner to try on Windows: a build with a local Qwen model, and one
+with DeepSeek (which costs money, so only when the owner chooses).
+
+### Stage 6: Canvas inside a canvas
+
+Goal: a graph can hold another graph as one node, so a big build stays readable and a
+builder can make a part of a graph that the owner opens on its own.
+
+- [ ] A Subgraph node holds a whole graph; its inputs and outputs come from Input and Output
+      nodes inside it, and it saves inside the parent file.
+- [ ] Opening it shows the inner graph on the canvas with a path back to the parent; undo
+      works inside and out.
+- [ ] A run goes through a Subgraph node as if its inner nodes were in place.
+- [ ] "Sub-graph depth" (8 levels) from Settings holds; a graph can't hold itself.
+- [ ] The tools (MCP and builders) can make and edit subgraphs; builders that make builders
+      get a depth limit.
+- [ ] Copy how ComfyUI and similar tools do group nodes, tested by hand, with no GPL code.
+
+### Stages 7 to 9
+
+Dashboard (7), plug into YuemingSGLang (8) and multi-agent runs (9). Their goals are written in full when the stage before is done, using
 what the earlier stages taught.
