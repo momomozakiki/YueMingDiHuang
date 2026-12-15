@@ -99,7 +99,7 @@ LoadResult graphFromJson(Map<String, Object?> json, NodeTypeRegistry types) {
       }
       graph.nodes[node.id] = node;
       graph.reserveId(node.id);
-      final type = types[node.typeId];
+      final type = types.typeOf(node);
       if (type == null) {
         problems.add(
           GraphProblem(
@@ -162,8 +162,8 @@ LoadResult graphFromJson(Map<String, Object?> json, NodeTypeRegistry types) {
       graph.links[link.id] = link;
       graph.reserveId(link.id);
       final typesKnown =
-          types[graph.nodes[link.from.node]!.typeId] != null &&
-          types[graph.nodes[link.to.node]!.typeId] != null;
+          types.typeOf(graph.nodes[link.from.node]!) != null &&
+          types.typeOf(graph.nodes[link.to.node]!) != null;
       if (typesKnown) {
         for (final p in checkLink(graph, types, link.from, link.to)) {
           problems.add(

@@ -9,6 +9,7 @@ import 'node_type.dart';
 import 'problem.dart';
 import 'run.dart';
 import 'settings.dart';
+import 'subgraph.dart';
 import 'viewport.dart';
 
 /// The MCP server and who may use it (stage 4). Read with [McpLimits.of].
@@ -156,7 +157,7 @@ class CanvasTools {
 
   /// The tools an agent may use: only the reading ones when [readOnly].
   List<ToolSpec> specs({bool readOnly = false}) => [
-    for (final s in _specs)
+    for (final s in _specsWithPath)
       if (!readOnly || s.readOnly)
         if (s.name != 'run_graph' || run != null)
           if (!s.name.contains('setting') ||
@@ -211,11 +212,43 @@ class CanvasTools {
     Map<String, Object?> args,
     Author author,
   ) async {
-    final e = editor();
+    final root = editor();
+    // A "path" works inside a subgraph: each change is one step on the whole
+    // file, as the owner's edits inside are.
+    final path = _path(args);
+    if (path.isNotEmpty && !_levelTools.contains(name)) {
+      throw _BadArgs('"$name" works on the whole file and takes no "path"');
+    }
+    final inside = path.isEmpty ? null : SubgraphEditor(root, path);
+    if (inside != null && !inside.open) {
+      await inside.close();
+      return ToolResult.error(
+        'no_subgraph',
+        'There is no Subgraph at "${path.join('/')}". get_graph lists the '
+            'Subgraph nodes; give the ids from the top, as "n5" or "n5/n2".',
+      );
+    }
+    try {
+      return await _callOn(inside ?? root, root, name, args, author);
+    } finally {
+      await inside?.close();
+    }
+  }
+
+  Future<ToolResult> _callOn(
+    GraphEditor e,
+    GraphEditor root,
+    String name,
+    Map<String, Object?> args,
+    Author author,
+  ) async {
     switch (name) {
       case 'list_node_types':
         return ToolResult.ok({
-          'types': [for (final t in e.types.all) _typeJson(t)],
+          'types': [
+            for (final t in e.types.all)
+              if (!t.hidden) _typeJson(t),
+          ],
         });
       case 'list_connections':
         return ToolResult.ok({
@@ -233,8 +266,8 @@ class CanvasTools {
         return ToolResult.ok(_graphJson(e));
       case 'check_graph':
         final plan = planRun(
-          e.graph,
-          e.types,
+          root.graph,
+          root.types,
           _connectionById,
           limits: settings == null
               ? const RunLimits()
@@ -294,6 +327,32 @@ class CanvasTools {
         ], 'Delete');
       case 'edit_graph':
         return _batch(e, author, args);
+      case 'make_subgraph':
+        final nodes = _strings(args, 'nodes');
+        if (nodes.isEmpty) throw const _BadArgs('needs "nodes"');
+        final missing = nodes.where((n) => !e.graph.nodes.containsKey(n));
+        if (missing.isNotEmpty) {
+          throw _BadArgs('there is no node ${missing.first} here');
+        }
+        return _edit(
+          e,
+          author,
+          collapseToSubgraph(
+            e.graph,
+            e.types,
+            nodes,
+            title: _optString(args, 'title'),
+          )!,
+          'Make subgraph',
+          idFirst: true,
+        );
+      case 'unpack_subgraph':
+        final node = _string(args, 'node');
+        final commands = unpackSubgraph(e.graph, e.types, node);
+        if (commands == null) {
+          throw _BadArgs('$node is not a Subgraph node here');
+        }
+        return _edit(e, author, commands, 'Unpack subgraph');
       case 'run_graph':
         return ToolResult.ok(await run!(author));
       case 'get_settings':
@@ -355,12 +414,14 @@ class CanvasTools {
     GraphEditor e,
     Author author,
     List<GraphCommand> commands,
-    String label,
-  ) {
+    String label, {
+    bool idFirst = false,
+  }) {
     final r = e.apply(commands, author: author, label: label);
     if (!r.applied) return ToolResult._problems(r.problems);
     return ToolResult.ok({
-      if (r.created.length == 1) 'id': r.created.single,
+      if (idFirst && r.created.isNotEmpty) 'id': r.created.first,
+      if (!idFirst && r.created.length == 1) 'id': r.created.single,
       if (r.created.length > 1) 'created': r.created,
       'sequence': e.sequence,
     });
@@ -461,7 +522,7 @@ class CanvasTools {
   CanvasPoint _freeSpot(GraphEditor e) {
     CanvasRect? box;
     for (final n in e.graph.nodes.values) {
-      final b = NodeLayout.of(n, e.types[n.typeId]).bounds;
+      final b = NodeLayout.of(n, e.types.typeOf(n)).bounds;
       box = box == null
           ? b
           : CanvasRect(
@@ -518,10 +579,11 @@ Map<String, Object?> _graphJson(GraphEditor e) {
           'y': n.position.y,
           'settings': {
             for (final s
-                in e.types[n.typeId]?.settings ?? const <SettingSpec>[])
+                in e.types.typeOf(n)?.settings ?? const <SettingSpec>[])
               s.key: n.settings[s.key] ?? s.defaultValue,
           },
           if (n.collapsed) 'collapsed': true,
+          if (n.typeId == subgraphNodeTypeId) ..._subgraphJson(n, e.types),
         },
     ],
     'links': [
@@ -537,6 +599,47 @@ Map<String, Object?> _graphJson(GraphEditor e) {
         },
     ],
   };
+}
+
+/// What get_graph says of a Subgraph node: its sockets and what is inside.
+Map<String, Object?> _subgraphJson(Node n, NodeTypeRegistry types) {
+  final t = types.typeOf(n)!;
+  final inner = innerGraph(n, types);
+  Map<String, Object?> socket(SocketSpec s) => {
+    'key': s.key,
+    'name': s.label,
+    'type': s.type,
+  };
+  return {
+    'inputs': [for (final s in t.inputs) socket(s)],
+    'outputs': [for (final s in t.outputs) socket(s)],
+    'inside': {
+      'nodes': inner.nodes.length,
+      'subgraphs': subgraphDepth(inner, types),
+    },
+  };
+}
+
+/// The tools that work on one level, and so take "path".
+const _levelTools = {
+  'get_graph',
+  'add_node',
+  'add_link',
+  'set_setting',
+  'set_title',
+  'move_nodes',
+  'remove',
+  'edit_graph',
+  'make_subgraph',
+  'unpack_subgraph',
+};
+
+List<String> _path(Map<String, Object?> args) {
+  final v = args['path'];
+  if (v == null || v == '') return const [];
+  if (v is String) return v.split('/');
+  if (v is List && v.every((p) => p is String)) return v.cast<String>();
+  throw const _BadArgs('"path" must be Subgraph ids, as "n5" or "n5/n2"');
 }
 
 class _BadArgs implements Exception {
@@ -713,6 +816,30 @@ final _specs = <ToolSpec>[
     }),
   ),
   ToolSpec(
+    name: 'make_subgraph',
+    title: 'Make a subgraph',
+    description:
+        'Puts nodes into one Subgraph node in their place and returns its '
+        'id. Links that cross the edge become its inputs and outputs (Graph '
+        'input and Graph output nodes inside it). Work inside it with '
+        '"path".',
+    inputSchema: _object(
+      {
+        'nodes': {'type': 'array', 'items': _id},
+        'title': {'type': 'string'},
+      },
+      required: ['nodes'],
+    ),
+  ),
+  ToolSpec(
+    name: 'unpack_subgraph',
+    title: 'Unpack a subgraph',
+    description:
+        'Puts the nodes inside a Subgraph node back in its place, linked as '
+        'the Subgraph was, and removes it.',
+    inputSchema: _object({'node': _id}, required: ['node']),
+  ),
+  ToolSpec(
     name: 'edit_graph',
     title: 'Several edits at once',
     description:
@@ -770,4 +897,30 @@ final _specs = <ToolSpec>[
       required: ['key', 'value'],
     ),
   ),
+];
+
+/// [_specs], with "path" on every tool that works on one level.
+final _specsWithPath = [
+  for (final s in _specs)
+    if (!_levelTools.contains(s.name))
+      s
+    else
+      ToolSpec(
+        name: s.name,
+        title: s.title,
+        description: s.description,
+        readOnly: s.readOnly,
+        inputSchema: {
+          ...s.inputSchema,
+          'properties': {
+            ...(s.inputSchema['properties']! as Map<String, Object?>),
+            'path': {
+              'type': 'string',
+              'description':
+                  'Work inside a Subgraph: its node id, or ids from the top '
+                  'joined by "/" (as "n5/n2"). Leave out for the main graph.',
+            },
+          },
+        },
+      ),
 ];

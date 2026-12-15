@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dihuang_core/dihuang_core.dart';
+import 'package:dihuang_core/dihuang_core.dart' as core show unpackSubgraph;
 import 'package:flutter/foundation.dart';
 
 /// One connection a node's connection setting can pick: its [id] (what
@@ -180,7 +181,7 @@ class CanvasController extends ChangeNotifier {
         final old = _layouts[n.id];
         next[n.id] = old != null && identical(_laidOut[n.id], n)
             ? old
-            : NodeLayout.of(n, e.types[n.typeId]);
+            : NodeLayout.of(n, e.types.typeOf(n));
         seen[n.id] = n;
       }
       _layouts = next;
@@ -423,6 +424,13 @@ class CanvasController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Shows [states] in place of every run state, such as when the app
+  /// opens a subgraph and shows that level's part of a run.
+  void replaceRunStates(Map<String, NodeRunState> states) {
+    _runStates = Map.unmodifiable(states);
+    notifyListeners();
+  }
+
   /// Forgets every run state, as before the first run.
   void clearRunStates() {
     if (_runStates.isEmpty) return;
@@ -547,6 +555,40 @@ class CanvasController extends ChangeNotifier {
       copyNodesText(e.graph, _selected),
       at: CanvasPoint(box.left + step, box.top + step),
     );
+  }
+
+  // ---- subgraphs ------------------------------------------------------
+
+  /// Turns the selected nodes into one Subgraph node in their place (links
+  /// that cross the edge become its inputs and outputs) and picks it. One
+  /// undo step. Returns the new node's id.
+  String? makeSubgraph() {
+    final e = _editor;
+    if (e == null || _selected.isEmpty) return null;
+    final commands = collapseToSubgraph(e.graph, e.types, _selected);
+    if (commands == null) return null;
+    final r = e.apply(commands, label: 'Make subgraph');
+    if (!r.applied) return null;
+    final id = r.created.first;
+    select([id]);
+    return id;
+  }
+
+  /// Puts the nodes inside Subgraph [id] back in its place and picks them.
+  /// One undo step. Returns their ids.
+  List<String>? unpackSubgraph(String id) {
+    final e = _editor;
+    if (e == null) return null;
+    final commands = core.unpackSubgraph(e.graph, e.types, id);
+    if (commands == null) return null;
+    final r = e.apply(commands, label: 'Unpack subgraph');
+    if (!r.applied) return null;
+    final made = [
+      for (final c in commands)
+        if (c is RestoreItems) ...[for (final n in c.nodes) n.id],
+    ];
+    select(made);
+    return made;
   }
 
   // ---- groups ---------------------------------------------------------

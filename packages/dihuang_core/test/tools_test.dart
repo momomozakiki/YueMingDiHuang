@@ -31,7 +31,7 @@ final _connections = [
 
 NodeTypeRegistry _registry() {
   final r = NodeTypeRegistry()..register(connectionNodeType());
-  for (final t in agentNodeTypes()) {
+  for (final t in [...agentNodeTypes(), ...subgraphNodeTypes()]) {
     r.register(t);
   }
   return r;
@@ -482,5 +482,94 @@ void main() {
         expect(ro.code, 'read_only');
       },
     );
+  });
+
+  group('subgraphs', () {
+    test('make_subgraph, then work inside with "path", then unpack', () async {
+      await buildStarter();
+      final made = await call('make_subgraph', {
+        'nodes': ['n3'],
+        'title': 'Answer',
+      });
+      expect(made.ok, isTrue, reason: made.message);
+      final id = made.data!['id'];
+      expect(id, 'n5');
+      expect(editor.graph.nodes['n5']!.title, 'Answer');
+
+      final graph = (await call('get_graph')).data!;
+      final sub = (graph['nodes']! as List).cast<Map>().singleWhere(
+        (n) => n['id'] == 'n5',
+      );
+      expect(sub['type'], subgraphNodeTypeId);
+      expect((sub['inputs'] as List).map((i) => (i as Map)['type']), [
+        'text',
+        'connection',
+      ]);
+      expect(sub['inside'], {'nodes': 4, 'subgraphs': 0});
+
+      final inside = (await call('get_graph', {'path': 'n5'})).data!;
+      expect(
+        (inside['nodes']! as List).map((n) => (n as Map)['type']).toSet(),
+        {agentNodeTypeId, graphInputTypeId, graphOutputTypeId},
+      );
+
+      // An edit inside is one undo step on the whole file.
+      final steps = editor.undoDepth;
+      final set = await call('set_setting', {
+        'path': 'n5',
+        'node': 'n3',
+        'key': 'instructions',
+        'value': 'Be brief.',
+      });
+      expect(set.ok, isTrue, reason: set.message);
+      expect(editor.undoDepth, steps + 1);
+      expect(
+        innerGraph(
+          editor.graph.nodes['n5']!,
+          editor.types,
+        ).nodes['n3']!.settings['instructions'],
+        'Be brief.',
+      );
+      expect(events.last.author, _agent);
+
+      final back = await call('unpack_subgraph', {'node': 'n5'});
+      expect(back.ok, isTrue, reason: back.message);
+      expect(editor.graph.nodes.containsKey('n5'), isFalse);
+      expect(
+        editor.graph.nodes.values.where((n) => n.typeId == agentNodeTypeId),
+        hasLength(1),
+      );
+    });
+
+    test('a wrong path, or a path on a whole-file tool, is refused', () async {
+      await buildStarter();
+      final none = await call('get_graph', {'path': 'n3'});
+      expect(none.code, 'no_subgraph');
+      final whole = await call('check_graph', {'path': 'n3'});
+      expect(whole.code, 'bad_arguments');
+      final notSub = await call('unpack_subgraph', {'node': 'n3'});
+      expect(notSub.code, 'bad_arguments');
+      final missing = await call('make_subgraph', {
+        'nodes': ['n99'],
+      });
+      expect(missing.code, 'bad_arguments');
+    });
+
+    test('the level tools say they take "path", and the socket node is '
+        'never listed', () async {
+      final specs = {for (final s in tools.specs()) s.name: s};
+      for (final name in ['get_graph', 'edit_graph', 'make_subgraph']) {
+        final props = specs[name]!.inputSchema['properties']! as Map;
+        expect(props.containsKey('path'), isTrue, reason: name);
+      }
+      final check = specs['check_graph']!.inputSchema['properties']! as Map;
+      expect(check.containsKey('path'), isFalse);
+      final types = (await call('list_node_types')).data!['types']! as List;
+      expect(
+        types.map((t) => (t as Map)['id'] ?? t['type_id']),
+        isNot(contains(passNodeTypeId)),
+      );
+      expect(jsonEncode(types), isNot(contains(passNodeTypeId)));
+    });
   });
 }

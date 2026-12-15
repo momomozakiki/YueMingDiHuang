@@ -41,6 +41,11 @@ import 'nodes_painter.dart';
 /// right-click on empty canvas opens the same search with the types sorted
 /// by category; right-click on a node opens its menu.
 ///
+/// Subgraphs: Ctrl+Shift+G (or the node menu) turns the selected nodes into
+/// one Subgraph node; double-click a Subgraph node (or "Open" in its menu)
+/// to open it, and Esc with nothing picked to go back out ([onOpenSubgraph]
+/// and [onLeave] do the opening and leaving). "Unpack" puts its nodes back.
+///
 /// Groups: Ctrl+G puts a group around the selected nodes. Drag its title bar
 /// to move it with the nodes inside (Shift snaps), drag its bottom right
 /// corner to resize it, double-click the title to rename it, click the
@@ -63,6 +68,8 @@ class NodeCanvas extends StatefulWidget {
     this.autofocus = false,
     this.showMinimap = true,
     this.onManageConnections,
+    this.onOpenSubgraph,
+    this.onLeave,
   });
 
   final CanvasController controller;
@@ -80,6 +87,13 @@ class NodeCanvas extends StatefulWidget {
   /// When set, the connection picker ends with "Manage connections", which
   /// calls this (the app opens its Connections page).
   final VoidCallback? onManageConnections;
+
+  /// Opens Subgraph node [nodeId]: a double-click on it, or Open in its
+  /// menu. Without it, Subgraph nodes can't be opened here.
+  final void Function(String nodeId)? onOpenSubgraph;
+
+  /// Esc with nothing picked: the app goes back out of an open subgraph.
+  final VoidCallback? onLeave;
 
   @override
   State<NodeCanvas> createState() => _NodeCanvasState();
@@ -605,6 +619,15 @@ class _NodeCanvasState extends State<NodeCanvas> {
         }
       case _Drag.nodes:
         _c.endDrag();
+        if (!_moved && e is PointerUpEvent) {
+          final hit = nodeAt(_canvasAt(_downAt), _c.layouts, _c.order);
+          final node = hit == null ? null : _c.editor?.graph.nodes[hit];
+          if (node != null &&
+              node.typeId == subgraphNodeTypeId &&
+              _isDouble('node:$hit', e.localPosition)) {
+            widget.onOpenSubgraph?.call(hit!);
+          }
+        }
       case _Drag.box:
         _c.selectionBox = null;
       case _Drag.link:
@@ -745,6 +768,8 @@ class _NodeCanvasState extends State<NodeCanvas> {
         _paste(keepIncoming: hw.isShiftPressed);
       } else if (k == LogicalKeyboardKey.keyD) {
         _c.duplicate();
+      } else if (k == LogicalKeyboardKey.keyG && hw.isShiftPressed) {
+        _c.makeSubgraph();
       } else if (k == LogicalKeyboardKey.keyG) {
         _c.groupSelection();
       } else {
@@ -792,6 +817,11 @@ class _NodeCanvasState extends State<NodeCanvas> {
       } else if (_c.linkDrag != null) {
         _armed = false;
         _c.cancelLink();
+      } else if (_c.selected.isEmpty &&
+          _c.selectedLinks.isEmpty &&
+          _c.selectedGroup == null &&
+          widget.onLeave != null) {
+        widget.onLeave!();
       } else {
         _c.clearSelection();
       }
@@ -860,7 +890,7 @@ class _NodeCanvasState extends State<NodeCanvas> {
     final view = RepaintBoundary(
       child: NodeView(
         node: node,
-        type: editor.types[node.typeId],
+        type: editor.types.typeOf(node),
         layout: layout,
         selected: selected,
         theme: widget.theme,
@@ -1023,7 +1053,10 @@ class _NodeCanvasState extends State<NodeCanvas> {
     final editor = _c.editor!;
     final drop = s.drop;
     final entries = drop == null
-        ? [for (final t in editor.types.all) SearchEntry(t)]
+        ? [
+            for (final t in editor.types.all)
+              if (!t.hidden) SearchEntry(t),
+          ]
         : [
             for (final f in typesThatFit(editor.graph, editor.types, drop.from))
               SearchEntry(f.type, socket: f.socket),
@@ -1204,6 +1237,28 @@ class _NodeCanvasState extends State<NodeCanvas> {
         'Ctrl+G',
         () => run(() => _c.groupSelection()),
       ),
+      (
+        'make_subgraph',
+        'Make a subgraph',
+        'Ctrl+Shift+G',
+        () => run(() => _c.makeSubgraph()),
+      ),
+      if (!many &&
+          node.typeId == subgraphNodeTypeId &&
+          widget.onOpenSubgraph != null)
+        (
+          'open_subgraph',
+          'Open',
+          'Dbl-click',
+          () => run(() => widget.onOpenSubgraph!(node.id)),
+        ),
+      if (!many && node.typeId == subgraphNodeTypeId)
+        (
+          'unpack_subgraph',
+          'Unpack',
+          '',
+          () => run(() => _c.unpackSubgraph(node.id)),
+        ),
       (
         'delete',
         many ? 'Delete nodes' : 'Delete',

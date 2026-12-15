@@ -229,18 +229,19 @@ List<({NodeType type, String socket})> typesThatFit(
   SocketHit start,
 ) {
   final node = graph.nodes[start.ref.node];
-  final nodeType = node == null ? null : types[node.typeId];
+  final nodeType = node == null ? null : types.typeOf(node);
   final spec = start.isInput
       ? nodeType?.input(start.ref.socket)
       : nodeType?.output(start.ref.socket);
   if (spec == null) return const [];
   return [
     for (final t in types.all)
-      for (final s in start.isInput ? t.outputs : t.inputs)
-        if (start.isInput
-            ? socketTypesFit(s.type, spec.type)
-            : socketTypesFit(spec.type, s.type))
-          (type: t, socket: s.key),
+      if (!t.hidden)
+        for (final s in start.isInput ? t.outputs : t.inputs)
+          if (start.isInput
+              ? socketTypesFit(s.type, spec.type)
+              : socketTypesFit(spec.type, s.type))
+            (type: t, socket: s.key),
   ]._firstPerType();
 }
 

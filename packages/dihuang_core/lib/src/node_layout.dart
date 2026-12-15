@@ -173,7 +173,7 @@ class NodeLayout {
 
 /// Lays out every node of [graph].
 Map<String, NodeLayout> layoutGraph(Graph graph, NodeTypeRegistry types) => {
-  for (final n in graph.nodes.values) n.id: NodeLayout.of(n, types[n.typeId]),
+  for (final n in graph.nodes.values) n.id: NodeLayout.of(n, types.typeOf(n)),
 };
 
 /// The box around every node, or null for an empty graph.

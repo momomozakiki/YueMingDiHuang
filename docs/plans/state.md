@@ -43,9 +43,9 @@ a connection is its own node; a light process.
 | 3a | Run core: chat call, run engine, asking first, run settings | done |
 | 3b | Runs in the studio: Prompt, Agent and Output nodes, Run and Stop | done |
 | 4 | Tools layer and MCP server | done |
-| 5 | Builder agent node | next |
-| 6 | Canvas inside a canvas | queued |
-| 7 | Dashboard | queued |
+| 5 | Builder agent node | done |
+| 6 | Canvas inside a canvas | done |
+| 7 | Dashboard | next |
 | 8 | Plug into YuemingSGLang | queued |
 | 9 | Multi-agent runs | queued |
 
@@ -769,17 +769,89 @@ with DeepSeek (which costs money, so only when the owner chooses).
 Goal: a graph can hold another graph as one node, so a big build stays readable and a
 builder can make a part of a graph that the owner opens on its own.
 
-- [ ] A Subgraph node holds a whole graph; its inputs and outputs come from Input and Output
+- [x] A Subgraph node holds a whole graph; its inputs and outputs come from Input and Output
       nodes inside it, and it saves inside the parent file.
-- [ ] Opening it shows the inner graph on the canvas with a path back to the parent; undo
+- [x] Opening it shows the inner graph on the canvas with a path back to the parent; undo
       works inside and out.
-- [ ] A run goes through a Subgraph node as if its inner nodes were in place.
-- [ ] "Sub-graph depth" (8 levels) from Settings holds; a graph can't hold itself.
-- [ ] The tools (MCP and builders) can make and edit subgraphs; builders that make builders
+- [x] A run goes through a Subgraph node as if its inner nodes were in place.
+- [x] "Sub-graph depth" (8 levels) from Settings holds; a graph can't hold itself.
+- [x] The tools (MCP and builders) can make and edit subgraphs; builders that make builders
       get a depth limit.
-- [ ] Copy how ComfyUI and similar tools do group nodes, tested by hand, with no GPL code.
+- [x] Copy how ComfyUI and similar tools do group nodes, with no GPL code. Checked against
+      their docs and tested by widget tests; trying it by hand is left for the owner on Windows.
 
-### Stages 7 to 9
+Proof:
 
-Dashboard (7), plug into YuemingSGLang (8) and multi-agent runs (9). Their goals are written in full when the stage before is done, using
-what the earlier stages taught.
+- How others do it (ComfyUI's subgraph docs, Blender node groups): select nodes and convert;
+  links that cross the edge become the new node's inputs and outputs; it acts like any node;
+  double-click (or an edit button) opens it; a bar shows the levels and Esc goes back out;
+  sockets can be renamed; nesting is allowed; unpack puts the nodes back; every copy is
+  independent. All of these are here, in our own code and look. Renaming a socket is the
+  Name setting on the Graph input or output node inside.
+- Core: `subgraph.dart` with the Subgraph, Graph input and Graph output node types (a Subgraph
+  node's sockets are worked out from the nodes inside it), `SetSubgraph` (op `set_subgraph`:
+  swaps the inside and drops, in the same undo step, any outside link whose socket went away
+  or no longer fits), `collapseToSubgraph`, `unpackSubgraph`, `flattenGraph` for runs and
+  `SubgraphEditor`, which edits a level inside as if it were a graph of its own while every
+  change is one `set_subgraph` step on the whole file, so undo and redo are shared. The inside
+  is stored on the node in the graph file's own form, so a file saves and opens with no new
+  format version. A setting `graph.subgraph_depth` (8, from 1 to 32, ordinary).
+- A graph can't hold itself: a Subgraph holds a copy of its inside, never a reference, so
+  there is nothing to point back with. Copy and paste of a Subgraph copies its inside too
+  (found and fixed in this stage: paste had dropped it).
+- 21 subgraph tests (265 core tests in all), among them: sockets come from the nodes inside
+  with their names and types; a file with a Subgraph saves and opens; changing the inside
+  drops links that no longer fit and undo puts them back; make and unpack each are one step
+  and unpack gives back the same nodes and links; a run through a Subgraph gives the same
+  answer as without it; nested Subgraphs run and an Output inside one shows its text; the
+  depth setting stops a run and names the setting; an unlinked Subgraph input is named in
+  the problem; editing two levels down drops links at every level and the file still opens;
+  undo that removes the Subgraph you are in closes that view.
+- Tools: `make_subgraph` and `unpack_subgraph` (16 tools now), and a `path` argument
+  ("n5" or "n5/n2") on every tool that works on one level, so an MCP agent or a builder
+  edits inside a Subgraph; `get_graph` lists each Subgraph's sockets and size. 3 tool tests.
+- Builders: the caps count nodes inside Subgraphs (so hiding agents in one does not get round
+  them), and `graph.subgraph_depth` is a cap for builders too. 3 builder tests.
+- Checked that the checks work: with no link pruning, no socket nodes in runs, undo kept
+  inside the level, caps that ignore the inside, tools that ignore `path`, no depth limit and
+  paste dropping the inside, the tests failed.
+- Studio: Ctrl+Shift+G or "Make a subgraph" in the node menu; double-click or "Open" opens
+  it; a path bar ("Main graph › Subgraph n5") goes back, as does Esc with nothing picked;
+  "Unpack" in the menu. A run shows each level's part: the Subgraph node shows how far its
+  inside got. A problem inside a Subgraph opens it when you click it. 6 studio tests (65 in
+  all), and looked at pictures of the main graph after a run and of the inside.
+
+Plan changes from 6:
+
+- Builder caps now count growth by node type across all levels, and new ids on the level
+  the builder works on, whichever is more. Moving nodes into a Subgraph adds none; unpacking
+  gives them new ids, so it counts as making them.
+- The depth limit for builders that make builders is `graph.subgraph_depth`, counted from
+  the main graph; `builder.make_builders` stays on or off.
+- `check_graph` and `run_graph` always work on the whole file and refuse a `path`.
+- Graph input and output nodes are offered on the main graph too; a run there says they only
+  work inside a Subgraph. Hiding them there can come later if it confuses.
+
+Not proven here, for the owner to try on Windows: making, opening and unpacking by hand, and
+a run with a Subgraph on a local model.
+
+### Stage 7: Dashboard
+
+Goal: one compact panel shows the owner how many agents the file has, what each is doing and
+what it cost, and who made what, so a big build made by agents stays easy to follow.
+
+- [ ] A Dashboard panel in the studio, beside the canvas, that can be hidden: counts of Agent
+      and Builder nodes in the whole file, inside Subgraphs too, and by level.
+- [ ] Live progress while a run or build goes: waiting, running, done, failed and skipped,
+      with output tokens per agent and in all, and how long each took; no polling.
+- [ ] Who made what: recent changes with their author (owner, an MCP agent by name, or a
+      Builder by node), from the edit events, with a cap from Settings on how many are kept.
+- [ ] A click on a row picks that node, opening its Subgraph when it is inside one.
+- [ ] The same summary as a read-only MCP tool, so an outside agent can check progress
+      without reading the whole graph.
+- [ ] Tested with widget tests and pictures, at the studio's smallest size too.
+
+### Stages 8 and 9
+
+Plug into YuemingSGLang (8) and multi-agent runs (9). Their goals are written in full when
+the stage before is done, using what the earlier stages taught.

@@ -78,7 +78,7 @@ class NodesPainter extends CustomPainter {
         CanvasRect(t.left + dx, t.top + dy, t.right + dx, t.bottom + dy),
       );
       final node = graph.nodes[id];
-      final type = node == null ? null : types[node.typeId];
+      final type = node == null ? null : types.typeOf(node);
       canvas.drawRRect(
         RRect.fromRectAndRadius(tb, radius),
         type == null ? missing : title,

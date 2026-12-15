@@ -3,8 +3,10 @@ import 'dart:async';
 import 'author.dart';
 import 'commands.dart';
 import 'graph.dart';
+import 'graph_file.dart';
 import 'node_type.dart';
 import 'problem.dart';
+import 'subgraph.dart';
 
 /// Undo history limits (docs/settings.md: "Undo history").
 const undoHistoryDefault = 200, undoHistoryMin = 20, undoHistoryMax = 2000;
@@ -249,4 +251,158 @@ class GraphEditor {
       commands.length == 1 ? commands.single.op : '${commands.length} changes';
 
   Future<void> close() => _events.close();
+}
+
+/// Edits the graph inside a Subgraph node (or inside one inside that, as
+/// [path] says) as if it were a graph of its own, so the canvas can show it.
+///
+/// Every change is made on the whole file through [root], as one
+/// "set_subgraph" step on the outermost Subgraph node, so undo and redo
+/// (which go to [root] too) work the same inside and out. When [root]
+/// changes in any way, [graph] is read again from it and an event is sent.
+/// When the path no longer leads to a Subgraph (it was removed, or undo
+/// took it away), [open] turns false and [graph] stays as it last was.
+class SubgraphEditor extends GraphEditor {
+  SubgraphEditor(this.root, List<String> path)
+    : path = List.unmodifiable(path),
+      super(Graph(id: 'inner'), root.types) {
+    if (path.isEmpty) throw ArgumentError('path is empty');
+    _open = _read();
+    _rootEvents = root.events.listen(_rootChanged);
+  }
+
+  /// The editor of the whole file.
+  final GraphEditor root;
+
+  /// Subgraph node ids from the top: ["n5"], or ["n5", "n2"] for n2 inside
+  /// n5.
+  final List<String> path;
+
+  late StreamSubscription<GraphEvent> _rootEvents;
+  bool _open = false;
+  ({List<GraphCommand> commands, List<String> touched})? _mine;
+
+  /// False once the path no longer leads to a Subgraph node.
+  bool get open => _open;
+
+  /// The graphs along [path]: the root's graph first, then each inside.
+  List<Graph>? _levels() {
+    final levels = <Graph>[root.graph];
+    for (final id in path) {
+      final n = levels.last.nodes[id];
+      if (n == null || n.typeId != subgraphNodeTypeId) return null;
+      levels.add(innerGraph(n, types));
+    }
+    return levels;
+  }
+
+  bool _read() {
+    final levels = _levels();
+    if (levels == null) return false;
+    graph.replaceWith(levels.last);
+    return true;
+  }
+
+  void _rootChanged(GraphEvent e) {
+    _open = _read();
+    final mine = _mine;
+    _mine = null;
+    _emit(
+      e.kind,
+      e.author,
+      e.label,
+      mine?.commands ?? const [],
+      mine?.touched ?? [...graph.nodes.keys, ...graph.links.keys],
+    );
+  }
+
+  @override
+  bool get canUndo => root.canUndo;
+  @override
+  bool get canRedo => root.canRedo;
+  @override
+  String? get undoLabel => root.undoLabel;
+  @override
+  String? get redoLabel => root.redoLabel;
+  @override
+  int get undoDepth => root.undoDepth;
+
+  @override
+  EditResult apply(
+    List<GraphCommand> commands, {
+    Author author = Author.owner,
+    String? label,
+  }) {
+    if (commands.isEmpty) return const EditResult._([], [], null);
+    final levels = _levels();
+    if (levels == null) {
+      return EditResult._(
+        [
+          GraphProblem(
+            'subgraph_gone',
+            'Subgraph ${path.join('/')} is no longer there.',
+            ids: [path.first],
+          ),
+        ],
+        const [],
+        null,
+      );
+    }
+    // Make the change on a copy of the inside first.
+    final copy = GraphEditor(
+      graphFromJson(graphToJson(levels.last), types).graph,
+      types,
+    );
+    final tried = copy.apply(commands, author: author, label: label);
+    if (!tried.applied) return EditResult._(tried.problems, const [], null);
+    // Then carry it outwards, one level at a time, so each level drops the
+    // links to sockets the change took away.
+    var inside = graphToJson(copy.graph);
+    for (var i = path.length - 1; i >= 1; i--) {
+      final level = GraphEditor(
+        graphFromJson(graphToJson(levels[i]), types).graph,
+        types,
+      );
+      final r = level.apply([SetSubgraph(path[i], inside)]);
+      if (!r.applied) return EditResult._(r.problems, const [], null);
+      inside = graphToJson(level.graph);
+    }
+    _mine = (commands: commands, touched: tried.event?.touched ?? const []);
+    final done = root.apply(
+      [SetSubgraph(path.first, inside)],
+      author: author,
+      label: label ?? tried.event?.label,
+    );
+    _mine = null;
+    if (!done.applied) return EditResult._(done.problems, const [], null);
+    return EditResult._(const [], tried.created, _lastEvent);
+  }
+
+  GraphEvent? _lastEvent;
+
+  @override
+  GraphEvent _emit(
+    GraphEventKind kind,
+    Author author,
+    String label,
+    List<GraphCommand> commands,
+    List<String> touched,
+  ) => _lastEvent = super._emit(kind, author, label, commands, touched);
+
+  @override
+  GraphEvent? undo({Author author = Author.owner}) {
+    return root.undo(author: author) == null ? null : _lastEvent;
+  }
+
+  @override
+  GraphEvent? redo({Author author = Author.owner}) {
+    return root.redo(author: author) == null ? null : _lastEvent;
+  }
+
+  /// Stops following [root]. The root editor stays open.
+  @override
+  Future<void> close() async {
+    await _rootEvents.cancel();
+    await super.close();
+  }
 }

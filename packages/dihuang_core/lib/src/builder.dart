@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show max;
 
 import 'author.dart';
 import 'chat.dart';
@@ -12,6 +13,7 @@ import 'node_type.dart';
 import 'problem.dart';
 import 'run.dart';
 import 'settings.dart';
+import 'subgraph.dart';
 import 'tools.dart';
 
 const builderNodeTypeId = 'core.builder';
@@ -119,6 +121,7 @@ class BuilderLimits {
     this.makeBuilders = false,
     this.autoApply = false,
     this.mayRun = false,
+    this.subgraphDepth = 8,
   });
 
   factory BuilderLimits.of(SettingsStore s) {
@@ -131,11 +134,15 @@ class BuilderLimits {
       makeBuilders: s.value('builder.make_builders') == true,
       autoApply: s.value('builder.apply') == 'within_caps',
       mayRun: s.value('builder.may_run') == true,
+      subgraphDepth: n('graph.subgraph_depth'),
     );
   }
 
   final int rounds, agentNodesPerBuild, nodesPerBuild, agentNodesPerGraph;
   final bool makeBuilders, autoApply, mayRun;
+
+  /// Most levels of subgraphs, counted from the main graph.
+  final int subgraphDepth;
 }
 
 /// A builder's edits, gathered on a copy of the graph and not yet applied.
@@ -465,7 +472,7 @@ Future<BuildResult> runBuild({
         final before = scratch.sequence;
         result = await tools.call(call.name, args, author: author);
         if (scratch.sequence != before) {
-          final over = _overCap(base, copy, caps);
+          final over = _overCap(base, copy, caps, editor);
           if (over != null) {
             scratch.undo(author: author);
             return end(
@@ -501,34 +508,79 @@ Map<String, Object?>? _arguments(String text) {
   }
 }
 
-/// Null when the copy is within the caps, else which cap it broke.
-String? _overCap(Graph base, Graph copy, BuilderLimits caps) {
-  final added = [
+/// How many nodes of each type [g] holds, those inside its subgraphs too.
+Map<String, int> _typeCounts(Graph g, NodeTypeRegistry types) {
+  final counts = <String, int>{};
+  void count(Graph g) {
+    for (final n in g.nodes.values) {
+      counts[n.typeId] = (counts[n.typeId] ?? 0) + 1;
+      if (n.typeId == subgraphNodeTypeId) count(innerGraph(n, types));
+    }
+  }
+
+  count(g);
+  return counts;
+}
+
+int _agents(Map<String, int> counts) =>
+    [for (final t in agentLikeTypeIds) counts[t] ?? 0].fold(0, (a, b) => a + b);
+
+/// Null when the copy is within the caps, else which cap it broke. Nodes
+/// inside subgraphs count too, so a builder can't get round a cap by
+/// putting nodes in a Subgraph; moving nodes into or out of one adds none.
+/// [editor] is the level the build works on: inside a subgraph, the agents
+/// in the rest of the file and the levels above count as well.
+String? _overCap(
+  Graph base,
+  Graph copy,
+  BuilderLimits caps,
+  GraphEditor editor,
+) {
+  final types = editor.types;
+  final before = _typeCounts(base, types), after = _typeCounts(copy, types);
+  int grew(String type) => max(0, (after[type] ?? 0) - (before[type] ?? 0));
+  // New ids on this level count too, so swapping a node for a new one of
+  // the same type is still a new node.
+  final fresh = [
     for (final n in copy.nodes.values)
-      if (!base.nodes.containsKey(n.id)) n,
+      if (!base.nodes.containsKey(n.id)) n.typeId,
   ];
-  final addedAgents = added.where((n) => agentLikeTypeIds.contains(n.typeId));
-  if (!caps.makeBuilders && added.any((n) => n.typeId == builderNodeTypeId)) {
+  int added(String type) =>
+      max(grew(type), fresh.where((t) => t == type).length);
+  final addedAll = max(
+    {...before.keys, ...after.keys}.map(grew).fold(0, (a, b) => a + b),
+    fresh.length,
+  );
+  final addedAgents = max(
+    agentLikeTypeIds.map(grew).fold(0, (a, b) => a + b),
+    fresh.where(agentLikeTypeIds.contains).length,
+  );
+  if (!caps.makeBuilders && added(builderNodeTypeId) > 0) {
     return 'Builders may not add Builder nodes ("builder.make_builders" is '
         'off).';
   }
-  if (added.length > caps.nodesPerBuild) {
+  if (addedAll > caps.nodesPerBuild) {
     return 'It went over the cap of ${caps.nodesPerBuild} nodes per build '
         '("builder.nodes_per_build").';
   }
-  if (addedAgents.length > caps.agentNodesPerBuild) {
+  if (addedAgents > caps.agentNodesPerBuild) {
     return 'It went over the cap of ${caps.agentNodesPerBuild} Agent and '
         'Builder nodes per build ("builder.agent_nodes_per_build").';
   }
-  final agentsNow = copy.nodes.values
-      .where((n) => agentLikeTypeIds.contains(n.typeId))
-      .length;
-  final agentsBefore = base.nodes.values
-      .where((n) => agentLikeTypeIds.contains(n.typeId))
-      .length;
+  final root = editor is SubgraphEditor ? editor.root.graph : base;
+  final outside = _agents(_typeCounts(root, types)) - _agents(before);
+  final agentsNow = outside + _agents(after);
+  final agentsBefore = outside + _agents(before);
   if (agentsNow > caps.agentNodesPerGraph && agentsNow > agentsBefore) {
     return 'It went over the cap of ${caps.agentNodesPerGraph} Agent and '
         'Builder nodes in the graph ("builder.agent_nodes_per_graph").';
+  }
+  final above = editor is SubgraphEditor ? editor.path.length : 0;
+  final depthNow = above + subgraphDepth(copy, types);
+  if (depthNow > caps.subgraphDepth &&
+      depthNow > above + subgraphDepth(base, types)) {
+    return 'It went over the cap of ${caps.subgraphDepth} levels of '
+        'subgraphs ("graph.subgraph_depth").';
   }
   return null;
 }
@@ -568,7 +620,7 @@ String _systemText(BuilderLimits caps, String instructions) {
 /// how many nodes moved.
 List<String> describePlan(Graph before, Graph after, NodeTypeRegistry types) {
   String name(Node n) {
-    final type = types[n.typeId]?.title ?? n.typeId;
+    final type = types.typeOf(n)?.title ?? n.typeId;
     final title = n.title;
     return title == null || title.isEmpty
         ? '$type ${n.id}'
