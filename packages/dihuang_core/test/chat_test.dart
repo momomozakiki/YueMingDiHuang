@@ -467,6 +467,7 @@ void main() {
         final body = file.readAsStringSync();
         // What the chunks hold, read directly, to compare with the client.
         final want = StringBuffer(), wantThinking = StringBuffer();
+        final wantNames = <int, String>{}, wantArgs = <int, String>{};
         for (final line in const LineSplitter().convert(body)) {
           if (!line.startsWith('data: {')) continue;
           final json = jsonDecode(line.substring(6)) as Map;
@@ -475,6 +476,12 @@ void main() {
             if (delta['content'] case final String s) want.write(s);
             final t = delta['reasoning_content'] ?? delta['reasoning'];
             if (t is String) wantThinking.write(t);
+            for (final call in (delta['tool_calls'] as List? ?? const [])) {
+              final f = (call as Map)['function'] as Map;
+              final i = call['index'] as int;
+              wantNames[i] = '${wantNames[i] ?? ''}${f['name'] ?? ''}';
+              wantArgs[i] = '${wantArgs[i] ?? ''}${f['arguments'] ?? ''}';
+            }
           }
         }
         server = await ChatServer.start((r, _) async {
@@ -491,9 +498,26 @@ void main() {
         if (body.trimLeft().startsWith('{')) {
           expect(r.code, 'request_refused', reason: name);
         } else if (body.contains('"tool_calls"')) {
-          // Tool calls come in stage 4; the text around them still reads.
           expect(r.content, want.toString(), reason: name);
           expect(r.thinking, wantThinking.toString(), reason: name);
+          if (r.ok) {
+            // Each call's name and argument text, as the chunks hold them.
+            expect(r.toolCalls, hasLength(wantNames.length), reason: name);
+            for (final (i, c) in r.toolCalls.indexed) {
+              expect(c.name, wantNames[i], reason: name);
+              expect(c.arguments, wantArgs[i], reason: name);
+              // A call cut by the length limit holds half its JSON; the
+              // builder turns that into a tool error, so only finished
+              // calls must decode.
+              if (r.finishReason == 'tool_calls') {
+                expect(jsonDecode(c.arguments), isA<Map>(), reason: name);
+              } else {
+                expect(r.finishReason, 'length', reason: name);
+              }
+            }
+          }
+          // ignore: avoid_print
+          print('$name calls: ${r.toolCalls} (${r.finishReason})');
         } else {
           expect(r.ok, isTrue, reason: '$name: $r');
           expect(r.content, want.toString(), reason: name);

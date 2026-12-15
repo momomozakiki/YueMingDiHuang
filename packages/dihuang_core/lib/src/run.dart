@@ -290,7 +290,8 @@ typedef ChatCall = Future<ChatResult> Function(
   StopSignal? stop,
 });
 
-Future<void> _realWait(Duration d) => Future<void>.delayed(d);
+/// Waits for real; the default [RetryWait].
+Future<void> realRetryWait(Duration d) => Future<void>.delayed(d);
 
 /// The wait before retry [attempt] (1, 2, ...): 1 s, 2 s, 4 s, up to 30 s.
 Duration retryDelay(int attempt) =>
@@ -312,7 +313,7 @@ Future<RunResult> runGraph({
   void Function(String nodeId, NodeRunState state)? onNode,
   ReadEnvironment? readEnvironment,
   StopSignal? stop,
-  RetryWait wait = _realWait,
+  RetryWait wait = realRetryWait,
   ChatCall chat = streamChat,
 }) async {
   final plan = planRun(
@@ -411,10 +412,15 @@ Future<RunResult> runGraph({
                 graph.nodes[l.to.node]?.typeId == outputNodeTypeId)
               l.to.node,
         ];
-        final r = await _runAgent(
-          id,
+        final r = await chatWithRetries(
           c,
-          _messages(_setting(node, types, 'instructions'), input('prompt')),
+          ChatRequest(
+            messages: _messages(
+              _setting(node, types, 'instructions'),
+              input('prompt'),
+            ),
+            maxTokens: limits.maxOutputTokens,
+          ),
           limits,
           readEnvironment,
           stop,
@@ -501,10 +507,12 @@ String _setting(Node node, NodeTypeRegistry types, String key) {
   return v is String ? v : '';
 }
 
-Future<ChatResult> _runAgent(
-  String id,
+/// Makes one chat call, trying again as [RunLimits.retries] allows when the
+/// server is busy or fails before any reply arrives. [tell] hears each step
+/// and each streamed piece, as a running node's state.
+Future<ChatResult> chatWithRetries(
   Connection c,
-  List<ChatMessage> messages,
+  ChatRequest request,
   RunLimits limits,
   ReadEnvironment? readEnvironment,
   StopSignal? stop,
@@ -512,10 +520,6 @@ Future<ChatResult> _runAgent(
   ChatCall chat,
   void Function(NodeRunState) tell,
 ) async {
-  final request = ChatRequest(
-    messages: messages,
-    maxTokens: limits.maxOutputTokens,
-  );
   for (var attempt = 0; ; attempt++) {
     final content = StringBuffer(), thinking = StringBuffer();
     tell(
@@ -666,50 +670,76 @@ RunPlan planRun(
         }
       case connectionNodeTypeId:
         final cid = _setting(node, types, 'connection');
-        if (cid.isEmpty) {
-          p(
-            'no_connection',
-            'Connection $id has none picked. Pick one on the node.',
-            [id],
-          );
-          continue;
-        }
-        final c = connectionById(cid);
-        if (c == null) {
-          p(
-            'missing_connection',
-            'Connection $id uses "$cid", which is not in your connections. '
-                'Add it on the Connections page or pick another.',
-            [id, cid],
-          );
-          continue;
-        }
         if (connections.containsKey(cid)) continue;
-        final found = c.check(localAnyHost: limits.localAnyHost);
-        for (final f in found) {
-          p(f.code, '${c.name}: ${f.message}', [id, cid]);
-        }
-        if (c.model.trim().isEmpty) {
-          p(
-            'no_model',
-            '${c.name} has no model picked. Pick one on the Connections page.',
-            [id, cid],
-          );
-        }
-        final ref = c.credentialRef;
-        if (ref != null) {
-          final key = env(ref);
-          if (key == null || key.trim().isEmpty) {
-            p(
-              'key_missing',
-              'No key found for ${c.name}. Set the environment variable $ref '
-                  'to your key, then restart the app.',
-              [id, cid],
-            );
-          }
-        }
+        final (c, found) = checkConnectionNode(
+          id,
+          cid,
+          connectionById,
+          limits: limits,
+          readEnvironment: env,
+        );
+        problems.addAll(found);
+        if (c == null) continue;
         connections[cid] = c;
     }
   }
   return RunPlan(order, connections, problems);
+}
+
+/// Checks the connection [cid] picked on Connection node [nodeId]: that one
+/// is picked, that it is in the library, that its address and model are set
+/// and that its key's environment variable holds a key. Gives the
+/// connection (null when it can't be used at all) and every problem found.
+(Connection?, List<GraphProblem>) checkConnectionNode(
+  String nodeId,
+  String cid,
+  Connection? Function(String id) connectionById, {
+  RunLimits limits = const RunLimits(),
+  ReadEnvironment? readEnvironment,
+}) {
+  final env = readEnvironment ?? (String name) => Platform.environment[name];
+  final problems = <GraphProblem>[];
+  void p(String code, String message, List<String> ids) =>
+      problems.add(GraphProblem(code, message, ids: ids));
+  if (cid.isEmpty) {
+    p(
+      'no_connection',
+      'Connection $nodeId has none picked. Pick one on the node.',
+      [nodeId],
+    );
+    return (null, problems);
+  }
+  final c = connectionById(cid);
+  if (c == null) {
+    p(
+      'missing_connection',
+      'Connection $nodeId uses "$cid", which is not in your connections. '
+          'Add it on the Connections page or pick another.',
+      [nodeId, cid],
+    );
+    return (null, problems);
+  }
+  for (final f in c.check(localAnyHost: limits.localAnyHost)) {
+    p(f.code, '${c.name}: ${f.message}', [nodeId, cid]);
+  }
+  if (c.model.trim().isEmpty) {
+    p(
+      'no_model',
+      '${c.name} has no model picked. Pick one on the Connections page.',
+      [nodeId, cid],
+    );
+  }
+  final ref = c.credentialRef;
+  if (ref != null) {
+    final key = env(ref);
+    if (key == null || key.trim().isEmpty) {
+      p(
+        'key_missing',
+        'No key found for ${c.name}. Set the environment variable $ref '
+            'to your key, then restart the app.',
+        [nodeId, cid],
+      );
+    }
+  }
+  return (c, problems);
 }

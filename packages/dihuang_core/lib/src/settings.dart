@@ -1,4 +1,5 @@
 import 'author.dart';
+import 'builder.dart' show builderSettings;
 import 'run.dart' show runSettings;
 import 'tools.dart' show mcpSettings;
 
@@ -497,6 +498,7 @@ const coreSettings = [
   ...connectionSettings,
   ...runSettings,
   ...mcpSettings,
+  ...builderSettings,
 ];
 
 /// Connections to model servers (stage 2). Read them with `ConnectionLimits`.

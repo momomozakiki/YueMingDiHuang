@@ -33,12 +33,13 @@ tuned once measured. The stage that builds each feature implements its settings.
 | Largest model list answer (`connections.answer_kb`) | Ordinary | 1,024 KB | 16 KB to 16 MB | 2a |
 | Local engine on another computer (`connections.local_any_host`) | Safety | Off: a local connection only talks to this machine | On | 2a |
 | Dashboard history | Ordinary | 7 days or 1,000 runs | Any | 7 |
-| Agent nodes a builder may add in one build | Safety | 10 | 1 to 100 | 5 |
-| Nodes of any kind a builder may add in one build | Safety | 40 | 1 to 500 | 5 |
-| Agent nodes per graph | Safety | 50 | 1 to 1,000 | 5 |
-| Builders that create builders | Safety | Off | On, with a depth | 5 |
-| Builder applies its plan | Safety | After the owner's OK | Automatically within the caps | 5 |
-| Builder may start runs | Safety | Off | On (cost and data rules still apply) | 5 |
+| Calls a builder may make to its model in one build (`builder.rounds`) | Safety | 20 | 1 to 200 | 5 |
+| Agent and Builder nodes a builder may add in one build (`builder.agent_nodes_per_build`) | Safety | 10 | 1 to 100 | 5 |
+| Nodes of any kind a builder may add in one build (`builder.nodes_per_build`) | Safety | 40 | 1 to 500 | 5 |
+| Agent and Builder nodes a builder may leave in the graph (`builder.agent_nodes_per_graph`) | Safety | 50 | 1 to 1,000 | 5 |
+| Builders that create builders (`builder.make_builders`) | Safety | Off | On (a depth limit comes with stage 6) | 5 |
+| Builder applies its plan (`builder.apply`) | Safety | After the owner's OK (`after_owner_ok`) | At once within the caps (`within_caps`); undo still takes it back | 5 |
+| Builder may ask to run the graph (`builder.may_run`) | Safety | Off | On (every run still asks the owner, and cost and data rules apply) | 5 |
 | Runs that may cost money: a hosted service (`runs.cost_ask`) | Safety | Ask every run | Once per connection each time the app is open (`once_per_session`); a daily token budget later | 3a |
 | Runs that send text off this PC: hosted, or a local engine on another computer (`runs.data_ask`) | Safety | Ask the first time for each connection each time the app is open (`first_time`) | Ask every run (`every_run`, stricter) | 3a |
 | Output tokens per call (`runs.max_output_tokens`) | Safety | 4,096 | 16 to 393,216 (DeepSeek's documented most) | 3a |
@@ -55,4 +56,6 @@ connection at one address; the MCP server
 listens only on this PC (127.0.0.1, other Host names refused) and always needs its token; the
 token is kept in the studio's own folder, never in a graph, and New token replaces it; a run an
 agent asks for always asks the owner in the studio first; no agent can approve its own proposed
-change.
+change; a builder edits a copy of the graph, so nothing changes until its plan is applied, and
+a plan is never applied to a graph that changed after it was made; builders get no settings
+tools.

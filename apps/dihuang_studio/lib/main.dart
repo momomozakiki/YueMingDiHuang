@@ -374,12 +374,17 @@ class DihuangStudioState extends State<DihuangStudio> {
   void _use(GraphDocument next) {
     // A run of the old graph stops; its marks would sit on the wrong nodes.
     _stop?.stop();
+    _buildStop?.stop();
     _runGeneration++;
+    _buildGeneration++;
     canvas.clearRunStates();
     setState(() {
       doc = next;
       _stop = null;
       lastRun = null;
+      _buildStop = null;
+      building = null;
+      lastBuild = null;
     });
     canvas.attach(next.editor);
     _watch();
@@ -575,6 +580,155 @@ class DihuangStudioState extends State<DihuangStudio> {
   /// Stops the run: a reply streaming in stops where it is.
   void stopRun() => _stop?.stop();
 
+  // ---- builds -------------------------------------------------------------
+
+  /// Set while a build goes; its Stop calls it.
+  StopSignal? _buildStop;
+
+  /// The Builder node working now; null when none is.
+  String? building;
+
+  /// How the last build ended, with its plan; null once applied, discarded
+  /// or closed.
+  BuildResult? lastBuild;
+
+  /// The editor the plan was made on, so it is never applied to another.
+  GraphEditor? _buildEditor;
+  int _buildGeneration = 0;
+
+  /// The Builder that Build would use: the selected one, or the only one.
+  String? builderToUse() {
+    final graph = doc.editor.graph;
+    bool isBuilder(String id) => graph.nodes[id]?.typeId == builderNodeTypeId;
+    final picked = canvas.selected.where(isBuilder).toList();
+    if (picked.length == 1) return picked.single;
+    final all = [
+      for (final n in graph.nodesInOrder)
+        if (n.typeId == builderNodeTypeId) n.id,
+    ];
+    return picked.isEmpty && all.length == 1 ? all.single : null;
+  }
+
+  /// Runs Builder [id] (or [builderToUse]): its edits come back as a plan
+  /// shown under the top bar, and change nothing until Apply.
+  Future<BuildResult?> runBuilder([String? id]) async {
+    final builderId = id ?? builderToUse();
+    if (building != null || builderId == null) return null;
+    final typing = FocusManager.instance.primaryFocus;
+    if (typing?.context?.findAncestorWidgetOfExactType<EditableText>() !=
+        null) {
+      typing!.unfocus();
+      await Future<void>.microtask(() {});
+      if (building != null) return null;
+    }
+    final stop = StopSignal();
+    final generation = ++_buildGeneration;
+    final editor = doc.editor;
+    setState(() {
+      _buildStop = stop;
+      building = builderId;
+      lastBuild = null;
+      _buildEditor = editor;
+    });
+    canvas.setRunState(
+      builderId,
+      const NodeRunState(NodeRunStatus.running, message: 'Starting…'),
+    );
+    BuildResult r;
+    try {
+      r = await runBuild(
+        editor: editor,
+        builderId: builderId,
+        connections: () => connections.all,
+        settings: settings,
+        approvals: approvals,
+        approve: _approve,
+        run: _runForAgent,
+        readEnvironment: widget.readEnvironment,
+        stop: stop,
+        chat: widget.chat,
+        onState: (state) {
+          if (mounted && generation == _buildGeneration) {
+            canvas.setRunState(builderId, state);
+          }
+        },
+      );
+    } on Object catch (e) {
+      r = BuildResult(BuildOutcome.failed, message: 'The build broke: $e');
+    }
+    if (!mounted || generation != _buildGeneration) return r;
+    final ok = switch (r.outcome) {
+      BuildOutcome.planned ||
+      BuildOutcome.applied ||
+      BuildOutcome.nothingToDo => true,
+      _ => false,
+    };
+    canvas.setRunState(
+      builderId,
+      NodeRunState(
+        ok
+            ? NodeRunStatus.done
+            : r.outcome == BuildOutcome.stopped
+            ? NodeRunStatus.stopped
+            : NodeRunStatus.failed,
+        text: r.report,
+        message: r.message,
+      ),
+    );
+    setState(() {
+      _buildStop = null;
+      building = null;
+      lastBuild = r;
+    });
+    if (r.outcome == BuildOutcome.applied) _selectMade(r.plan);
+    return r;
+  }
+
+  void stopBuild() => _buildStop?.stop();
+
+  /// Applies the plan on show as one undo step, unless the graph changed
+  /// since it was made.
+  void applyPlan() {
+    final r = lastBuild, plan = r?.plan;
+    if (plan == null) return;
+    final e = identical(_buildEditor, doc.editor)
+        ? applyBuildPlan(doc.editor, plan)
+        : null;
+    setState(() {
+      if (e == null) {
+        lastBuild = const BuildResult(
+          BuildOutcome.failed,
+          message:
+              'The graph changed after this plan was made, so it was not '
+              'applied. Build again to get a new plan.',
+        );
+      } else if (!e.applied) {
+        lastBuild = BuildResult(
+          BuildOutcome.failed,
+          message: 'The plan could not be applied: ${e.problems.first.message}',
+          problems: e.problems,
+        );
+      } else {
+        lastBuild = BuildResult(
+          BuildOutcome.applied,
+          message:
+              'Applied the plan. Undo (Ctrl+Z) takes it all back in one '
+              'step.',
+        );
+      }
+    });
+    if (e != null && e.applied) _selectMade(plan);
+  }
+
+  void discardPlan() => setState(() => lastBuild = null);
+
+  /// Picks the nodes a plan added, so the owner sees where they went.
+  void _selectMade(BuildPlan? plan) {
+    if (plan == null) return;
+    final made = plan.added.where(canvas.layouts.containsKey).toList();
+    if (made.isNotEmpty) canvas.select(made);
+  }
+
   /// The one question before a run that may cost money or sends text off
   /// this PC. Only a yes here lets the run go on.
   Future<bool> _approve(List<ApprovalAsk> asks) async {
@@ -669,6 +823,7 @@ class DihuangStudioState extends State<DihuangStudio> {
             _bar(context),
             if (recovery != null) _recoveryBar(context),
             if (running || lastRun != null) _runBar(context),
+            if (building != null || lastBuild != null) _buildBar(context),
             Expanded(child: _work()),
           ],
         ),
@@ -703,6 +858,7 @@ class DihuangStudioState extends State<DihuangStudio> {
             _action('studio-stop', 'Stop', '', stopRun)
           else
             _action('studio-run', 'Run', 'Ctrl+Enter', run),
+          _buildButton(),
           if (McpLimits.of(settings).enabled) _mcpButton(),
           _action('studio-connections', 'Connections', '', openConnections),
           _action('studio-settings', 'Settings', '', openSettings),
@@ -863,6 +1019,133 @@ class DihuangStudioState extends State<DihuangStudio> {
     );
   }
 
+  /// Build shows when the graph has a Builder node. With more than one, the
+  /// one to use is picked by selecting it.
+  Widget _buildButton() => ListenableBuilder(
+    listenable: canvas,
+    builder: (context, _) {
+      if (building != null) {
+        return _action('studio-build-stop', 'Stop build', '', stopBuild);
+      }
+      final any = doc.editor.graph.nodes.values.any(
+        (n) => n.typeId == builderNodeTypeId,
+      );
+      if (!any) return const SizedBox.shrink();
+      final id = builderToUse();
+      return Tooltip(
+        message: id == null
+            ? 'Select the Builder to use, then press Build'
+            : 'Run Builder $id: you see its plan before anything changes',
+        child: TextButton(
+          key: const ValueKey('studio-build'),
+          onPressed: id == null ? null : runBuilder,
+          child: const Text('Build'),
+        ),
+      );
+    },
+  );
+
+  Widget _buildBar(BuildContext context) {
+    final r = lastBuild;
+    final plan = r?.plan;
+    final pending =
+        plan != null &&
+        r!.outcome != BuildOutcome.applied &&
+        r.outcome != BuildOutcome.failed;
+    final failedRed = const Color(0xFF402626), calm = const Color(0xFF2C2D31);
+    final (String text, Color color) = switch (r?.outcome) {
+      null => ('Builder $building is working…', const Color(0xFF233042)),
+      BuildOutcome.planned => (
+        'Builder ${plan!.builderId} made a plan. Look it over, then Apply or '
+                'Discard. ${r!.message}'
+            .trim(),
+        const Color(0xFF233042),
+      ),
+      BuildOutcome.applied => (r!.message, const Color(0xFF243A26)),
+      BuildOutcome.nothingToDo => (r!.message, calm),
+      BuildOutcome.cantBuild => (
+        'Can\'t build yet. Click a problem to see its node.',
+        const Color(0xFF3B3322),
+      ),
+      BuildOutcome.refused || BuildOutcome.stopped => (r!.message, calm),
+      BuildOutcome.capReached ||
+      BuildOutcome.roundsUsed => (r!.message, const Color(0xFF3B3322)),
+      BuildOutcome.failed => (r!.message, failedRed),
+    };
+    return Material(
+      key: const ValueKey('build-status'),
+      color: color,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(text, key: const ValueKey('build-status-text')),
+                ),
+                if (pending) ...[
+                  TextButton(
+                    key: const ValueKey('build-discard'),
+                    onPressed: discardPlan,
+                    child: const Text('Discard'),
+                  ),
+                  FilledButton(
+                    key: const ValueKey('build-apply'),
+                    onPressed: applyPlan,
+                    child: const Text('Apply'),
+                  ),
+                ] else if (r != null)
+                  IconButton(
+                    key: const ValueKey('build-status-close'),
+                    tooltip: 'Close',
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: discardPlan,
+                  ),
+              ],
+            ),
+            if (r != null)
+              for (final (i, p) in r.problems.indexed)
+                InkWell(
+                  key: ValueKey('build-problem-$i'),
+                  onTap: () => _point(p.ids),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Text('• ${p.message}'),
+                  ),
+                ),
+            if (pending)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 180),
+                child: ListView(
+                  key: const ValueKey('build-plan'),
+                  shrinkWrap: true,
+                  children: [
+                    for (final (i, line) in plan.lines.indexed)
+                      Text(
+                        line.startsWith(' ') ? '    ${line.trim()}' : line,
+                        key: ValueKey('build-line-$i'),
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                          color:
+                              line.startsWith('Remove') ||
+                                  line.startsWith('Unlink')
+                              ? const Color(0xFFE8A0A0)
+                              : null,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _runBar(BuildContext context) {
     final r = lastRun;
     final failed = [
@@ -965,12 +1248,13 @@ class DihuangStudioState extends State<DihuangStudio> {
   );
 }
 
-/// Every node type the studio knows: Connection, the agent nodes, and the
-/// stage 1 demo nodes (only so files that use them still open).
+/// Every node type the studio knows: Connection, the agent nodes, Builder,
+/// and the stage 1 demo nodes (only so files that use them still open).
 NodeTypeRegistry _studioTypes() {
   final types = demoTypes()..register(connectionNodeType());
   for (final t in agentNodeTypes()) {
     types.register(t);
   }
+  types.register(builderNodeType());
   return types;
 }
