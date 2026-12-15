@@ -2,12 +2,15 @@ import 'package:dihuang_core/dihuang_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yueming_dihuang/yueming_dihuang.dart';
 
+import 'demo.dart';
+
 void main() {
   runApp(const DihuangStudio());
 }
 
-/// The studio app. Stage 1b shows the empty canvas you can pan and zoom;
-/// nodes, the Settings page and the dashboard arrive in later stages.
+/// The studio app. Stage 1c shows a small demo graph whose nodes you can
+/// select, move, collapse, edit and delete; links, the node search, the
+/// Settings page and the dashboard arrive in later stages.
 class DihuangStudio extends StatefulWidget {
   const DihuangStudio({super.key});
 
@@ -17,7 +20,10 @@ class DihuangStudio extends StatefulWidget {
 
 class _DihuangStudioState extends State<DihuangStudio> {
   final settings = SettingsStore(coreSettings);
-  late final canvas = CanvasController(prefs: CanvasPrefs.fromStore(settings));
+  late final canvas = CanvasController(
+    prefs: CanvasPrefs.fromStore(settings),
+    editor: demoEditor(),
+  );
 
   @override
   void dispose() {

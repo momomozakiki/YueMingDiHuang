@@ -420,6 +420,34 @@ const canvasSettings = [
     max: 200,
     description: 'Canvas units between grid lines.',
   ),
+  SettingDef.toggle(
+    'canvas.snap_always',
+    group: SettingGroup.ordinary,
+    defaultValue: false,
+    description:
+        'Moved nodes always land on the grid. Off: hold Shift while '
+        'dragging to snap.',
+  ),
+  SettingDef.number(
+    'canvas.nodes_warning',
+    group: SettingGroup.ordinary,
+    defaultValue: 500,
+    min: 10,
+    max: 100000,
+    description:
+        'Show a note that the canvas may slow down above this many nodes.',
+  ),
+  SettingDef.number(
+    'canvas.detail_zoom',
+    group: SettingGroup.ordinary,
+    defaultValue: 50,
+    min: 0,
+    max: 100,
+    description:
+        'Below this zoom, in percent, nodes are drawn as plain boxes with '
+        'no text or controls, so big graphs stay smooth. 0 always draws '
+        'full nodes.',
+  ),
   SettingDef.choice(
     'canvas.drag_style',
     group: SettingGroup.ordinary,
