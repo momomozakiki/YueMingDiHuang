@@ -1,0 +1,119 @@
+# Builds the Windows installer for the studio, installs it on the runner,
+# opens the studio, uninstalls it, and keeps the installer as a download.
+# A tag such as v0.8.0 also makes a draft GitHub release with the installer,
+# which only the owner sees until they publish it. No secrets are used.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - apps/dihuang_studio/installer/**
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: "3.50.3"
+
+jobs:
+  installer:
+    name: Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write # only used to make the draft release on a tag
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Version
+        id: version
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $v = $env:GITHUB_REF_NAME.TrimStart('v')
+          } else {
+            $line = Select-String -Path apps/dihuang_studio/pubspec.yaml -Pattern '^version:\s*([0-9.]+)'
+            $v = $line.Matches[0].Groups[1].Value
+          }
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Bad version: $v" }
+          "value=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Version $v"
+
+      - name: Build the studio
+        working-directory: apps/dihuang_studio
+        run: |
+          flutter pub get
+          flutter build windows --release --build-name=${{ steps.version.outputs.value }}
+
+      - name: Add the Visual C++ runtime
+        # Flutter's Windows apps need it; most PCs have it, a fresh one may not.
+        run: |
+          $release = 'apps/dihuang_studio/build/windows/x64/runner/Release'
+          foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            Copy-Item "$env:WINDIR\System32\$dll" $release
+          }
+          Get-ChildItem $release | Format-Table Name, Length
+
+      - name: Make the installer
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc /Qp "/DAppVersion=${{ steps.version.outputs.value }}" apps/dihuang_studio/installer/studio.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          Get-ChildItem apps/dihuang_studio/build/installer
+
+      - name: Install, open and uninstall on this runner
+        run: |
+          $setup = Get-ChildItem apps/dihuang_studio/build/installer/*.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', '/LOG=install.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content install.log; throw "Install failed: $($p.ExitCode)" }
+          $dir = "$env:LOCALAPPDATA\Programs\YueMingDiHuang Studio"
+          $exe = Join-Path $dir 'dihuang_studio.exe'
+          if (-not (Test-Path $exe)) { throw "Not installed at $exe" }
+          if (-not (Test-Path (Join-Path $dir 'data\flutter_assets\presets\connections\ollama.json'))) { throw "Presets missing" }
+          $link = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter 'YueMingDiHuang Studio.lnk'
+          if (-not $link) { throw "No Start menu shortcut" }
+          Write-Host "Installed: $exe"
+
+          $app = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 20
+          if ($app.HasExited) { throw "The studio closed by itself (exit code $($app.ExitCode))" }
+          $app.Refresh()
+          Write-Host "The studio is open: process $($app.Id), window '$($app.MainWindowTitle)'"
+          if ($app.MainWindowTitle -ne 'YueMingDiHuang Studio') { throw "Unexpected window title: '$($app.MainWindowTitle)'" }
+          Stop-Process -Id $app.Id -Force
+          Start-Sleep -Seconds 2
+
+          $un = Join-Path $dir 'unins000.exe'
+          $u = Start-Process $un -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "Uninstall failed: $($u.ExitCode)" }
+          Start-Sleep -Seconds 3
+          if (Test-Path $exe) { throw "Still installed after uninstall" }
+          Write-Host "Uninstalled."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YueMingDiHuang-Studio-${{ steps.version.outputs.value }}-setup
+          path: apps/dihuang_studio/build/installer/*.exe
+          if-no-files-found: error
+
+      - name: Draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $setup = Get-ChildItem apps/dihuang_studio/build/installer/*.exe | Select-Object -First 1
+          gh release create $env:GITHUB_REF_NAME $setup.FullName --draft --title "YueMingDiHuang Studio $env:GITHUB_REF_NAME" --notes-file apps/dihuang_studio/installer/RELEASE_NOTES.md

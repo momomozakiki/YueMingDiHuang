@@ -8,7 +8,7 @@ them together. Later, agents can build agents on the canvas themselves through M
 
 ## Status
 
-Stages 1 to 7 and the first part of 8 are done: you can build a graph of nodes and links in the studio app, save it,
+Stages 1 to 8 are done: you can build a graph of nodes and links in the studio app, save it,
 open it again and change every setting on the Settings page. On the Connections page you add
 DeepSeek, Ollama or SGLang from a preset, press Test to list the models and pick one; a Connection
 node on the canvas picks a connection, and one click swaps it.
@@ -51,6 +51,7 @@ widget uses Flutter's widgets only, so it fits a Material or any other app.
 [apps/example_host](apps/example_host/lib/main.dart) is a small working example. Text a host
 node brings in is private unless it says otherwise, and a connection only gets text up to its
 own data label (a hosted one: public), so private text is held back or replaced by a marker.
+[docs/guides/yuemingsglang.md](docs/guides/yuemingsglang.md) shows how to add it to YuemingSGLang.
 See [docs/plans/state.md](docs/plans/state.md) for each stage's goal and proof.
 
 ## Layout
@@ -60,11 +61,22 @@ packages/dihuang_core/     graph model, pure Dart (no Flutter)
 packages/yueming_dihuang/  the canvas widget for Flutter
 apps/dihuang_studio/       the canvas as a Windows app
 apps/example_host/         another app with the canvas on one of its pages
+apps/dihuang_studio/installer/  the Windows installer script (Inno Setup)
 docs/                      plans, decisions, settings, research
 tool/secret_scan.sh        fails if a tracked file looks like it holds a key
 ```
 
-## Run
+## Install the studio on Windows
+
+Each release on the [Releases](https://github.com/momomozakiki/YueMingDiHuang/releases) page has
+`YueMingDiHuang-Studio-<version>-setup.exe` for Windows 10 and 11 (64-bit). It installs for your
+Windows user only, with no administrator, and adds a Start menu shortcut. The installer is not
+signed, so SmartScreen may say "Windows protected your PC": choose More info, then Run anyway.
+Uninstall it from Settings > Apps; your graphs, settings and connections stay in
+`%LOCALAPPDATA%\YueMingDiHuang`. The [Release workflow](.github/workflows/release.yml) builds it,
+installs it on a Windows machine, opens the studio and uninstalls it again before keeping it.
+
+## Run from source
 
 Needs Flutter 3.47 or newer (tested with 3.50.3).
 

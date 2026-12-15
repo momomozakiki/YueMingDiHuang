@@ -46,7 +46,7 @@ a connection is its own node; a light process.
 | 5 | Builder agent node | done |
 | 6 | Canvas inside a canvas | done |
 | 7 | Dashboard | done |
-| 8 | Plug into YuemingSGLang | 8a done, 8b next |
+| 8 | Plug into YuemingSGLang | done |
 | 9 | Multi-agent runs | queued |
 
 ### Stage 0: Repository skeleton
@@ -929,11 +929,11 @@ Done in two parts: 8a (PR 17) the widget, host nodes, data labels, the example h
 - [x] Text that tools bring into a run is checked against the connection's data label (moved
       from stage 5): text marked private never goes to a hosted connection without the
       owner's yes. (8a)
-- [ ] The package is pinned by a git tag, with a written guide for adding it to YuemingSGLang
-      in place of its create page, which keeps its chat page. Any change in YuemingSGLang
+- [x] The package is pinned by a git tag, with a written guide for adding it to YuemingSGLang
+      as a new page beside its chat page (its branch has no create page to replace). Any change in YuemingSGLang
       itself is made only on a branch there and only with the owner's yes. (8b)
 - [x] Tested with widget tests and the example host on Windows in CI. (8a)
-- [ ] A Windows installer for the studio, built by CI, for the owner to install and try. (8b)
+- [x] A Windows installer for the studio, built by CI, for the owner to install and try. (8b)
 
 Proof (8a):
 
@@ -970,6 +970,23 @@ Proof (8a):
 - Checked that the checks work: with the host's nodes not passed to a run, an agent's run not
   asking, connections changes not reaching the canvas, block not blocking, a tool lowering the
   label, the prompt's label ignored and Stop ignored after a host node, tests failed.
+
+Proof (8b):
+
+- Installer: `apps/dihuang_studio/installer/studio.iss` (Inno Setup 6) and the Release workflow.
+  On PR 18 the workflow built the studio on Windows, made
+  `YueMingDiHuang-Studio-0.8.0-setup.exe` (about 11 MB), installed it silently for the current
+  user with no administrator, found the app, its presets and the Start menu shortcut, opened the
+  studio and found it still running after 20 seconds with its window titled
+  "YueMingDiHuang Studio", closed it, uninstalled it and found the folder gone. The installer is
+  kept as a download on each run; a `v*` tag also makes a draft release with it.
+- Not proven: clicking through the installer by hand on a real PC, and how SmartScreen treats
+  it. It is not signed, so Windows warns before it runs.
+- Guide: `docs/guides/yuemingsglang.md` (the git dependency pinned to a tag, `DihuangHost` from
+  YuemingSGLang's settings, connections and engine call, its tools as `HostNode`s with their
+  own approvals and labels, and the canvas as a new editor tab beside the chat page). Every
+  step is one the example host does and tests. Nothing was changed in YuemingSGLang.
+- Tag: `v0.8.0` on the merge of PR 18.
 
 Plan changes from 8a:
 
