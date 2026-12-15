@@ -4,4 +4,7 @@
 /// `package:yueming_dihuang/yueming_dihuang.dart` and never a file under `src/`.
 library;
 
-export 'src/canvas_placeholder.dart';
+export 'src/canvas_controller.dart';
+export 'src/canvas_theme.dart';
+export 'src/grid_painter.dart';
+export 'src/node_canvas.dart';

@@ -1,3 +1,4 @@
+import 'package:dihuang_core/dihuang_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yueming_dihuang/yueming_dihuang.dart';
 
@@ -5,10 +6,24 @@ void main() {
   runApp(const DihuangStudio());
 }
 
-/// The studio app. Stage 0 shows the canvas placeholder; the canvas, the
-/// Settings page and the dashboard arrive in later stages.
-class DihuangStudio extends StatelessWidget {
+/// The studio app. Stage 1b shows the empty canvas you can pan and zoom;
+/// nodes, the Settings page and the dashboard arrive in later stages.
+class DihuangStudio extends StatefulWidget {
   const DihuangStudio({super.key});
+
+  @override
+  State<DihuangStudio> createState() => _DihuangStudioState();
+}
+
+class _DihuangStudioState extends State<DihuangStudio> {
+  final settings = SettingsStore(coreSettings);
+  late final canvas = CanvasController(prefs: CanvasPrefs.fromStore(settings));
+
+  @override
+  void dispose() {
+    canvas.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -17,6 +32,6 @@ class DihuangStudio extends StatelessWidget {
       colorSchemeSeed: const Color(0xFF8A6D1F),
       brightness: Brightness.dark,
     ),
-    home: const Scaffold(body: CanvasPlaceholder()),
+    home: Scaffold(body: NodeCanvas(controller: canvas, autofocus: true)),
   );
 }

@@ -382,4 +382,52 @@ const coreSettings = [
     max: 2000,
     description: 'How many steps undo keeps.',
   ),
+  ...canvasSettings,
+];
+
+/// The canvas view settings (stage 1b). Read them with `CanvasPrefs`.
+const canvasSettings = [
+  SettingDef.number(
+    'canvas.zoom_min',
+    group: SettingGroup.ordinary,
+    defaultValue: 10,
+    min: 5,
+    max: 100,
+    description: 'Smallest zoom, in percent.',
+  ),
+  SettingDef.number(
+    'canvas.zoom_max',
+    group: SettingGroup.ordinary,
+    defaultValue: 300,
+    min: 100,
+    max: 500,
+    description: 'Largest zoom, in percent.',
+  ),
+  SettingDef.number(
+    'canvas.zoom_step',
+    group: SettingGroup.ordinary,
+    defaultValue: 1.1,
+    min: 1.01,
+    max: 2.5,
+    integer: false,
+    description: 'How much one wheel notch or one + or - key press zooms.',
+  ),
+  SettingDef.number(
+    'canvas.grid_spacing',
+    group: SettingGroup.ordinary,
+    defaultValue: 20,
+    min: 4,
+    max: 200,
+    description: 'Canvas units between grid lines.',
+  ),
+  SettingDef.choice(
+    'canvas.drag_style',
+    group: SettingGroup.ordinary,
+    defaultValue: 'pan',
+    choices: ['pan', 'select'],
+    description:
+        'pan: left drag on empty canvas pans and the wheel zooms. '
+        'select: left drag draws a selection box, the wheel pans and '
+        'Ctrl+wheel zooms, like design tools.',
+  ),
 ];
