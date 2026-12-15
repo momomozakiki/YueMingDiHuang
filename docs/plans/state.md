@@ -40,7 +40,8 @@ a connection is its own node; a light process.
 | 1f | Files and Settings page: save, open, recovery copy, every setting in one place | done |
 | 2a | Connection core: record, library, model list test, presets | done |
 | 2b | Connections in the studio: page, node, one-pick swap | done |
-| 3 | One agent that runs | next |
+| 3a | Run core: chat call, run engine, asking first, run settings | done |
+| 3b | Runs in the studio: Prompt, Agent and Output nodes, Run and Stop | next |
 | 4 | Tools layer and MCP server | queued |
 | 5 | Builder agent node | queued |
 | 6 | Canvas inside a canvas | queued |
@@ -493,11 +494,97 @@ Plan changes from stage 2:
 
 ### Stage 3: One agent that runs
 
-Goal: Prompt, Agent and Output nodes that run one chat.
+Goal: Prompt, Agent and Output nodes that run one chat. Split like stage 2: 3a is the core
+(no screens), 3b the studio.
 
-- [ ] Run on local Ollama or SGLang with the reply streamed into the Output node.
-- [ ] Runs that cost money or send data off the PC ask first.
-- [ ] Time limit and retries from settings.
+Notes found before starting (15 Dec 2026):
+- DeepSeek takes chat at `POST https://api.deepseek.com/chat/completions` and streams
+  server-sent events ending with `data: [DONE]`; thinking comes as `delta.reasoning_content`;
+  with `stream_options.include_usage` the counts come on the last content chunk; `max_tokens`
+  is 1 to 393,216 (api-docs.deepseek.com, Chat Completions page).
+- Ollama takes the same request at `POST /v1/chat/completions` (`max_tokens`, `stream`,
+  `stream_options.include_usage` supported; docs.ollama.com, OpenAI compatibility page). Its
+  recorded streams name thinking `delta.reasoning`.
+- SGLang takes it at `POST /v1/chat/completions`, thinking as `delta.reasoning_content`, the
+  counts in a chunk of their own with no choices; an error can be a plain JSON object with a
+  top-level `message` (the host app's recorded streams).
+- So one OpenAI-style client serves all three. The chat path is data on the connection
+  (`chat_path`), like the model list, so the core still names no engine.
+
+#### Stage 3a: Run core
+
+- [x] Chat call: OpenAI-style request (model, messages, stream, usage, `max_tokens`), reply
+      streamed in pieces as it arrives, thinking kept apart from the answer, token counts read
+      in either place engines send them, a server that answers in one JSON also read.
+- [x] Same safety as the model list test: key read by name at call time, sent only over https
+      or to this machine, no redirect followed, no message holds the key.
+- [x] Plain messages for: no model picked, key missing, key refused, no balance, model or chat
+      path not found, busy, server error (with what the server said), cut off, not a chat,
+      not running, time limit, stopped. Text that came before a failure is kept.
+- [x] Prompt, Agent and Output node types; a run works out the order from the links, checks
+      the whole graph first and lists every problem before anything is sent.
+- [x] Asking first: a hosted service asks about cost every run (`runs.cost_ask`), text that
+      leaves this PC asks the first time per connection (`runs.data_ask`); a no sends nothing.
+      A yes lasts while the app is open, for one connection at one address.
+- [x] Time limit (`runs.call_seconds`), retries with a growing wait (`runs.retries`, only before
+      any reply arrived), output tokens (`runs.max_output_tokens`), and Stop at any point.
+
+Proof:
+
+- Core: `chat.dart` (`streamChat`, `ChatRequest`, `ChatResult`, `StopSignal`), `run.dart`
+  (`runGraph`, `planRun`, `RunApprovals`, `RunLimits`, the three node types, five settings),
+  `Connection.chatPath` (`chat_path`, default `/v1/chat/completions`; presets updated, DeepSeek's
+  is `/chat/completions`). 21 tests in `test/chat_test.dart`, 19 in `test/run_test.dart`,
+  187 core tests in all.
+- Chat tests run against fake servers on this machine sending each engine's shape: the server
+  holds the rest of the reply until the client has the first piece, which proves pieces arrive
+  while the reply is still coming. Also: the exact request body, the connection's own chat
+  path, the key as a Bearer header and refused when missing, every failure above, the key
+  scrubbed from a server message that repeats it, a redirect not followed, a slow reply stopped
+  at 1 s with its text kept, Stop ending the call at once.
+- Ten streams recorded from real SGLang 0.5.21 and Ollama 0.40.5 by the host app's tests were
+  replayed (`DIHUANG_RECORDED_STREAMS`, not copied into this repository): every one read to the
+  same answer and thinking text its chunks hold, the token limit and error ones included.
+- Run tests: the reply streams into the Output node piece by piece; nodes run in the order
+  their inputs need; instructions go as the system message and the output token setting as
+  `max_tokens`; five problems in one graph are all listed and nothing is sent; a busy server is
+  tried again after 1 s and the run finishes; tries stop at the setting (3 requests with 2
+  retries, 1 with 0) and later nodes show why; a refused key is not tried again; a 12 s reply is
+  stopped at the 10 s setting with its text kept; Stop during the reply and during a retry wait
+  end the run at once.
+- Asking first: an engine on this machine never asks; a hosted service asks about cost every
+  run and about data once; the looser choices ask once and the stricter one every run; a new
+  address asks again; a no sends nothing; a fake engine on this machine's network address (a
+  stand-in for another computer, with `connections.local_any_host` on) asked once, then ran
+  twice; without that setting another computer is refused before anything is sent. An agent can
+  make the three run safety settings stricter but only propose looser ones.
+- Checked that the checks work: with the ask skipped, the "a no sends nothing" test failed;
+  with a refused key treated as worth retrying, the retry test failed; with `reasoning` not
+  read, the recorded Ollama streams failed; with the key scrub off, the scrub test failed.
+
+Not proven here, for the owner to try on Windows: a real chat with Ollama, SGLang and DeepSeek
+(a DeepSeek call waits for the owner's yes).
+
+Plan changes from 3a:
+
+- A connection now says where chat goes (`chat_path`); a file without it gets
+  `/v1/chat/completions`.
+- Data labels (`max_label`, `on_exceed`) are kept on connections but not yet checked against
+  prompts; that check comes with the tools layer (stage 4), where text from files and tools
+  first enters a run.
+- Tool calls in a reply are left for stage 4; the text around them is read.
+
+#### Stage 3b: Runs in the studio
+
+- [ ] Prompt, Agent and Output nodes in the studio; a new graph starts as Prompt and
+      Connection into Agent into Output.
+- [ ] Run and Stop in the top bar (and Ctrl+Enter); the reply streams into the Output node,
+      thinking shown apart and dimmer.
+- [ ] Each node shows where it is in the run (waiting, running, done, failed) and a failure
+      says why on the node; problems found before the run are listed and point to the node.
+- [ ] Before a run that may cost money or sends text off this PC, one dialog says which
+      connection, where the text goes and why it asks; Cancel sends nothing.
+- [ ] The five run settings show on the Settings page under Runs.
 
 ### Stages 4 to 9
 

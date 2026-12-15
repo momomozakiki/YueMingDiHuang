@@ -7,5 +7,10 @@
   "model": "",
   "max_label": "secret",
   "on_exceed": "block",
-  "models": { "path": "/v1/models", "list": "data", "id": "id" }
+  "models": {
+    "path": "/v1/models",
+    "list": "data",
+    "id": "id"
+  },
+  "chat_path": "/v1/chat/completions"
 }

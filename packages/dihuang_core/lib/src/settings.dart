@@ -1,4 +1,5 @@
 import 'author.dart';
+import 'run.dart' show runSettings;
 
 /// Ordinary settings an agent may change; safety settings guard against
 /// harm, so an agent may only make them stricter or propose a looser value.
@@ -493,6 +494,7 @@ const coreSettings = [
   ...canvasSettings,
   ...fileSettings,
   ...connectionSettings,
+  ...runSettings,
 ];
 
 /// Connections to model servers (stage 2). Read them with `ConnectionLimits`.

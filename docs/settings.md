@@ -26,9 +26,9 @@ tuned once measured. The stage that builds each feature implements its settings.
 | Settings change log length (`settings.log_entries`) | Ordinary | 500 entries | 50 to 10,000 | 1f |
 | Nodes per graph before a warning (`canvas.nodes_warning`) | Ordinary | 500 | 10 to 100,000 | 1c |
 | Sub-graph depth | Ordinary | 8 levels | 1 to 32 | 6 |
-| Time limit per agent call | Ordinary | 5 min | 10 s to 60 min | 3 |
+| Time limit per agent call, reply included (`runs.call_seconds`) | Ordinary | 5 min | 10 s to 60 min | 3a |
 | Time limit per graph run | Ordinary | 30 min | 1 min to 24 h | 9 |
-| Retries after a failed call | Ordinary | 2 | 0 to 10 | 3 |
+| Retries after a failed call (`runs.retries`): only when the server is busy or fails before any reply arrives; waits 1 s, 2 s, 4 s and so on, up to 30 s | Ordinary | 2 | 0 to 10 | 3a |
 | Test connection time limit (`connections.test_seconds`) | Ordinary | 10 s | 1 to 120 s | 2a |
 | Largest model list answer (`connections.answer_kb`) | Ordinary | 1,024 KB | 16 KB to 16 MB | 2a |
 | Local engine on another computer (`connections.local_any_host`) | Safety | Off: a local connection only talks to this machine | On | 2a |
@@ -39,9 +39,9 @@ tuned once measured. The stage that builds each feature implements its settings.
 | Builders that create builders | Safety | Off | On, with a depth | 5 |
 | Builder applies its plan | Safety | After the owner's OK | Automatically within the caps | 5 |
 | Builder may start runs | Safety | Off | On (cost and data rules still apply) | 5 |
-| Runs that cost money | Safety | Ask every run | Once per connection per session, or a daily token budget | 3 |
-| Runs that send data off this PC | Safety | Ask the first time per connection | Ask every run | 3 |
-| Output tokens per call | Safety | 4,096 | Up to what the model allows | 3 |
+| Runs that may cost money: a hosted service (`runs.cost_ask`) | Safety | Ask every run | Once per connection each time the app is open (`once_per_session`); a daily token budget later | 3a |
+| Runs that send text off this PC: hosted, or a local engine on another computer (`runs.data_ask`) | Safety | Ask the first time for each connection each time the app is open (`first_time`) | Ask every run (`every_run`, stricter) | 3a |
+| Output tokens per call (`runs.max_output_tokens`) | Safety | 4,096 | 16 to 393,216 (DeepSeek's documented most) | 3a |
 | Runs at the same time | Safety | 1 local (one GPU), 4 cloud | Any number per connection | 9 |
 | MCP server | Safety | Off | On | 4 |
 | MCP access | Safety | Read and edit, token required | Read only | 4 |
@@ -49,5 +49,6 @@ tuned once measured. The stage that builds each feature implements its settings.
 
 Fixed by design, not settings: keys are never shown to agents or stored in graphs or connection
 files; a key is sent only over https or to this machine; a hosted connection must use https;
-no redirect is followed; the MCP server
+no redirect is followed; a yes to a run is kept only while the app is open and is for one
+connection at one address; the MCP server
 listens only on this PC and always needs its token; no agent can approve its own proposed change.

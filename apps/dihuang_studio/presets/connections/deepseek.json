@@ -8,5 +8,10 @@
   "credential_ref": "DEEPSEEK_API_KEY",
   "max_label": "public",
   "on_exceed": "block",
-  "models": { "path": "/models", "list": "data", "id": "id" }
+  "models": {
+    "path": "/models",
+    "list": "data",
+    "id": "id"
+  },
+  "chat_path": "/chat/completions"
 }

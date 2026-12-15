@@ -4,6 +4,7 @@
 library;
 
 export 'src/author.dart';
+export 'src/chat.dart';
 export 'src/clip.dart';
 export 'src/commands.dart';
 export 'src/connection.dart';
@@ -17,5 +18,6 @@ export 'src/model_list.dart';
 export 'src/node_layout.dart';
 export 'src/node_type.dart';
 export 'src/problem.dart';
+export 'src/run.dart';
 export 'src/settings.dart';
 export 'src/viewport.dart';

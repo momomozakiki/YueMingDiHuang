@@ -42,9 +42,13 @@ class ModelListSpec {
   static final _field = RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,63}$');
   static final _path = RegExp(r'^(/[A-Za-z0-9._~-]+)+$');
 
+  /// True for a plain path such as `/v1/models`: no query, no `..`.
+  static bool isPath(String path) =>
+      _path.hasMatch(path) && !path.split('/').contains('..');
+
   /// Null when [path], [list] and [id] are usable, else why not.
   String? problem() {
-    if (!_path.hasMatch(path) || path.split('/').contains('..')) {
+    if (!isPath(path)) {
       return 'The model list path must look like /v1/models.';
     }
     if (!_field.hasMatch(list) || !_field.hasMatch(id)) {
@@ -66,6 +70,7 @@ class Connection {
     required this.hosted,
     required this.baseUrl,
     required this.models,
+    this.chatPath = defaultChatPath,
     this.model = '',
     this.credentialRef,
     DataLabel? maxLabel,
@@ -86,6 +91,14 @@ class Connection {
   final OnExceed onExceed;
   final ModelListSpec models;
 
+  /// Where the server takes chat requests in the OpenAI style
+  /// (`POST path`, answers streamed as server-sent events).
+  final String chatPath;
+
+  /// The chat path most engines use; a connection file without `chat_path`
+  /// gets this one.
+  static const defaultChatPath = '/v1/chat/completions';
+
   static final idPattern = RegExp(r'^[a-z][a-z0-9_-]{0,63}$');
   static final keyNamePattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,63}$');
   static final _engine = RegExp(r'^[a-z][a-z0-9_.-]{0,63}$');
@@ -101,6 +114,7 @@ class Connection {
     'max_label',
     'on_exceed',
     'models',
+    'chat_path',
   };
 
   /// Field names that suggest someone put a key in the file.
@@ -128,6 +142,7 @@ class Connection {
     DataLabel? maxLabel,
     OnExceed? onExceed,
     ModelListSpec? models,
+    String? chatPath,
   }) => Connection(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -139,6 +154,7 @@ class Connection {
     maxLabel: maxLabel ?? this.maxLabel,
     onExceed: onExceed ?? this.onExceed,
     models: models ?? this.models,
+    chatPath: chatPath ?? this.chatPath,
   );
 
   Map<String, Object?> toJson() => {
@@ -152,6 +168,7 @@ class Connection {
     'max_label': maxLabel.name,
     'on_exceed': onExceed.name,
     'models': models.toJson(),
+    'chat_path': chatPath,
   };
 
   /// Reads one connection. Returns null with the problems when it can't be
@@ -205,6 +222,8 @@ class Connection {
     final baseUrl = text('base_url');
     final model = text('model', required: false) ?? '';
     final credentialRef = text('credential_ref', required: false);
+    final chatPath =
+        text('chat_path', required: false) ?? Connection.defaultChatPath;
     final hosted = json['hosted'];
     if (hosted is! bool) {
       p(
@@ -270,6 +289,7 @@ class Connection {
       maxLabel: maxLabel,
       onExceed: onExceed,
       models: models,
+      chatPath: chatPath,
     );
     // The host rule depends on a setting that may change, so loading checks
     // the shape only; a call checks the host again.
@@ -325,6 +345,9 @@ class Connection {
     }
     final spec = models.problem();
     if (spec != null) p('bad_model_list', spec);
+    if (!ModelListSpec.isPath(chatPath)) {
+      p('bad_chat_path', 'The chat path must look like /v1/chat/completions.');
+    }
     final urlProblem = baseUrlProblem(localAnyHost: localAnyHost);
     if (urlProblem != null) p(urlProblem.$1, urlProblem.$2);
     return out;
