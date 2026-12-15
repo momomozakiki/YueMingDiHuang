@@ -9,6 +9,7 @@ import 'model_list.dart' show ReadEnvironment;
 import 'node_type.dart';
 import 'problem.dart';
 import 'settings.dart';
+import 'subgraph.dart';
 
 const promptNodeTypeId = 'core.prompt';
 const agentNodeTypeId = 'core.agent';
@@ -128,6 +129,7 @@ class RunLimits {
     this.costAsk = 'every_run',
     this.dataAsk = 'first_time',
     this.localAnyHost = false,
+    this.subgraphDepth = 8,
   });
 
   factory RunLimits.of(SettingsStore s) => RunLimits(
@@ -137,6 +139,7 @@ class RunLimits {
     costAsk: s.value('runs.cost_ask') as String,
     dataAsk: s.value('runs.data_ask') as String,
     localAnyHost: s.value('connections.local_any_host') as bool,
+    subgraphDepth: s.value('graph.subgraph_depth') as int,
   );
 
   final int callSeconds;
@@ -145,6 +148,9 @@ class RunLimits {
   final String costAsk;
   final String dataAsk;
   final bool localAnyHost;
+
+  /// Most levels of subgraphs a run goes through.
+  final int subgraphDepth;
 }
 
 /// Why a run must ask before it uses a connection.
@@ -341,6 +347,7 @@ Future<RunResult> runGraph({
     approvals.grant(asks);
   }
   void tell(String id, NodeRunState s) => onNode?.call(id, s);
+  final g = plan.graph;
   for (final id in plan.order) {
     tell(id, const NodeRunState(NodeRunStatus.waiting));
   }
@@ -351,9 +358,9 @@ Future<RunResult> runGraph({
   final showsFailure = <String>{}; // Output nodes already showing it
   var stopped = false;
   for (final id in plan.order) {
-    final node = graph.nodes[id]!;
+    final node = g.nodes[id]!;
     String input(String key) {
-      final link = graph.linkInto(SocketRef(id, key));
+      final link = g.linkInto(SocketRef(id, key));
       return link == null ? '' : values[link.from] ?? '';
     }
 
@@ -393,8 +400,14 @@ Future<RunResult> runGraph({
           'connection',
         );
         tell(id, const NodeRunState(NodeRunStatus.done));
+      case passNodeTypeId:
+        final link = g.linkInto(SocketRef(id, 'in'));
+        values[SocketRef(id, 'value')] = input('in');
+        final thought = link == null ? null : plan.thinking[link.from];
+        if (thought != null) plan.thinking[SocketRef(id, 'value')] = thought;
+        tell(id, const NodeRunState(NodeRunStatus.done));
       case outputNodeTypeId:
-        final link = graph.linkInto(SocketRef(id, 'text'));
+        final link = g.linkInto(SocketRef(id, 'text'));
         final from = link == null ? null : plan.thinking[link.from];
         tell(
           id,
@@ -406,12 +419,7 @@ Future<RunResult> runGraph({
         );
       case agentNodeTypeId:
         final c = plan.connections[input('connection')]!;
-        final outputs = [
-          for (final l in graph.links.values)
-            if (l.from == SocketRef(id, 'reply') &&
-                graph.nodes[l.to.node]?.typeId == outputNodeTypeId)
-              l.to.node,
-        ];
+        final outputs = _outputsFed(g, SocketRef(id, 'reply'));
         final r = await chatWithRetries(
           c,
           ChatRequest(
@@ -496,6 +504,22 @@ Future<RunResult> runGraph({
   return RunResult(RunOutcome.done, outputTokens: tokens);
 }
 
+/// The Output nodes [from] feeds, straight or through subgraph sockets.
+List<String> _outputsFed(Graph graph, SocketRef from) {
+  final found = <String>[];
+  void follow(SocketRef s) {
+    for (final l in graph.linksInOrder) {
+      if (l.from != s) continue;
+      final to = graph.nodes[l.to.node];
+      if (to?.typeId == outputNodeTypeId) found.add(l.to.node);
+      if (to?.typeId == passNodeTypeId) follow(SocketRef(to!.id, 'value'));
+    }
+  }
+
+  follow(from);
+  return found;
+}
+
 List<ChatMessage> _messages(String instructions, String prompt) => [
   if (instructions.trim().isNotEmpty) ChatMessage('system', instructions),
   ChatMessage('user', prompt),
@@ -503,7 +527,7 @@ List<ChatMessage> _messages(String instructions, String prompt) => [
 
 String _setting(Node node, NodeTypeRegistry types, String key) {
   final v =
-      node.settings[key] ?? types[node.typeId]?.setting(key)?.defaultValue;
+      node.settings[key] ?? types.typeOf(node)?.setting(key)?.defaultValue;
   return v is String ? v : '';
 }
 
@@ -574,8 +598,13 @@ Future<ChatResult> chatWithRetries(
 /// order they run, the connections the agents use, or the problems that
 /// stop the run.
 class RunPlan {
-  RunPlan(this.order, this.connections, this.problems);
+  RunPlan(this.order, this.connections, this.problems, {Graph? graph})
+    : graph = graph ?? Graph(id: 'empty');
   final List<String> order;
+
+  /// The graph that runs: the one planned, with every Subgraph node
+  /// replaced by the nodes inside it (ids like "n5/n2").
+  final Graph graph;
 
   /// By connection id.
   final Map<String, Connection> connections;
@@ -588,14 +617,20 @@ class RunPlan {
 /// Checks [graph] and orders the nodes that feed its Output nodes. Every
 /// problem is found, not only the first, so the owner can fix them in one go.
 RunPlan planRun(
-  Graph graph,
+  Graph planned,
   NodeTypeRegistry types,
   Connection? Function(String id) connectionById, {
   RunLimits limits = const RunLimits(),
   ReadEnvironment? readEnvironment,
 }) {
   final env = readEnvironment ?? (String name) => Platform.environment[name];
-  final problems = <GraphProblem>[];
+  final (flat, deep) = flattenGraph(
+    planned,
+    types,
+    maxDepth: limits.subgraphDepth,
+  );
+  final graph = flat;
+  final problems = <GraphProblem>[...deep];
   void p(String code, String message, List<String> ids) =>
       problems.add(GraphProblem(code, message, ids: ids));
 
@@ -609,7 +644,7 @@ RunPlan planRun(
       'Nothing to run: add an Output node and link an agent\'s reply into it.',
       const [],
     );
-    return RunPlan(const [], const {}, problems);
+    return RunPlan(const [], const {}, problems, graph: graph);
   }
 
   const runnable = {
@@ -617,6 +652,7 @@ RunPlan planRun(
     agentNodeTypeId,
     outputNodeTypeId,
     connectionNodeTypeId,
+    passNodeTypeId,
   };
   final order = <String>[];
   final done = <String>{}, visiting = <String>{};
@@ -627,8 +663,14 @@ RunPlan planRun(
       return;
     }
     final node = graph.nodes[id]!;
-    final type = types[node.typeId];
-    if (type == null || !runnable.contains(node.typeId)) {
+    final type = types.typeOf(node);
+    if (node.typeId == graphInputTypeId || node.typeId == graphOutputTypeId) {
+      p(
+        'outside_subgraph',
+        '${type?.title ?? node.typeId} $id only works inside a subgraph.',
+        [id],
+      );
+    } else if (type == null || !runnable.contains(node.typeId)) {
       p(
         'cant_run_node',
         'Node $id (${type?.title ?? node.typeId}) can\'t run yet: only '
@@ -639,7 +681,19 @@ RunPlan planRun(
       for (final input in type.inputs) {
         final link = graph.linkInto(SocketRef(id, input.key));
         if (link == null) {
-          if (input.required) {
+          if (node.typeId == passNodeTypeId) {
+            final sub = _setting(node, types, 'subgraph');
+            final name = _setting(node, types, 'name');
+            final isInput = _setting(node, types, 'role') == 'input';
+            p(
+              'missing_input',
+              isInput
+                  ? 'Subgraph $sub needs a link into its "$name" input.'
+                  : 'Inside subgraph $sub, Graph output "$name" has nothing '
+                        'linked into it.',
+              [sub, id],
+            );
+          } else if (input.required) {
             p(
               'missing_input',
               '${type.title} $id needs a link into "${input.label}".',
@@ -683,7 +737,7 @@ RunPlan planRun(
         connections[cid] = c;
     }
   }
-  return RunPlan(order, connections, problems);
+  return RunPlan(order, connections, problems, graph: graph);
 }
 
 /// Checks the connection [cid] picked on Connection node [nodeId]: that one

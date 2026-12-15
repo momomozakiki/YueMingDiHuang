@@ -1,3 +1,4 @@
+import 'graph.dart';
 import 'problem.dart';
 
 /// The socket type that links to any other type.
@@ -89,6 +90,8 @@ class NodeType {
     this.outputs = const [],
     this.settings = const [],
     this.showsResult = false,
+    this.perNode,
+    this.hidden = false,
   }) {
     _unique([for (final s in inputs) s.key], 'input');
     _unique([for (final s in outputs) s.key], 'output');
@@ -109,6 +112,14 @@ class NodeType {
   /// True for a node that shows what a run produced (such as an Output
   /// node), so it gets room in its body for the text.
   final bool showsResult;
+
+  /// Never offered to add: used only inside the core, such as in runs.
+  final bool hidden;
+
+  /// For a type whose sockets depend on the node (a Subgraph's come from
+  /// the graph inside it): gives the type for that one node. Read it
+  /// through [NodeTypeRegistry.typeOf].
+  final NodeType Function(Node node, NodeTypeRegistry types)? perNode;
 
   SocketSpec? input(String key) => _find(inputs, key);
   SocketSpec? output(String key) => _find(outputs, key);
@@ -145,6 +156,18 @@ class NodeTypeRegistry {
   }
 
   NodeType? operator [](String typeId) => _types[typeId];
+
+  final _perNode = Expando<NodeType>('node type');
+
+  /// The type of [node] as it is now: the registered type, or for a type
+  /// with [NodeType.perNode], the one made for this node. Nodes never
+  /// change (a change makes a new one), so the answer is kept per node.
+  NodeType? typeOf(Node node) {
+    final t = _types[node.typeId];
+    final make = t?.perNode;
+    if (t == null || make == null) return t;
+    return _perNode[node] ??= make(node, this);
+  }
 
   Iterable<NodeType> get all => _types.values;
 }

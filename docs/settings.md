@@ -25,7 +25,7 @@ tuned once measured. The stage that builds each feature implements its settings.
 | Recovery copy of unsaved work (`files.autosave`, `files.autosave_seconds`) | Ordinary | On, 30 s after a change | Off, or 5 s to 10 min | 1f |
 | Settings change log length (`settings.log_entries`) | Ordinary | 500 entries | 50 to 10,000 | 1f |
 | Nodes per graph before a warning (`canvas.nodes_warning`) | Ordinary | 500 | 10 to 100,000 | 1c |
-| Sub-graph depth | Ordinary | 8 levels | 1 to 32 | 6 |
+| Sub-graph depth (`graph.subgraph_depth`): a run, and a builder's edits, stop past it | Ordinary | 8 levels | 1 to 32 | 6 |
 | Time limit per agent call, reply included (`runs.call_seconds`) | Ordinary | 5 min | 10 s to 60 min | 3a |
 | Time limit per graph run | Ordinary | 30 min | 1 min to 24 h | 9 |
 | Retries after a failed call (`runs.retries`): only when the server is busy or fails before any reply arrives; waits 1 s, 2 s, 4 s and so on, up to 30 s | Ordinary | 2 | 0 to 10 | 3a |
@@ -34,10 +34,10 @@ tuned once measured. The stage that builds each feature implements its settings.
 | Local engine on another computer (`connections.local_any_host`) | Safety | Off: a local connection only talks to this machine | On | 2a |
 | Dashboard history | Ordinary | 7 days or 1,000 runs | Any | 7 |
 | Calls a builder may make to its model in one build (`builder.rounds`) | Safety | 20 | 1 to 200 | 5 |
-| Agent and Builder nodes a builder may add in one build (`builder.agent_nodes_per_build`) | Safety | 10 | 1 to 100 | 5 |
-| Nodes of any kind a builder may add in one build (`builder.nodes_per_build`) | Safety | 40 | 1 to 500 | 5 |
-| Agent and Builder nodes a builder may leave in the graph (`builder.agent_nodes_per_graph`) | Safety | 50 | 1 to 1,000 | 5 |
-| Builders that create builders (`builder.make_builders`) | Safety | Off | On (a depth limit comes with stage 6) | 5 |
+| Agent and Builder nodes a builder may add in one build, inside Subgraphs too (`builder.agent_nodes_per_build`) | Safety | 10 | 1 to 100 | 5 |
+| Nodes of any kind a builder may add in one build, inside Subgraphs too (`builder.nodes_per_build`) | Safety | 40 | 1 to 500 | 5 |
+| Agent and Builder nodes a builder may leave in the whole file, inside Subgraphs too (`builder.agent_nodes_per_graph`) | Safety | 50 | 1 to 1,000 | 5 |
+| Builders that create builders (`builder.make_builders`) | Safety | Off | On (Sub-graph depth limits how deep they go) | 5 |
 | Builder applies its plan (`builder.apply`) | Safety | After the owner's OK (`after_owner_ok`) | At once within the caps (`within_caps`); undo still takes it back | 5 |
 | Builder may ask to run the graph (`builder.may_run`) | Safety | Off | On (every run still asks the owner, and cost and data rules apply) | 5 |
 | Runs that may cost money: a hosted service (`runs.cost_ask`) | Safety | Ask every run | Once per connection each time the app is open (`once_per_session`); a daily token budget later | 3a |
@@ -58,4 +58,4 @@ token is kept in the studio's own folder, never in a graph, and New token replac
 agent asks for always asks the owner in the studio first; no agent can approve its own proposed
 change; a builder edits a copy of the graph, so nothing changes until its plan is applied, and
 a plan is never applied to a graph that changed after it was made; builders get no settings
-tools.
+tools; a Subgraph holds a copy of its inside, never a reference, so a graph can't hold itself.

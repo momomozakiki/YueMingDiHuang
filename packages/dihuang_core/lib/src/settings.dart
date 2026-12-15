@@ -2,6 +2,7 @@ import 'author.dart';
 import 'builder.dart' show builderSettings;
 import 'run.dart' show runSettings;
 import 'tools.dart' show mcpSettings;
+import 'subgraph.dart' show subgraphSettings;
 
 /// Ordinary settings an agent may change; safety settings guard against
 /// harm, so an agent may only make them stricter or propose a looser value.
@@ -499,6 +500,7 @@ const coreSettings = [
   ...runSettings,
   ...mcpSettings,
   ...builderSettings,
+  ...subgraphSettings,
 ];
 
 /// Connections to model servers (stage 2). Read them with `ConnectionLimits`.

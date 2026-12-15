@@ -97,7 +97,7 @@ class LinksPainter extends CustomPainter {
 
   Color _colour(GraphEditor e, Link link) {
     final node = e.graph.nodes[link.from.node];
-    final type = node == null ? null : e.types[node.typeId];
+    final type = node == null ? null : e.types.typeOf(node);
     final spec = type?.output(link.from.socket);
     return spec == null ? theme.mutedText : theme.socketColor(spec.type);
   }
@@ -214,7 +214,7 @@ class LinkOverlayPainter extends CustomPainter {
 
   Color _anchorColour(GraphEditor e, SocketHit s) {
     final node = e.graph.nodes[s.ref.node];
-    final type = node == null ? null : e.types[node.typeId];
+    final type = node == null ? null : e.types.typeOf(node);
     final spec = s.isInput
         ? type?.input(s.ref.socket)
         : type?.output(s.ref.socket);

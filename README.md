@@ -8,7 +8,7 @@ them together. Later, agents can build agents on the canvas themselves through M
 
 ## Status
 
-Stages 1 to 5 are done: you can build a graph of nodes and links in the studio app, save it,
+Stages 1 to 6 are done: you can build a graph of nodes and links in the studio app, save it,
 open it again and change every setting on the Settings page. On the Connections page you add
 DeepSeek, Ollama or SGLang from a preset, press Test to list the models and pick one; a Connection
 node on the canvas picks a connection, and one click swaps it.
@@ -28,7 +28,15 @@ A Builder node does the same from inside a graph. Add one from the node list, li
 into it, type what you want in Request ("add an agent that checks the reply") and press Build.
 Its model uses the same tools on a copy of the graph; you see a list of what it would add,
 link, change and remove, and nothing changes until you press Apply (one undo step). Caps on
-how much one build may add are under Builder in Settings. A graph inside a graph comes next.
+how much one build may add are under Builder in Settings.
+
+A graph can hold graphs. Select some nodes and press Ctrl+Shift+G (or "Make a subgraph" in the
+right-click menu): they become one Subgraph node, and the links that crossed the edge become its
+inputs and outputs. Double-click it to open it; the bar at the top left (or Esc) takes you back
+out. Inside, Graph input and Graph output nodes are its sockets; rename one with its Name.
+"Unpack" puts the nodes back. Undo works the same inside and out, a run goes through Subgraphs
+as if their nodes were in place, and MCP agents and Builders can make them too. How deep they
+may go is "Sub-graph depth" in Settings. A dashboard of agents and their progress comes next.
 See [docs/plans/state.md](docs/plans/state.md) for each stage's goal and proof.
 
 ## Layout

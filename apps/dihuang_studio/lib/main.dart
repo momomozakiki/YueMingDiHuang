@@ -270,7 +270,7 @@ class DihuangStudioState extends State<DihuangStudio> {
       'outputs': {
         for (final n in doc.editor.graph.nodesInOrder)
           if (n.typeId == outputNodeTypeId)
-            n.id: canvas.runStates[n.id]?.text ?? '',
+            n.id: allRunStates[n.id]?.text ?? '',
       },
       'output_tokens': ?r.outputTokens,
     };
@@ -377,8 +377,14 @@ class DihuangStudioState extends State<DihuangStudio> {
     _buildStop?.stop();
     _runGeneration++;
     _buildGeneration++;
-    canvas.clearRunStates();
+    _clearRunStates();
+    _insideEvents?.cancel();
+    _insideEvents = null;
+    _inside?.close();
+    _inside = null;
+    _views.clear();
     setState(() {
+      path = const [];
       doc = next;
       _stop = null;
       lastRun = null;
@@ -518,6 +524,122 @@ class DihuangStudioState extends State<DihuangStudio> {
   /// What the owner said yes to while the app is open; nothing is saved.
   final approvals = RunApprovals();
 
+  // ---- subgraphs ------------------------------------------------------------
+
+  /// The Subgraph nodes open, from the top: empty for the main graph.
+  List<String> path = const [];
+  SubgraphEditor? _inside;
+  StreamSubscription<GraphEvent>? _insideEvents;
+
+  /// Where the view was on each level, so going back shows the same place.
+  final _views = <String, CanvasViewport>{};
+
+  /// The editor of the level on show: the main graph, or a subgraph.
+  GraphEditor get here => _inside ?? doc.editor;
+
+  String get _prefix => path.isEmpty ? '' : '${path.join('/')}/';
+
+  /// Opens Subgraph node [id] of the level on show.
+  void openSubgraph(String id) => openPath([...path, id]);
+
+  /// Goes one level out; does nothing on the main graph.
+  void leaveSubgraph() {
+    if (path.isNotEmpty) openPath(path.sublist(0, path.length - 1));
+  }
+
+  /// Shows the level [to] leads to ([] is the main graph). A path that no
+  /// longer leads to a Subgraph shows the deepest level that still does.
+  void openPath(List<String> to) {
+    var target = List<String>.of(to);
+    while (target.isNotEmpty) {
+      final e = SubgraphEditor(doc.editor, target);
+      if (e.open) {
+        e.close();
+        break;
+      }
+      e.close();
+      target = target.sublist(0, target.length - 1);
+    }
+    _views[path.join('/')] = canvas.viewport;
+    _insideEvents?.cancel();
+    _insideEvents = null;
+    _inside?.close();
+    _inside = target.isEmpty ? null : SubgraphEditor(doc.editor, target);
+    final inside = _inside;
+    if (inside != null) {
+      _insideEvents = inside.events.listen((_) {
+        // Undo or a change elsewhere took this subgraph away: go out.
+        if (!inside.open) scheduleMicrotask(() => openPath(path));
+      });
+    }
+    setState(() => path = List.unmodifiable(target));
+    canvas.attach(here);
+    final saved = _views[path.join('/')];
+    if (saved != null) {
+      canvas.viewport = saved;
+    } else if (path.isNotEmpty) {
+      canvas.fit();
+    }
+    _showRunStates();
+  }
+
+  // ---- run states by level ---------------------------------------------------
+
+  /// Every node's state in the current or last run, by its id in the whole
+  /// file ("n5/n2" for n2 inside Subgraph n5).
+  Map<String, NodeRunState> allRunStates = const {};
+
+  void _setRunState(String id, NodeRunState state) {
+    allRunStates = Map.unmodifiable({...allRunStates, id: state});
+    _showRunStates();
+  }
+
+  void _clearRunStates() {
+    allRunStates = const {};
+    canvas.clearRunStates();
+  }
+
+  /// Gives the canvas the states of the level on show. A Subgraph node
+  /// shows how far the nodes inside it got.
+  void _showRunStates() {
+    final shown = <String, NodeRunState>{};
+    final inside = <String, List<NodeRunState>>{};
+    for (final e in allRunStates.entries) {
+      if (!e.key.startsWith(_prefix)) continue;
+      final rest = e.key.substring(_prefix.length);
+      final slash = rest.indexOf('/');
+      if (slash < 0) {
+        shown[rest] = e.value;
+      } else {
+        (inside[rest.substring(0, slash)] ??= []).add(e.value);
+      }
+    }
+    for (final e in inside.entries) {
+      shown[e.key] ??= _summary(e.value);
+    }
+    canvas.replaceRunStates(shown);
+  }
+
+  static NodeRunState _summary(List<NodeRunState> states) {
+    int count(NodeRunStatus s) => states.where((v) => v.status == s).length;
+    final done = count(NodeRunStatus.done);
+    final status = count(NodeRunStatus.running) > 0
+        ? NodeRunStatus.running
+        : count(NodeRunStatus.failed) > 0
+        ? NodeRunStatus.failed
+        : count(NodeRunStatus.stopped) > 0
+        ? NodeRunStatus.stopped
+        : count(NodeRunStatus.waiting) > 0
+        ? NodeRunStatus.waiting
+        : done == states.length
+        ? NodeRunStatus.done
+        : NodeRunStatus.skipped;
+    return NodeRunState(
+      status,
+      message: 'Inside: $done of ${states.length} done.',
+    );
+  }
+
   /// Set while a run goes; Stop calls it.
   StopSignal? _stop;
   bool get running => _stop != null;
@@ -543,7 +665,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     }
     final stop = StopSignal();
     final generation = ++_runGeneration;
-    canvas.clearRunStates();
+    _clearRunStates();
     setState(() {
       _stop = stop;
       lastRun = null;
@@ -562,7 +684,7 @@ class DihuangStudioState extends State<DihuangStudio> {
         chat: widget.chat,
         onNode: (id, state) {
           if (mounted && generation == _runGeneration) {
-            canvas.setRunState(id, state);
+            _setRunState(id, state);
           }
         },
       );
@@ -598,7 +720,7 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   /// The Builder that Build would use: the selected one, or the only one.
   String? builderToUse() {
-    final graph = doc.editor.graph;
+    final graph = here.graph;
     bool isBuilder(String id) => graph.nodes[id]?.typeId == builderNodeTypeId;
     final picked = canvas.selected.where(isBuilder).toList();
     if (picked.length == 1) return picked.single;
@@ -623,15 +745,16 @@ class DihuangStudioState extends State<DihuangStudio> {
     }
     final stop = StopSignal();
     final generation = ++_buildGeneration;
-    final editor = doc.editor;
+    final editor = here;
+    final key = '$_prefix$builderId';
     setState(() {
       _buildStop = stop;
       building = builderId;
       lastBuild = null;
       _buildEditor = editor;
     });
-    canvas.setRunState(
-      builderId,
+    _setRunState(
+      key,
       const NodeRunState(NodeRunStatus.running, message: 'Starting…'),
     );
     BuildResult r;
@@ -649,7 +772,7 @@ class DihuangStudioState extends State<DihuangStudio> {
         chat: widget.chat,
         onState: (state) {
           if (mounted && generation == _buildGeneration) {
-            canvas.setRunState(builderId, state);
+            _setRunState(key, state);
           }
         },
       );
@@ -663,8 +786,8 @@ class DihuangStudioState extends State<DihuangStudio> {
       BuildOutcome.nothingToDo => true,
       _ => false,
     };
-    canvas.setRunState(
-      builderId,
+    _setRunState(
+      key,
       NodeRunState(
         ok
             ? NodeRunStatus.done
@@ -691,9 +814,7 @@ class DihuangStudioState extends State<DihuangStudio> {
   void applyPlan() {
     final r = lastBuild, plan = r?.plan;
     if (plan == null) return;
-    final e = identical(_buildEditor, doc.editor)
-        ? applyBuildPlan(doc.editor, plan)
-        : null;
+    final e = identical(_buildEditor, here) ? applyBuildPlan(here, plan) : null;
     setState(() {
       if (e == null) {
         lastBuild = const BuildResult(
@@ -785,6 +906,17 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   /// Picks [ids] on the canvas and brings the first node into view.
   void _point(List<String> ids) {
+    // An id inside a subgraph ("n5/n2") opens that subgraph first.
+    final first = ids.where((id) => id.isNotEmpty).firstOrNull;
+    if (first != null) {
+      final parts = first.split('/');
+      final level = parts.sublist(0, parts.length - 1);
+      if (level.join('/') != path.join('/')) openPath(level);
+      ids = [
+        for (final id in ids)
+          if (id.startsWith(_prefix)) id.substring(_prefix.length),
+      ];
+    }
     final nodes = [
       for (final id in ids)
         if (canvas.layouts.containsKey(id)) id,
@@ -877,6 +1009,57 @@ class DihuangStudioState extends State<DihuangStudio> {
           child: Text(label),
         ),
       );
+
+  /// Where the view is, inside subgraphs: "Main graph › Subgraph n5 › …".
+  /// A click on a level goes back to it; Esc goes one level out.
+  Widget _pathBar() {
+    final names = <String>['Main graph'];
+    var g = doc.editor.graph;
+    for (final id in path) {
+      final n = g.nodes[id];
+      if (n == null) break;
+      names.add(n.title ?? 'Subgraph $id');
+      g = innerGraph(n, types);
+    }
+    final last = names.length - 1;
+    return Material(
+      key: const ValueKey('studio-path'),
+      color: const Color(0xFF1B2330),
+      borderRadius: BorderRadius.circular(6),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < names.length; i++) ...[
+              if (i > 0)
+                const Text('›', style: TextStyle(color: Color(0xFF8A97A8))),
+              if (i == last)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Text(
+                    names[i],
+                    key: ValueKey('studio-path-$i'),
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                )
+              else
+                Tooltip(
+                  message: i == last - 1
+                      ? 'Back to ${names[i]} (Esc)'
+                      : 'Back to ${names[i]}',
+                  child: TextButton(
+                    key: ValueKey('studio-path-$i'),
+                    onPressed: () => openPath(path.sublist(0, i)),
+                    child: Text(names[i]),
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _mcpButton() {
     final ok = mcp.running;
@@ -1027,7 +1210,7 @@ class DihuangStudioState extends State<DihuangStudio> {
       if (building != null) {
         return _action('studio-build-stop', 'Stop build', '', stopBuild);
       }
-      final any = doc.editor.graph.nodes.values.any(
+      final any = here.graph.nodes.values.any(
         (n) => n.typeId == builderNodeTypeId,
       );
       if (!any) return const SizedBox.shrink();
@@ -1149,7 +1332,7 @@ class DihuangStudioState extends State<DihuangStudio> {
   Widget _runBar(BuildContext context) {
     final r = lastRun;
     final failed = [
-      for (final e in canvas.runStates.entries)
+      for (final e in allRunStates.entries)
         if (e.value.status == NodeRunStatus.failed) e.key,
     ];
     final (String text, Color color) = switch (r?.outcome) {
@@ -1219,7 +1402,7 @@ class DihuangStudioState extends State<DihuangStudio> {
         NodeLibrary(
           // The demo nodes stay registered, so older files still open,
           // but are not offered.
-          types: types.all.where((t) => t.category != 'Demo'),
+          types: types.all.where((t) => t.category != 'Demo' && !t.hidden),
           onPick: canvas.addNodeInView,
         ),
       Expanded(
@@ -1230,8 +1413,12 @@ class DihuangStudioState extends State<DihuangStudio> {
                 controller: canvas,
                 autofocus: true,
                 onManageConnections: openConnections,
+                onOpenSubgraph: openSubgraph,
+                onLeave: path.isEmpty ? null : leaveSubgraph,
               ),
             ),
+            if (path.isNotEmpty)
+              Positioned(left: 12, top: 12, child: _pathBar()),
             Positioned(
               left: 12,
               bottom: 12,
@@ -1256,5 +1443,8 @@ NodeTypeRegistry _studioTypes() {
     types.register(t);
   }
   types.register(builderNodeType());
+  for (final t in subgraphNodeTypes()) {
+    types.register(t);
+  }
   return types;
 }

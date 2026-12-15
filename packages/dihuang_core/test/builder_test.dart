@@ -33,7 +33,7 @@ NodeTypeRegistry _registry() {
   final r = NodeTypeRegistry()
     ..register(connectionNodeType())
     ..register(builderNodeType());
-  for (final t in agentNodeTypes()) {
+  for (final t in [...agentNodeTypes(), ...subgraphNodeTypes()]) {
     r.register(t);
   }
   return r;
@@ -378,6 +378,77 @@ void main() {
       expect(r.outcome, BuildOutcome.capReached);
       expect(r.message, contains('builder.agent_nodes_per_build'));
       expect(r.plan!.lines, ['Add Agent n3', 'Add Prompt n4']);
+    });
+
+    test('an agent put inside a subgraph counts toward the caps', () async {
+      set('builder.agent_nodes_per_build', 1);
+      final r = await build(
+        _Script([
+          _calls([
+            ('add_node', {'type': 'core.agent'}), // n3
+            (
+              'make_subgraph',
+              {
+                'nodes': ['n3'],
+              },
+            ), // n4
+            ('add_node', {'type': 'core.agent', 'path': 'n4'}),
+          ]),
+        ]),
+      );
+      expect(r.outcome, BuildOutcome.capReached);
+      expect(r.message, contains('builder.agent_nodes_per_build'));
+      // The plan keeps the agent and the subgraph (remove, add, set inside),
+      // without the second agent.
+      expect(r.plan!.commands, hasLength(4));
+    });
+
+    test('moving nodes into a subgraph and out again adds no nodes', () async {
+      set('builder.nodes_per_build', 3);
+      final r = await build(
+        _Script([
+          _calls([
+            ('add_node', {'type': 'core.prompt'}), // n3
+            (
+              'make_subgraph',
+              {
+                'nodes': ['n3'],
+              },
+            ), // n4 holds n3
+            ('unpack_subgraph', {'node': 'n4'}),
+          ]),
+          _say('Done.'),
+        ]),
+      );
+      // Unpacking gives the prompt a new id, so it counts as made again:
+      // prompt, Subgraph, new prompt = 3, which the cap allows.
+      expect(r.outcome, BuildOutcome.planned, reason: r.message);
+    });
+
+    test('the subgraph depth from Settings holds for builders', () async {
+      set('graph.subgraph_depth', 1);
+      final r = await build(
+        _Script([
+          _calls([
+            ('add_node', {'type': 'core.prompt'}), // n3
+            (
+              'make_subgraph',
+              {
+                'nodes': ['n3'],
+              },
+            ), // n4, 1 level
+            (
+              'make_subgraph',
+              {
+                'nodes': ['n4'],
+              },
+            ), // 2 levels: over
+          ]),
+        ]),
+      );
+      expect(r.outcome, BuildOutcome.capReached);
+      expect(r.message, contains('graph.subgraph_depth'));
+      expect(r.plan!.commands, hasLength(4)); // add, then remove, add, set
     });
 
     test('agent nodes per graph counts the builder itself', () async {

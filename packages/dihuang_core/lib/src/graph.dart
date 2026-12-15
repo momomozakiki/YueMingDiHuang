@@ -85,7 +85,8 @@ class Node {
   /// Only settings that differ from the type's default need to be here.
   final Map<String, Object?> settings;
 
-  /// Reserved for stage 6 (canvas inside a canvas). Kept exactly as read.
+  /// A Subgraph node's inside: a whole graph in the graph file's form.
+  /// Null for every other node, and for an empty Subgraph.
   final Map<String, Object?>? subgraph;
 
   Node copyWith({
@@ -94,6 +95,8 @@ class Node {
     bool clearTitle = false,
     bool? collapsed,
     Map<String, Object?>? settings,
+    Map<String, Object?>? subgraph,
+    bool clearSubgraph = false,
   }) => Node(
     id: id,
     typeId: typeId,
@@ -102,7 +105,7 @@ class Node {
     title: clearTitle ? null : (title ?? this.title),
     collapsed: collapsed ?? this.collapsed,
     settings: settings ?? this.settings,
-    subgraph: subgraph,
+    subgraph: clearSubgraph ? null : (subgraph ?? this.subgraph),
   );
 
   Map<String, Object?> toJson() => {
@@ -265,6 +268,25 @@ class Graph {
 
   /// Puts both counters back to exactly these numbers. Only for rolling back
   /// a refused batch, whose ids were never seen by anyone.
+  /// Makes this graph hold what [other] holds (nodes, links, groups, view
+  /// and counters), keeping its own id. Used to show a fresh copy of a
+  /// subgraph in the same place.
+  void replaceWith(Graph other) {
+    nodes
+      ..clear()
+      ..addAll(other.nodes);
+    links
+      ..clear()
+      ..addAll(other.links);
+    groups
+      ..clear()
+      ..addAll(other.groups);
+    view = other.view;
+    _nextNode = other._nextNode;
+    _nextLink = other._nextLink;
+    _nextGroup = other._nextGroup;
+  }
+
   void rewindCounters({required int node, required int link, int? group}) {
     _nextNode = node;
     _nextLink = link;
@@ -281,8 +303,23 @@ class Graph {
   List<Link> get linksInOrder => _ordered(links.values, (l) => l.id);
 
   static List<T> _ordered<T>(Iterable<T> items, String Function(T) id) {
-    int number(T item) => int.tryParse(id(item).substring(1)) ?? 0;
-    return items.toList()..sort((a, b) => number(a).compareTo(number(b)));
+    // Ids inside a flattened subgraph look like "n5/n2" (and links
+    // "n5/l3#0"): order by each part's number in turn, then by the text.
+    List<int> numbers(String s) => [
+      for (final part in s.split('/'))
+        int.tryParse(part.split('#').first.substring(min(1, part.length))) ?? 0,
+    ];
+    int compare(T a, T b) {
+      final x = numbers(id(a)), y = numbers(id(b));
+      for (var i = 0; i < x.length && i < y.length; i++) {
+        final c = x[i].compareTo(y[i]);
+        if (c != 0) return c;
+      }
+      final c = x.length.compareTo(y.length);
+      return c != 0 ? c : id(a).compareTo(id(b));
+    }
+
+    return items.toList()..sort(compare);
   }
 
   void setCounters({required int node, required int link, int group = 1}) {

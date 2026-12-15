@@ -602,7 +602,7 @@ List<GraphProblem> missingConnections(
   bool Function(String id) has,
 ) => [
   for (final node in graph.nodesInOrder)
-    for (final spec in types[node.typeId]?.settings ?? const <SettingSpec>[])
+    for (final spec in types.typeOf(node)?.settings ?? const <SettingSpec>[])
       if (spec.kind == SettingKind.connection)
         if (node.settings[spec.key] case final String id
             when id.isNotEmpty && !has(id))

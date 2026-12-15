@@ -86,7 +86,7 @@ PastePlan planPaste(
   ];
   if (nodes.isEmpty) return const PastePlan([], []);
   final box = graphBounds([
-    for (final n in nodes) NodeLayout.of(n, types[n.typeId]),
+    for (final n in nodes) NodeLayout.of(n, types.typeOf(n)),
   ])!;
   final dx = at.x - box.left, dy = at.y - box.top;
   final ids = <String, String>{};
@@ -103,6 +103,9 @@ PastePlan planPaste(
         title: n.title,
       ),
     );
+    // A pasted Subgraph gets its own copy of the inside.
+    final inside = n.subgraph;
+    if (inside != null) commands.add(SetSubgraph(id, inside));
     if (n.collapsed) commands.add(SetCollapsed(id, true));
   }
   List<Link> links(String key) => [

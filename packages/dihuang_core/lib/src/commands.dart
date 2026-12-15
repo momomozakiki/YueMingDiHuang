@@ -1,6 +1,8 @@
 import 'graph.dart';
+import 'graph_file.dart';
 import 'node_type.dart';
 import 'problem.dart';
+import 'subgraph.dart' show subgraphNodeTypeId;
 import 'viewport.dart';
 
 /// What applying a command did.
@@ -111,6 +113,10 @@ sealed class GraphCommand {
       'set_collapsed' => SetCollapsed(
         json['node'] as String,
         json['collapsed'] as bool,
+      ),
+      'set_subgraph' => SetSubgraph(
+        json['node'] as String,
+        (json['graph'] as Map?)?.cast<String, Object?>(),
       ),
       final op => throw FormatException('unknown command "$op"'),
     };
@@ -398,7 +404,7 @@ List<GraphProblem> checkLink(
       ),
     ];
   }
-  final fromType = types[fromNode.typeId], toType = types[toNode.typeId];
+  final fromType = types.typeOf(fromNode), toType = types.typeOf(toNode);
   if (fromType == null || toType == null) {
     return [
       GraphProblem(
@@ -603,7 +609,7 @@ class SetSetting extends GraphCommand {
   CommandOutcome apply(Graph graph, NodeTypeRegistry types) {
     final n = graph.nodes[node];
     if (n == null) return CommandOutcome.refused([_noNode(node)]);
-    final type = types[n.typeId];
+    final type = types.typeOf(n);
     if (type == null) {
       return CommandOutcome.refused([
         GraphProblem(
@@ -678,6 +684,94 @@ class SetCollapsed extends GraphCommand {
     return CommandOutcome.ok(
       [SetCollapsed(node, n.collapsed)],
       touched: [node],
+    );
+  }
+}
+
+/// Sets (or with null, empties) the graph inside a Subgraph node. Links to
+/// sockets the new inside no longer has, or whose type no longer fits, are
+/// removed in the same step, and undo puts them back.
+class SetSubgraph extends GraphCommand {
+  const SetSubgraph(this.node, this.graph);
+  final String node;
+  final Map<String, Object?>? graph;
+
+  @override
+  String get op => 'set_subgraph';
+
+  @override
+  Map<String, Object?> argsJson() => {'node': node, 'graph': graph};
+
+  @override
+  CommandOutcome apply(Graph graph, NodeTypeRegistry types) {
+    final n = graph.nodes[node];
+    if (n == null) {
+      return CommandOutcome.refused([
+        GraphProblem('no_node', 'There is no node $node.', ids: [node]),
+      ]);
+    }
+    if (n.typeId != subgraphNodeTypeId) {
+      return CommandOutcome.refused([
+        GraphProblem(
+          'not_subgraph',
+          'Node $node is not a Subgraph.',
+          ids: [node],
+        ),
+      ]);
+    }
+    final value = this.graph;
+    if (value != null) {
+      try {
+        graphFromJson(value, types);
+      } on GraphFormatException catch (e) {
+        return CommandOutcome.refused([
+          GraphProblem('bad_subgraph', e.message, ids: [node]),
+        ]);
+      } on Object catch (e) {
+        return CommandOutcome.refused([
+          GraphProblem('bad_subgraph', 'That is not a graph: $e', ids: [node]),
+        ]);
+      }
+    }
+    final old = n.subgraph;
+    final changed = value == null
+        ? n.copyWith(clearSubgraph: true)
+        : n.copyWith(subgraph: value);
+    graph.nodes[node] = changed;
+    final type = types.typeOf(changed)!;
+    final pruned = <Link>[];
+    for (final l in graph.linksOf(node)) {
+      final SocketSpec? mine;
+      final Node? other;
+      final SocketSpec? theirs;
+      if (l.to.node == node) {
+        mine = type.input(l.to.socket);
+        other = graph.nodes[l.from.node];
+        theirs = other == null
+            ? null
+            : types.typeOf(other)?.output(l.from.socket);
+      } else {
+        mine = type.output(l.from.socket);
+        other = graph.nodes[l.to.node];
+        theirs = other == null ? null : types.typeOf(other)?.input(l.to.socket);
+      }
+      final fits =
+          mine != null &&
+          (theirs == null ||
+              (l.to.node == node
+                  ? socketTypesFit(theirs.type, mine.type)
+                  : socketTypesFit(mine.type, theirs.type)));
+      if (!fits) pruned.add(l);
+    }
+    for (final l in pruned) {
+      graph.links.remove(l.id);
+    }
+    return CommandOutcome.ok(
+      [
+        SetSubgraph(node, old),
+        if (pruned.isNotEmpty) RestoreItems(links: pruned),
+      ],
+      touched: [node, for (final l in pruned) l.id],
     );
   }
 }
