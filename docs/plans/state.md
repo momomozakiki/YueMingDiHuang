@@ -38,7 +38,8 @@ a connection is its own node; a light process.
 | 1d | Links: drag to connect, type check, re-route, delete | done |
 | 1e | Canvas tools: add-node menus, node library, copy and paste, groups, minimap | done |
 | 1f | Files and Settings page: save, open, recovery copy, every setting in one place | done |
-| 2 | Connections: DeepSeek, Ollama, SGLang | next |
+| 2a | Connection core: record, library, model list test, presets | done |
+| 2b | Connections in the studio: page, node, one-pick swap | next |
 | 3 | One agent that runs | queued |
 | 4 | Tools layer and MCP server | queued |
 | 5 | Builder agent node | queued |
@@ -387,12 +388,75 @@ Plan changes from 1f:
 ### Stage 2: Connections
 
 Goal: pick DeepSeek, Ollama or SGLang as a connection and swap it in one move.
+Split in two after the stage 1f review: 2a is the core (no screens), 2b the screens.
 
-- [ ] Connection shape matching YuemingSGLang's Binding fields; library stored outside graphs.
-- [ ] Presets for the three engines in `presets/connections/`, no keys.
-- [ ] Key looked up by name at call time only; never shown, stored or logged.
-- [ ] Test connection lists models; tested against a fake local server.
-- [ ] Connection node with a `connection` output socket.
+Notes found before starting (15 Dec 2026):
+- The guard keeps engine names out of `packages/*/lib`, so the core knows no engine.
+  A connection carries how to list its models as data (path, list field, id field),
+  and the presets that name engines live with the studio app.
+- DeepSeek lists models at `GET https://api.deepseek.com/models` with a Bearer key,
+  answer `{"data": [{"id": ...}]}`; its docs today give `deepseek-flash` and
+  `deepseek-v4-pro` as ids (api-docs.deepseek.com, list-models page).
+- Ollama lists models at `GET /api/tags`, answer `{"models": [{"name": ...}]}` (Ollama API docs).
+- SGLang answers `GET /v1/models` the OpenAI way (YuemingSGLang's probe tests use it).
+
+#### Stage 2a: Connection core
+
+- [x] `Connection` record with YuemingSGLang's Binding fields: id (its `endpointRef` rule),
+      name, engine, hosted, base URL, model, `credentialRef` (a name only), `maxLabel`
+      (local default `secret`, hosted default `public`), `onExceed` (default `block`),
+      and how to list models.
+- [x] Checks with plain-language problems: bad id, bad key name, base URL with user info,
+      path, query or fragment; a hosted connection must use https; a local one must be on
+      this machine unless the safety setting `connections.local_any_host` is on.
+- [x] A connection file never holds a key: a field that looks like a key, or a value
+      shaped like one, is refused when loading, with the reason.
+- [x] `ConnectionLibrary` (stored outside graphs): add, change, remove, unique ids,
+      save and load as `yueming_dihuang.connections` v1, problems listed, listeners told.
+- [x] Model list test against fake local servers for all three answer shapes: lists the
+      models; the key is read by name only at call time and sent only over https or to
+      this machine; no redirect is followed; time and size limits come from settings
+      (`connections.test_seconds`, `connections.answer_kb`).
+- [x] Every failure gives a plain message (not running, wrong address, key missing,
+      key refused, timed out, not a model list, too big), and no message, problem or
+      log line ever holds the key (tested by searching every output for it).
+- [x] Presets for DeepSeek, Ollama and SGLang in `apps/dihuang_studio/presets/connections/`,
+      no keys, each one loads with no problems.
+
+Proof:
+
+- Core: `connection.dart` (`Connection`, `ModelListSpec`, `ConnectionLibrary`, `DataLabel`,
+  `OnExceed`) and `model_list.dart` (`listModels`, `ConnectionLimits`), three new settings.
+  24 new tests in `test/connection_test.dart`, 146 core tests in all.
+- The model list test runs against fake servers on this machine answering in each shape:
+  `{"data": [{"id"}]}` at `/v1/models` and at `/models` with a Bearer key, and
+  `{"models": [{"name"}]}` at `/api/tags`. Also tested: key missing, key refused, the key read
+  again at every call (changed between calls), no key sent in plain http to another computer,
+  a redirect not followed (only one request reached the server), 404, 500, an HTML page, a list
+  in the wrong shape, an empty list, nothing running, a server slower than the limit (stopped
+  after 1 s), an answer over the size limit.
+- Every failure message from those tests is checked for the key. Checked that this check
+  works: with the key put into a message on purpose and the scrub turned off, the test failed;
+  with `followRedirects` turned on, the redirect test failed.
+- Presets: `apps/dihuang_studio/presets/connections/` (bundled as app assets) with 3 tests in
+  `test/presets_test.dart`: every file listed and bundled, each loads with no problems, local
+  ones pass the this-machine rule, none holds a key, a broken preset is left out.
+- The engine-name guard caught "YuemingSGLang" in comments in the core and was fixed by
+  rewording, so the core still names no engine.
+
+Not proven here, for the owner to try on Windows: Test against a real Ollama, SGLang and
+DeepSeek (the fake servers follow their documented answers; a DeepSeek call waits for the
+owner's yes).
+
+#### Stage 2b: Connections in the studio
+
+- [ ] Connections page: add from a preset, change, delete, Test shows the models or the
+      problem; the model can be picked from the tested list.
+- [ ] The library is saved in the app's data folder, not in graph files.
+- [ ] Connection node with a `connection` output socket; its connection setting is a
+      picker of library connections, so swapping DeepSeek for Ollama is one pick.
+- [ ] A graph keeps only the connection's id; opening a graph whose id is missing shows it
+      plainly on the node and in a problem, and the graph still opens.
 
 ### Stage 3: One agent that runs
 

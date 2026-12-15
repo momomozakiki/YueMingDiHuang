@@ -1,0 +1,11 @@
+{
+  "id": "sglang",
+  "name": "SGLang on this PC",
+  "engine": "sglang",
+  "hosted": false,
+  "base_url": "http://127.0.0.1:30000",
+  "model": "",
+  "max_label": "secret",
+  "on_exceed": "block",
+  "models": { "path": "/v1/models", "list": "data", "id": "id" }
+}
