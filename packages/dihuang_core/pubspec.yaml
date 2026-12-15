@@ -1,0 +1,13 @@
+name: dihuang_core
+description: >-
+  The graph model of the YueMingDiHuang node canvas: node types, nodes, links,
+  graph files, commands, undo and the connection shape. Pure Dart, no Flutter.
+version: 0.0.1
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+
+dev_dependencies:
+  lints: ^6.0.0
+  test: ^1.25.6

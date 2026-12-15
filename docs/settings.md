@@ -1,0 +1,43 @@
+# Settings and limits
+
+Rule: every limit has a stated default and can be changed, on the Settings page or through MCP,
+so the owner or an agent can tune defaults after testing.
+
+- **Ordinary:** an agent may change it directly.
+- **Safety:** anything that loosens a guard. An agent may only propose a looser value; it takes
+  effect when the owner confirms it in the app. An agent may make a safety setting stricter directly.
+
+Every change is logged with who made it (the owner, a builder node, or an MCP client by name) and
+when, and each setting can be reset to its shipped default. Values are proposed defaults, to be
+tuned once measured. The stage that builds each feature implements its settings.
+
+| Limit | Group | Default | Can be changed to | Stage |
+|:-|:-|:-|:-|:-|
+| Zoom range | Ordinary | 10% to 300% | 5% to 500% | 1b |
+| Grid spacing, snap | Ordinary | 20 px, snap off | Any spacing; snap on | 1b |
+| Left drag on empty canvas | Ordinary | Pan (Ctrl+drag selects) | Select (Space+drag pans) | 1b |
+| Undo history | Ordinary | 200 steps | 20 to 2,000 | 1a |
+| Autosave | Ordinary | 30 s after a change | Off, or 5 s to 10 min | 1e |
+| Nodes per graph before a warning | Ordinary | 500 | Any number | 1c |
+| Sub-graph depth | Ordinary | 8 levels | 1 to 32 | 6 |
+| Time limit per agent call | Ordinary | 5 min | 10 s to 60 min | 3 |
+| Time limit per graph run | Ordinary | 30 min | 1 min to 24 h | 9 |
+| Retries after a failed call | Ordinary | 2 | 0 to 10 | 3 |
+| Test connection time limit | Ordinary | 10 s | 1 to 120 s | 2 |
+| Dashboard history | Ordinary | 7 days or 1,000 runs | Any | 7 |
+| Agent nodes a builder may add in one build | Safety | 10 | 1 to 100 | 5 |
+| Nodes of any kind a builder may add in one build | Safety | 40 | 1 to 500 | 5 |
+| Agent nodes per graph | Safety | 50 | 1 to 1,000 | 5 |
+| Builders that create builders | Safety | Off | On, with a depth | 5 |
+| Builder applies its plan | Safety | After the owner's OK | Automatically within the caps | 5 |
+| Builder may start runs | Safety | Off | On (cost and data rules still apply) | 5 |
+| Runs that cost money | Safety | Ask every run | Once per connection per session, or a daily token budget | 3 |
+| Runs that send data off this PC | Safety | Ask the first time per connection | Ask every run | 3 |
+| Output tokens per call | Safety | 4,096 | Up to what the model allows | 3 |
+| Runs at the same time | Safety | 1 local (one GPU), 4 cloud | Any number per connection | 9 |
+| MCP server | Safety | Off | On | 4 |
+| MCP access | Safety | Read and edit, token required | Read only | 4 |
+| MCP requests per minute | Safety | 120 | 1 to 10,000 | 4 |
+
+Fixed by design, not settings: keys are never shown to agents or stored in graphs; the MCP server
+listens only on this PC and always needs its token; no agent can approve its own proposed change.
