@@ -1,0 +1,620 @@
+import 'dart:convert';
+
+import 'author.dart';
+import 'chat.dart';
+import 'commands.dart';
+import 'connection.dart';
+import 'editor.dart';
+import 'graph.dart';
+import 'graph_file.dart';
+import 'model_list.dart' show ReadEnvironment;
+import 'node_type.dart';
+import 'problem.dart';
+import 'run.dart';
+import 'settings.dart';
+import 'tools.dart';
+
+const builderNodeTypeId = 'core.builder';
+
+/// Node types that count as agent nodes for the builder caps.
+const agentLikeTypeIds = {agentNodeTypeId, builderNodeTypeId};
+
+/// The Builder node: given a request in plain words and a connection, it
+/// asks the model to build or change the graph with the canvas tools. Its
+/// edits come back as a plan the owner looks at before anything changes.
+NodeType builderNodeType() => NodeType(
+  typeId: builderNodeTypeId,
+  title: 'Builder',
+  category: 'Agents',
+  description:
+      'Builds or changes this graph from a request in plain words. You see '
+      'its plan before anything changes.',
+  inputs: const [SocketSpec('connection', 'connection', required: true)],
+  settings: const [
+    SettingSpec(
+      'request',
+      SettingKind.multiline,
+      label: 'Request',
+      defaultValue: '',
+    ),
+    SettingSpec(
+      'instructions',
+      SettingKind.multiline,
+      label: 'Instructions',
+      defaultValue: '',
+    ),
+  ],
+  showsResult: true,
+);
+
+/// What builders may do (stage 5). Read them with [BuilderLimits.of].
+const builderSettings = [
+  SettingDef.number(
+    'builder.rounds',
+    group: SettingGroup.safety,
+    defaultValue: 20,
+    min: 1,
+    max: 200,
+    description:
+        'Most times a builder may ask its model in one build. Each time is '
+        'one call, so a bigger number can cost more on a paid service.',
+  ),
+  SettingDef.number(
+    'builder.agent_nodes_per_build',
+    group: SettingGroup.safety,
+    defaultValue: 10,
+    min: 1,
+    max: 100,
+    description: 'Most Agent and Builder nodes a builder may add in one build.',
+  ),
+  SettingDef.number(
+    'builder.nodes_per_build',
+    group: SettingGroup.safety,
+    defaultValue: 40,
+    min: 1,
+    max: 500,
+    description: 'Most nodes of any kind a builder may add in one build.',
+  ),
+  SettingDef.number(
+    'builder.agent_nodes_per_graph',
+    group: SettingGroup.safety,
+    defaultValue: 50,
+    min: 1,
+    max: 1000,
+    description:
+        'Most Agent and Builder nodes a builder may leave in the graph.',
+  ),
+  SettingDef.toggle(
+    'builder.make_builders',
+    group: SettingGroup.safety,
+    defaultValue: false,
+    description: 'Lets a builder add Builder nodes.',
+  ),
+  SettingDef.choice(
+    'builder.apply',
+    group: SettingGroup.safety,
+    defaultValue: 'after_owner_ok',
+    choices: ['after_owner_ok', 'within_caps'],
+    description:
+        'When a builder\'s plan changes the graph: after you press Apply, or '
+        'at once when it stays within the caps (you can still undo it).',
+  ),
+  SettingDef.toggle(
+    'builder.may_run',
+    group: SettingGroup.safety,
+    defaultValue: false,
+    description:
+        'Lets a builder ask to run the graph. Every run it asks for still '
+        'asks you first, and the cost and data questions still apply.',
+  ),
+];
+
+/// The builder settings as they are now.
+class BuilderLimits {
+  const BuilderLimits({
+    this.rounds = 20,
+    this.agentNodesPerBuild = 10,
+    this.nodesPerBuild = 40,
+    this.agentNodesPerGraph = 50,
+    this.makeBuilders = false,
+    this.autoApply = false,
+    this.mayRun = false,
+  });
+
+  factory BuilderLimits.of(SettingsStore s) {
+    int n(String key) => (s.value(key) as num).toInt();
+    return BuilderLimits(
+      rounds: n('builder.rounds'),
+      agentNodesPerBuild: n('builder.agent_nodes_per_build'),
+      nodesPerBuild: n('builder.nodes_per_build'),
+      agentNodesPerGraph: n('builder.agent_nodes_per_graph'),
+      makeBuilders: s.value('builder.make_builders') == true,
+      autoApply: s.value('builder.apply') == 'within_caps',
+      mayRun: s.value('builder.may_run') == true,
+    );
+  }
+
+  final int rounds, agentNodesPerBuild, nodesPerBuild, agentNodesPerGraph;
+  final bool makeBuilders, autoApply, mayRun;
+}
+
+/// A builder's edits, gathered on a copy of the graph and not yet applied.
+class BuildPlan {
+  const BuildPlan({
+    required this.builderId,
+    required this.baseSequence,
+    required this.commands,
+    required this.lines,
+  });
+
+  /// The Builder node that made it.
+  final String builderId;
+
+  /// The editor's sequence when the build started; the plan applies only
+  /// while the graph is unchanged since.
+  final int baseSequence;
+
+  /// The edits in order, in their JSON form.
+  final List<Map<String, Object?>> commands;
+
+  /// What the plan changes, one plain line each, for the owner to read.
+  final List<String> lines;
+
+  bool get isEmpty => commands.isEmpty;
+}
+
+enum BuildOutcome {
+  /// A plan waits for Apply or Discard.
+  planned,
+
+  /// The plan was applied at once ("builder.apply" is "within_caps").
+  applied,
+
+  /// The model finished without changing anything.
+  nothingToDo,
+
+  /// Something in the graph or settings stops the build before it starts.
+  cantBuild,
+
+  /// The owner said no to the cost or data question.
+  refused,
+
+  /// A call failed.
+  failed,
+
+  /// The owner pressed Stop.
+  stopped,
+
+  /// An edit went over a cap; the plan up to it is kept.
+  capReached,
+
+  /// The model was still calling tools when the rounds ran out; the plan
+  /// so far is kept.
+  roundsUsed,
+}
+
+class BuildResult {
+  const BuildResult(
+    this.outcome, {
+    this.message = '',
+    this.report = '',
+    this.plan,
+    this.problems = const [],
+    this.rounds = 0,
+    this.outputTokens,
+  });
+
+  final BuildOutcome outcome;
+
+  /// One plain sentence on how the build ended (empty when it planned).
+  final String message;
+
+  /// The model's own summary of what it did.
+  final String report;
+
+  /// The edits to review; null or empty when there are none.
+  final BuildPlan? plan;
+  final List<GraphProblem> problems;
+
+  /// Calls made to the model.
+  final int rounds;
+
+  /// Tokens written over all calls; null when the server didn't say.
+  final int? outputTokens;
+}
+
+/// Runs the Builder node [builderId]: the model calls the canvas tools on a
+/// copy of the graph as `Author.builder(builderId)`, and its edits come back
+/// as a [BuildPlan]. The graph itself changes only through [applyBuildPlan],
+/// or at once when "builder.apply" is "within_caps".
+Future<BuildResult> runBuild({
+  required GraphEditor editor,
+  required String builderId,
+  required List<Connection> Function() connections,
+  required SettingsStore settings,
+  required RunApprovals approvals,
+  required Approve approve,
+  RunRequest? run,
+  ReadEnvironment? readEnvironment,
+  StopSignal? stop,
+  RetryWait wait = realRetryWait,
+  ChatCall chat = streamChat,
+  void Function(NodeRunState state)? onState,
+}) async {
+  final limits = RunLimits.of(settings);
+  final caps = BuilderLimits.of(settings);
+  void tell(NodeRunState s) => onState?.call(s);
+  BuildResult cant(List<GraphProblem> problems) => BuildResult(
+    BuildOutcome.cantBuild,
+    problems: problems,
+    message: problems.first.message,
+  );
+
+  final node = editor.graph.nodes[builderId];
+  if (node == null || node.typeId != builderNodeTypeId) {
+    return cant([
+      GraphProblem('no_node', 'There is no Builder node $builderId.'),
+    ]);
+  }
+  String setting(String key) {
+    final v = node.settings[key];
+    return v is String ? v : '';
+  }
+
+  final request = setting('request').trim();
+  final problems = <GraphProblem>[
+    if (request.isEmpty)
+      GraphProblem(
+        'empty_request',
+        'Builder $builderId has no request. Type what to build.',
+        ids: [builderId],
+      ),
+  ];
+  Connection? c;
+  final link = editor.graph.linkInto(SocketRef(builderId, 'connection'));
+  final from = link == null ? null : editor.graph.nodes[link.from.node];
+  if (from == null || from.typeId != connectionNodeTypeId) {
+    problems.add(
+      GraphProblem(
+        'missing_input',
+        'Builder $builderId needs a link into "connection".',
+        ids: [builderId, 'connection'],
+      ),
+    );
+  } else {
+    final cid = from.settings['connection'];
+    final (found, more) = checkConnectionNode(
+      from.id,
+      cid is String ? cid : '',
+      (id) => connections().where((x) => x.id == id).firstOrNull,
+      limits: limits,
+      readEnvironment: readEnvironment,
+    );
+    c = found;
+    problems.addAll(more);
+  }
+  if (problems.isNotEmpty) return cant(problems);
+  final connection = c!;
+
+  final asks = approvals.needed([connection], limits);
+  if (asks.isNotEmpty) {
+    if (!await approve(asks)) {
+      return const BuildResult(
+        BuildOutcome.refused,
+        message: 'Not built: you said no, so nothing was sent.',
+      );
+    }
+    approvals.grant(asks);
+  }
+
+  // The builder works on a copy; its edits are gathered, not applied.
+  final baseSequence = editor.sequence;
+  final base = editor.graph;
+  final copy = graphFromJson(graphToJson(base), editor.types).graph;
+  final scratch = GraphEditor(copy, editor.types, historyLimit: undoHistoryMax);
+  final author = Author.builder(builderId);
+  // Each edit step the builder makes on the copy, so an undone step drops out.
+  final steps = <List<Map<String, Object?>>>[];
+  final listening = scratch.events.listen((e) {
+    switch (e.kind) {
+      case GraphEventKind.edit:
+        steps.add(e.commands);
+      case GraphEventKind.undo:
+        steps.removeLast();
+      case GraphEventKind.redo:
+        steps.add(e.commands);
+    }
+  });
+  final tools = CanvasTools(
+    editor: () => scratch,
+    connections: connections,
+    run: caps.mayRun ? run : null,
+    readEnvironment: readEnvironment,
+  );
+  final specs = tools.specs();
+  final chatTools = [
+    for (final s in specs) ChatTool(s.name, s.description, s.inputSchema),
+  ];
+
+  final messages = <ChatMessage>[
+    ChatMessage('system', _systemText(caps, setting('instructions'))),
+    ChatMessage('user', request),
+  ];
+  var rounds = 0;
+  int? tokens = 0;
+  BuildPlan plan() => BuildPlan(
+    builderId: builderId,
+    baseSequence: baseSequence,
+    commands: [for (final step in steps) ...step],
+    lines: describePlan(base, copy, editor.types),
+  );
+  BuildResult end(BuildOutcome outcome, String message, {String report = ''}) {
+    listening.cancel();
+    final p = plan();
+    return BuildResult(
+      outcome,
+      message: message,
+      report: report,
+      plan: p.isEmpty ? null : p,
+      rounds: rounds,
+      outputTokens: tokens,
+    );
+  }
+
+  while (true) {
+    if (stop?.stopped ?? false) return end(BuildOutcome.stopped, 'Stopped.');
+    if (rounds >= caps.rounds) {
+      return end(
+        BuildOutcome.roundsUsed,
+        'The builder used all ${caps.rounds} of its rounds and was still '
+        'working. Its plan so far is kept. You can raise "builder.rounds" '
+        'in Settings.',
+      );
+    }
+    rounds++;
+    final r = await chatWithRetries(
+      connection,
+      ChatRequest(
+        messages: messages,
+        maxTokens: limits.maxOutputTokens,
+        tools: chatTools,
+      ),
+      limits,
+      readEnvironment,
+      stop,
+      wait,
+      chat,
+      tell,
+    );
+    if (!r.ok) {
+      if (r.code == 'stopped') return end(BuildOutcome.stopped, 'Stopped.');
+      return end(BuildOutcome.failed, r.message ?? 'The call failed.');
+    }
+    final out = r.outputTokens;
+    tokens = out == null || tokens == null ? null : tokens + out;
+    if (r.toolCalls.isEmpty) {
+      final cut = r.finishReason == 'length'
+          ? 'The reply stopped at the output token limit '
+                '(${limits.maxOutputTokens}). '
+          : '';
+      final p = plan();
+      if (p.isEmpty) {
+        return end(
+          BuildOutcome.nothingToDo,
+          '${cut}The builder made no changes.',
+          report: r.content,
+        );
+      }
+      final planned = end(BuildOutcome.planned, cut, report: r.content);
+      if (!caps.autoApply) return planned;
+      final applied = applyBuildPlan(editor, planned.plan!);
+      if (applied == null || !applied.applied) {
+        return BuildResult(
+          BuildOutcome.planned,
+          message:
+              '${cut}The graph changed while the builder worked, so its plan '
+              'was not applied. Look it over, or build again.',
+          report: r.content,
+          plan: planned.plan,
+          rounds: rounds,
+          outputTokens: tokens,
+        );
+      }
+      return BuildResult(
+        BuildOutcome.applied,
+        message: '${cut}Applied. Undo takes it back in one step.',
+        report: r.content,
+        plan: planned.plan,
+        rounds: rounds,
+        outputTokens: tokens,
+      );
+    }
+    messages.add(
+      ChatMessage.assistant(
+        r.content,
+        toolCalls: r.toolCalls,
+        thinking: r.thinking,
+      ),
+    );
+    for (final (i, call) in r.toolCalls.indexed) {
+      tell(
+        NodeRunState(
+          NodeRunStatus.running,
+          message: 'Round $rounds: ${call.name}',
+        ),
+      );
+      final args = _arguments(call.arguments);
+      final ToolResult result;
+      if (args == null) {
+        result = ToolResult.error(
+          'bad_arguments',
+          r.finishReason == 'length' && i == r.toolCalls.length - 1
+              ? 'The arguments were cut off by the output token limit. Make '
+                    'smaller edits, a few at a time.'
+              : 'The arguments are not a JSON object.',
+        );
+      } else {
+        final before = scratch.sequence;
+        result = await tools.call(call.name, args, author: author);
+        if (scratch.sequence != before) {
+          final over = _overCap(base, copy, caps);
+          if (over != null) {
+            scratch.undo(author: author);
+            return end(
+              BuildOutcome.capReached,
+              '$over The build stopped; its plan up to that edit is kept.',
+            );
+          }
+        }
+      }
+      messages.add(ChatMessage.tool(call.id, jsonEncode(result.toJson())));
+    }
+  }
+}
+
+/// Applies [plan] to the graph as one undo step made by its builder. Refused
+/// when the graph changed since the build started.
+EditResult? applyBuildPlan(GraphEditor editor, BuildPlan plan) {
+  if (editor.sequence != plan.baseSequence) return null;
+  return editor.apply(
+    [for (final c in plan.commands) GraphCommand.fromJson(c)],
+    author: Author.builder(plan.builderId),
+    label: 'Builder ${plan.builderId}',
+  );
+}
+
+Map<String, Object?>? _arguments(String text) {
+  if (text.trim().isEmpty) return const {};
+  try {
+    final v = jsonDecode(text);
+    return v is Map ? v.cast<String, Object?>() : null;
+  } on FormatException {
+    return null;
+  }
+}
+
+/// Null when the copy is within the caps, else which cap it broke.
+String? _overCap(Graph base, Graph copy, BuilderLimits caps) {
+  final added = [
+    for (final n in copy.nodes.values)
+      if (!base.nodes.containsKey(n.id)) n,
+  ];
+  final addedAgents = added.where((n) => agentLikeTypeIds.contains(n.typeId));
+  if (!caps.makeBuilders && added.any((n) => n.typeId == builderNodeTypeId)) {
+    return 'Builders may not add Builder nodes ("builder.make_builders" is '
+        'off).';
+  }
+  if (added.length > caps.nodesPerBuild) {
+    return 'It went over the cap of ${caps.nodesPerBuild} nodes per build '
+        '("builder.nodes_per_build").';
+  }
+  if (addedAgents.length > caps.agentNodesPerBuild) {
+    return 'It went over the cap of ${caps.agentNodesPerBuild} Agent and '
+        'Builder nodes per build ("builder.agent_nodes_per_build").';
+  }
+  final agentsNow = copy.nodes.values
+      .where((n) => agentLikeTypeIds.contains(n.typeId))
+      .length;
+  final agentsBefore = base.nodes.values
+      .where((n) => agentLikeTypeIds.contains(n.typeId))
+      .length;
+  if (agentsNow > caps.agentNodesPerGraph && agentsNow > agentsBefore) {
+    return 'It went over the cap of ${caps.agentNodesPerGraph} Agent and '
+        'Builder nodes in the graph ("builder.agent_nodes_per_graph").';
+  }
+  return null;
+}
+
+String _systemText(BuilderLimits caps, String instructions) {
+  final text = StringBuffer()
+    ..writeln(
+      'You build and change graphs in a node canvas for AI agents, only by '
+      'calling the tools. Start by reading the graph (get_graph) and the '
+      'node types (list_node_types). Your edits are gathered into a plan '
+      'that the owner looks at before anything changes, so make every '
+      'change the request needs, then stop calling tools and reply with a '
+      'short summary of what you changed.',
+    )
+    ..writeln(
+      'Use edit_graph to make several edits in one call. Connections are '
+      'listed by name and id; you never see keys, and you can\'t change '
+      'settings.',
+    )
+    ..writeln(
+      'Caps for this build: at most ${caps.nodesPerBuild} new nodes, at '
+      'most ${caps.agentNodesPerBuild} new Agent or Builder nodes, and at '
+      'most ${caps.agentNodesPerGraph} Agent or Builder nodes in the graph. '
+      'Going over a cap stops the build.',
+    );
+  if (!caps.makeBuilders) text.writeln('You may not add Builder nodes.');
+  if (instructions.trim().isNotEmpty) {
+    text
+      ..writeln()
+      ..writeln(instructions.trim());
+  }
+  return text.toString().trim();
+}
+
+/// What changes from [before] to [after], one plain line each: nodes added
+/// and removed, links made and taken away, settings and titles changed and
+/// how many nodes moved.
+List<String> describePlan(Graph before, Graph after, NodeTypeRegistry types) {
+  String name(Node n) {
+    final type = types[n.typeId]?.title ?? n.typeId;
+    final title = n.title;
+    return title == null || title.isEmpty
+        ? '$type ${n.id}'
+        : '$type ${n.id} "$title"';
+  }
+
+  String short(Object? v) {
+    final s = v is String ? '"$v"' : jsonEncode(v);
+    final one = s.replaceAll('\n', ' ');
+    return one.length > 60 ? '${one.substring(0, 57)}…' : one;
+  }
+
+  String linkText(Link l) =>
+      '${l.from.node}.${l.from.socket} → ${l.to.node}.${l.to.socket}';
+
+  final lines = <String>[];
+  for (final n in after.nodesInOrder) {
+    if (!before.nodes.containsKey(n.id)) {
+      lines.add('Add ${name(n)}');
+      for (final s in n.settings.entries) {
+        lines.add('  ${s.key}: ${short(s.value)}');
+      }
+    }
+  }
+  for (final n in before.nodesInOrder) {
+    if (!after.nodes.containsKey(n.id)) lines.add('Remove ${name(n)}');
+  }
+  final beforeLinks = {for (final l in before.links.values) linkText(l)};
+  final afterLinks = {for (final l in after.links.values) linkText(l)};
+  for (final l in after.linksInOrder) {
+    if (!beforeLinks.contains(linkText(l))) lines.add('Link ${linkText(l)}');
+  }
+  for (final l in before.linksInOrder) {
+    if (!afterLinks.contains(linkText(l))) lines.add('Unlink ${linkText(l)}');
+  }
+  var moved = 0;
+  for (final n in after.nodesInOrder) {
+    final old = before.nodes[n.id];
+    if (old == null) continue;
+    if (old.title != n.title) {
+      lines.add('Rename ${old.id} to ${short(n.title ?? '')}');
+    }
+    final keys = {...old.settings.keys, ...n.settings.keys};
+    for (final k in keys) {
+      final a = old.settings[k], b = n.settings[k];
+      if (jsonEncode(a) != jsonEncode(b)) {
+        lines.add(
+          'Set $k on ${n.id}: '
+          '${b == null ? 'default' : short(b)}',
+        );
+      }
+    }
+    if (old.position != n.position) moved++;
+  }
+  if (moved > 0) lines.add('Move $moved node${moved == 1 ? '' : 's'}');
+  return lines;
+}

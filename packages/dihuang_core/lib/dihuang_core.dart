@@ -4,6 +4,7 @@
 library;
 
 export 'src/author.dart';
+export 'src/builder.dart';
 export 'src/chat.dart';
 export 'src/clip.dart';
 export 'src/commands.dart';
