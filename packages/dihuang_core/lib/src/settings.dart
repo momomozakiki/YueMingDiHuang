@@ -492,6 +492,36 @@ const coreSettings = [
   ),
   ...canvasSettings,
   ...fileSettings,
+  ...connectionSettings,
+];
+
+/// Connections to model servers (stage 2). Read them with `ConnectionLimits`.
+const connectionSettings = [
+  SettingDef.number(
+    'connections.test_seconds',
+    group: SettingGroup.ordinary,
+    defaultValue: 10,
+    min: 1,
+    max: 120,
+    description: 'Seconds to wait for a server when testing a connection.',
+  ),
+  SettingDef.number(
+    'connections.answer_kb',
+    group: SettingGroup.ordinary,
+    defaultValue: 1024,
+    min: 16,
+    max: 16384,
+    description: 'Largest model list answer to read, in KB.',
+  ),
+  SettingDef.toggle(
+    'connections.local_any_host',
+    group: SettingGroup.safety,
+    defaultValue: false,
+    description:
+        'Let a local engine connection reach another computer. Local engines '
+        'have no password, so this is off: a local connection only talks to '
+        'this machine.',
+  ),
 ];
 
 /// Saving and the settings log (stage 1f).

@@ -29,7 +29,9 @@ tuned once measured. The stage that builds each feature implements its settings.
 | Time limit per agent call | Ordinary | 5 min | 10 s to 60 min | 3 |
 | Time limit per graph run | Ordinary | 30 min | 1 min to 24 h | 9 |
 | Retries after a failed call | Ordinary | 2 | 0 to 10 | 3 |
-| Test connection time limit | Ordinary | 10 s | 1 to 120 s | 2 |
+| Test connection time limit (`connections.test_seconds`) | Ordinary | 10 s | 1 to 120 s | 2a |
+| Largest model list answer (`connections.answer_kb`) | Ordinary | 1,024 KB | 16 KB to 16 MB | 2a |
+| Local engine on another computer (`connections.local_any_host`) | Safety | Off: a local connection only talks to this machine | On | 2a |
 | Dashboard history | Ordinary | 7 days or 1,000 runs | Any | 7 |
 | Agent nodes a builder may add in one build | Safety | 10 | 1 to 100 | 5 |
 | Nodes of any kind a builder may add in one build | Safety | 40 | 1 to 500 | 5 |
@@ -45,5 +47,7 @@ tuned once measured. The stage that builds each feature implements its settings.
 | MCP access | Safety | Read and edit, token required | Read only | 4 |
 | MCP requests per minute | Safety | 120 | 1 to 10,000 | 4 |
 
-Fixed by design, not settings: keys are never shown to agents or stored in graphs; the MCP server
+Fixed by design, not settings: keys are never shown to agents or stored in graphs or connection
+files; a key is sent only over https or to this machine; a hosted connection must use https;
+no redirect is followed; the MCP server
 listens only on this PC and always needs its token; no agent can approve its own proposed change.

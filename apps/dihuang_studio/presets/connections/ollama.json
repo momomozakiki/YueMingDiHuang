@@ -1,0 +1,11 @@
+{
+  "id": "ollama",
+  "name": "Ollama on this PC",
+  "engine": "ollama",
+  "hosted": false,
+  "base_url": "http://127.0.0.1:11434",
+  "model": "",
+  "max_label": "secret",
+  "on_exceed": "block",
+  "models": { "path": "/api/tags", "list": "models", "id": "name" }
+}
