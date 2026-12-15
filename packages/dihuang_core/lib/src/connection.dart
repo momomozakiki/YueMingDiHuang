@@ -75,6 +75,7 @@ class Connection {
     this.credentialRef,
     DataLabel? maxLabel,
     this.onExceed = OnExceed.block,
+    this.sendThinkingBack = false,
   }) : maxLabel = maxLabel ?? (hosted ? DataLabel.public : DataLabel.secret);
 
   /// Lower case letters, digits, `_` and `-`, starting with a letter.
@@ -99,6 +100,12 @@ class Connection {
   /// gets this one.
   static const defaultChatPath = '/v1/chat/completions';
 
+  /// True when the server wants the model's thinking sent back with each
+  /// earlier reply while tools are in use (`reasoning_content` on assistant
+  /// messages). One hosted service's docs say a request without it is
+  /// refused with error 400; other engines are not sent it.
+  final bool sendThinkingBack;
+
   static final idPattern = RegExp(r'^[a-z][a-z0-9_-]{0,63}$');
   static final keyNamePattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,63}$');
   static final _engine = RegExp(r'^[a-z][a-z0-9_.-]{0,63}$');
@@ -115,6 +122,7 @@ class Connection {
     'on_exceed',
     'models',
     'chat_path',
+    'send_thinking_back',
   };
 
   /// Field names that suggest someone put a key in the file.
@@ -143,6 +151,7 @@ class Connection {
     OnExceed? onExceed,
     ModelListSpec? models,
     String? chatPath,
+    bool? sendThinkingBack,
   }) => Connection(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -155,6 +164,7 @@ class Connection {
     onExceed: onExceed ?? this.onExceed,
     models: models ?? this.models,
     chatPath: chatPath ?? this.chatPath,
+    sendThinkingBack: sendThinkingBack ?? this.sendThinkingBack,
   );
 
   Map<String, Object?> toJson() => {
@@ -169,6 +179,7 @@ class Connection {
     'on_exceed': onExceed.name,
     'models': models.toJson(),
     'chat_path': chatPath,
+    if (sendThinkingBack) 'send_thinking_back': true,
   };
 
   /// Reads one connection. Returns null with the problems when it can't be
@@ -224,6 +235,14 @@ class Connection {
     final credentialRef = text('credential_ref', required: false);
     final chatPath =
         text('chat_path', required: false) ?? Connection.defaultChatPath;
+    final thinkingBack = json['send_thinking_back'] ?? false;
+    if (thinkingBack is! bool) {
+      p(
+        'bad_connection',
+        'The connection field "send_thinking_back" must be true or false.',
+        ids,
+      );
+    }
     final hosted = json['hosted'];
     if (hosted is! bool) {
       p(
@@ -290,6 +309,7 @@ class Connection {
       onExceed: onExceed,
       models: models,
       chatPath: chatPath,
+      sendThinkingBack: thinkingBack == true,
     );
     // The host rule depends on a setting that may change, so loading checks
     // the shape only; a call checks the host again.

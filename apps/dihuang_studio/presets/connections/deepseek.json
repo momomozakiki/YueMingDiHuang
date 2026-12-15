@@ -13,5 +13,6 @@
     "list": "data",
     "id": "id"
   },
-  "chat_path": "/chat/completions"
+  "chat_path": "/chat/completions",
+  "send_thinking_back": true
 }

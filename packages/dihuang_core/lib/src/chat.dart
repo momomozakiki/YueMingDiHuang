@@ -7,22 +7,93 @@ import 'model_list.dart' show ReadEnvironment;
 
 String? _platformEnvironment(String name) => Platform.environment[name];
 
-/// One message of a chat: `system`, `user` or `assistant`.
+/// One message of a chat: `system`, `user`, `assistant` or `tool`.
 class ChatMessage {
-  const ChatMessage(this.role, this.content);
+  const ChatMessage(this.role, this.content)
+    : toolCalls = const [],
+      toolCallId = null,
+      thinking = '';
+
+  /// A reply of the model, with the tools it called and its thinking.
+  const ChatMessage.assistant(
+    this.content, {
+    this.toolCalls = const [],
+    this.thinking = '',
+  }) : role = 'assistant',
+       toolCallId = null;
+
+  /// The answer to one tool call.
+  const ChatMessage.tool(String this.toolCallId, this.content)
+    : role = 'tool',
+      toolCalls = const [],
+      thinking = '';
+
   final String role;
   final String content;
+  final List<ChatToolCall> toolCalls;
+  final String? toolCallId;
 
-  Map<String, Object?> toJson() => {'role': role, 'content': content};
+  /// The model's thinking on an assistant message; sent back only to a
+  /// server that asks for it ([Connection.sendThinkingBack]).
+  final String thinking;
+
+  Map<String, Object?> toJson({bool sendThinking = false}) => {
+    'role': role,
+    'content': content,
+    if (toolCalls.isNotEmpty)
+      'tool_calls': [for (final c in toolCalls) c.toJson()],
+    'tool_call_id': ?toolCallId,
+    if (sendThinking && role == 'assistant') 'reasoning_content': thinking,
+  };
+}
+
+/// A tool the model may call: a name, what it does and a JSON schema for
+/// its arguments (`tools` in the OpenAI style).
+class ChatTool {
+  const ChatTool(this.name, this.description, this.parameters);
+  final String name, description;
+  final Map<String, Object?> parameters;
+
+  Map<String, Object?> toJson() => {
+    'type': 'function',
+    'function': {
+      'name': name,
+      'description': description,
+      'parameters': parameters,
+    },
+  };
+}
+
+/// One tool call in a reply. [arguments] is the JSON text as the model
+/// wrote it, which may not be valid JSON.
+class ChatToolCall {
+  const ChatToolCall(this.id, this.name, this.arguments);
+  final String id, name, arguments;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'type': 'function',
+    'function': {'name': name, 'arguments': arguments},
+  };
+
+  @override
+  String toString() => '$name($arguments)';
 }
 
 /// What to ask the model.
 class ChatRequest {
-  const ChatRequest({required this.messages, required this.maxTokens});
+  const ChatRequest({
+    required this.messages,
+    required this.maxTokens,
+    this.tools = const [],
+  });
   final List<ChatMessage> messages;
 
   /// The most tokens the model may write (`max_tokens`).
   final int maxTokens;
+
+  /// Tools the model may call; none sends no `tools` field.
+  final List<ChatTool> tools;
 }
 
 /// Text that arrived while the reply streams in: the new [content] and
@@ -54,6 +125,7 @@ class ChatResult {
     this.finishReason = '',
     this.inputTokens,
     this.outputTokens,
+    this.toolCalls = const [],
   }) : code = null,
        message = null,
        retryable = false;
@@ -66,10 +138,14 @@ class ChatResult {
     this.thinking = '',
   }) : finishReason = '',
        inputTokens = null,
-       outputTokens = null;
+       outputTokens = null,
+       toolCalls = const [];
 
   final String content;
   final String thinking;
+
+  /// The tools the model called, in order.
+  final List<ChatToolCall> toolCalls;
 
   /// `stop`, `length` (stopped at the output token limit), or what the
   /// server said; empty when it said nothing.
@@ -275,7 +351,11 @@ Future<ChatResult> _call(
     utf8.encode(
       jsonEncode({
         'model': c.model,
-        'messages': [for (final m in r.messages) m.toJson()],
+        'messages': [
+          for (final m in r.messages)
+            m.toJson(sendThinking: c.sendThinkingBack && r.tools.isNotEmpty),
+        ],
+        if (r.tools.isNotEmpty) 'tools': [for (final t in r.tools) t.toJson()],
         'stream': true,
         'stream_options': {'include_usage': true},
         'max_tokens': r.maxTokens,
@@ -417,6 +497,7 @@ ChatResult _wholeReply(Object? json, _StreamReader reader, String where) {
     thinking: _text(message['reasoning_content'] ?? message['reasoning']),
   );
   reader.add(piece);
+  reader.toolCalls(message['tool_calls']);
   reader.finishReason = _text(first['finish_reason']);
   reader.usage(json['usage']);
   reader.finished = true;
@@ -440,6 +521,43 @@ class _StreamReader {
   int? inputTokens, outputTokens;
   bool started = false;
   bool finished = false;
+
+  /// Tool calls by their index; their parts arrive in pieces.
+  final _calls =
+      <int, ({StringBuffer id, StringBuffer name, StringBuffer args})>{};
+
+  /// Reads `tool_calls` from a delta or a whole message: each item has an
+  /// `index` (by its place when missing), and the id, name and argument
+  /// text may come in pieces that join up.
+  void toolCalls(Object? list) {
+    if (list is! List<Object?>) return;
+    for (final (place, item) in list.indexed) {
+      if (item is! Map<String, Object?>) continue;
+      final i = item['index'] is int ? item['index'] as int : place;
+      final call = _calls.putIfAbsent(
+        i,
+        () => (id: StringBuffer(), name: StringBuffer(), args: StringBuffer()),
+      );
+      call.id.write(_text(item['id']));
+      final f = item['function'];
+      if (f is Map<String, Object?>) {
+        call.name.write(_text(f['name']));
+        final a = f['arguments'];
+        // Some servers send the arguments as an object, not as text.
+        call.args.write(a is Map || a is List ? jsonEncode(a) : _text(a));
+      }
+      started = true;
+    }
+  }
+
+  List<ChatToolCall> get calls => [
+    for (final i in (_calls.keys.toList()..sort()))
+      ChatToolCall(
+        _calls[i]!.id.isEmpty ? 'call_$i' : _calls[i]!.id.toString(),
+        _calls[i]!.name.toString(),
+        _calls[i]!.args.toString(),
+      ),
+  ];
 
   void add(ChatPiece piece) {
     if (piece.isEmpty) return;
@@ -497,6 +615,7 @@ class _StreamReader {
             thinking: _text(delta['reasoning_content'] ?? delta['reasoning']),
           ),
         );
+        toolCalls(delta['tool_calls']);
       }
       final reason = choice['finish_reason'];
       if (reason is String && reason.isNotEmpty) {
@@ -540,6 +659,7 @@ class _StreamReader {
       finishReason: finishReason,
       inputTokens: inputTokens,
       outputTokens: outputTokens,
+      toolCalls: calls,
     );
   }
 }
