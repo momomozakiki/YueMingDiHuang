@@ -32,8 +32,8 @@ a connection is its own node; a light process.
 |:-|:-|:-|
 | 0 | Repository skeleton | done |
 | 1a | Graph model in dihuang_core | done |
-| 1r | Interaction research: features from other node editors, tested | next |
-| 1b | Canvas viewport: grid, pan, zoom | queued |
+| 1r | Interaction research: features from other node editors, tested | done |
+| 1b | Canvas viewport: grid, pan, zoom | next |
 | 1c | Nodes: draw, sockets, settings widgets, select, move, delete | queued |
 | 1d | Links: drag to connect, type check, re-route, delete | queued |
 | 1e | Add-node menu, keys, copy and paste, save and load, Settings page | queued |
@@ -118,54 +118,87 @@ What changed from the plan, and why:
   decided in 1c; if it needs saving, it becomes its own field.
 - `editor.undo_steps` is the first entry in `coreSettings`; each later stage adds its own.
 
+Merged as PR #2 on 15 Dec 2026 with both CI jobs green.
+
 ### Stage 1r: Interaction research
 
 Goal: pick each canvas behaviour from what real node editors do, tested, not assumed.
 
-- [ ] For each core feature (pan, zoom, select, box select, move, link, re-route, delete link,
+- [x] For each core feature (pan, zoom, select, box select, move, link, re-route, delete link,
       add-node menu, search, drop link on empty space, copy and paste, undo, groups,
       reroute points, minimap, snap), record how ComfyUI, litegraph, React Flow (xyflow),
       Rete.js, Node-RED, Blender and n8n do it, from their public demos or docs.
-- [ ] Each behaviour that was tried by hand in a public demo is marked "tried";
+- [x] Each behaviour that was tried by hand in a public demo is marked "tried";
       one only read in docs is marked "docs".
-- [ ] One chosen behaviour per feature, with the reason, in `docs/research/feature-comparison.md`.
-- [ ] Stages 1b to 1e adjusted to the chosen behaviours.
-- [ ] Behaviours and ideas only: no code, names, icons or exact look copied from GPL sources.
+- [x] One chosen behaviour per feature, with the reason, in `docs/research/feature-comparison.md`.
+- [x] Stages 1b to 1e adjusted to the chosen behaviours.
+- [x] Behaviours and ideas only: no code, names, icons or exact look copied from GPL sources.
+
+Proof (15 Dec 2026): `docs/research/feature-comparison.md`, 17 features. Tried by hand in React
+Flow's public demos: dragging a node moves and selects it; Backspace deletes a selected node; the
+zoom, fit and minimap controls are shown. Everything else is marked docs or not found, with the
+reason it could not be tried (no public demo, or a canvas-drawn editor this browser can't drive).
+litegraph's only demo link came from a fork's page, not a search, so it was not opened; ComfyUI's
+own docs cover the same behaviours. Rete.js docs don't describe its gestures, so it is left out.
+
+What changed in later stages: link reroute points become data on the link (1d, a small core
+change); drop-on-empty opens a filtered search (1d, was 1e); click-then-click linking, Ctrl+right-drag
+cut, arrow-key nudge, Ctrl+D, Ctrl+Shift+V, groups and the minimap are added; each chosen
+behaviour gets a widget test in the stage that builds it.
 
 ### Stage 1b: Canvas viewport
 
 Goal: a grid you can move around smoothly.
 
 - [ ] Grid with minor and major lines that thin out when zoomed far out.
-- [ ] Pan by left drag on empty canvas, middle drag and Space+drag; precision-touchpad pan.
-- [ ] Zoom around the cursor, limits from settings (default 10% to 300%), reset and fit.
-- [ ] Screen-to-canvas maths in pure Dart, unit tested; gestures widget tested.
+- [ ] Pan: left drag on empty canvas, middle drag, Space+drag, touchpad two-finger scroll.
+- [ ] Zoom around the pointer with the wheel, pinch or Ctrl+wheel; + and - zoom, 0 is 100%,
+      `.` fits; 1.1 per step and 10% to 300% are settings.
+- [ ] Setting for the design-tool style: left drag selects, wheel pans, Ctrl+wheel zooms.
+- [ ] Screen-to-canvas maths in pure Dart, unit tested; every gesture above widget tested.
 
 ### Stage 1c: Nodes
 
 Goal: nodes you can place, select, move and delete.
 
-- [ ] Title bar, input sockets left, outputs right, settings widgets in the body, collapse.
-- [ ] Click, Shift+click and Ctrl+drag box select; move the selection; Delete removes it.
+- [ ] Title bar, input sockets left, outputs right, settings widgets in the body; collapse with
+      Alt+C or the title-bar arrow.
+- [ ] Click selects; Ctrl+click or Shift+click adds or removes; Ctrl+A all; Esc clears.
+- [ ] Ctrl+drag or Shift+drag on empty canvas draws a box (Shift adds); a node is picked when
+      the box touches it.
+- [ ] Drag by title or empty body moves every selected node as one undo step; arrow keys nudge
+      by a grid step (Shift: ten); a moved node comes to the front; Shift while dragging snaps.
+- [ ] Delete or Backspace removes the selection with its links.
 - [ ] Fixed layout sizes so socket positions are computed in pure Dart.
 - [ ] Only nodes on screen are built; 200 nodes measured.
-- [ ] Every action goes through core commands and can be undone; widget tests.
+- [ ] Every action goes through core commands and can be undone; widget tests for each gesture.
 
 ### Stage 1d: Links
 
 Goal: links that are easy to make and fix.
 
-- [ ] Drag from a socket with a live curved preview; sockets that can't accept dim.
-- [ ] Drop on a used input replaces its link; drag off a connected input re-routes it.
-- [ ] Select and delete a link; links coloured by socket type.
-- [ ] Widget tests for every link case.
+- [ ] Drag from output to input or input to output with a live curved preview; click one socket
+      then another also links; snaps to a fitting socket within 20 px; sockets that can't take it fade.
+- [ ] Drop on a used input replaces its link; drag a link's input end elsewhere or into space to
+      move or detach it; Ctrl+drag from an output moves all its links.
+- [ ] Drop on empty canvas opens the add-node search filtered to fitting types; the picked node
+      appears there, already linked; Esc cancels.
+- [ ] Click a link to select it, Delete removes it; a × shows at the middle of a hovered link;
+      Ctrl+right-drag across links cuts them.
+- [ ] Reroute points stored on the link (core: `Link.via`, a command to add, move and remove
+      points; file format keeps them): Alt+click on a link adds one, drag moves it.
+- [ ] Links coloured by socket type; widget tests for every link case.
 
 ### Stage 1e: Menus, keys, files, Settings
 
 Goal: a usable editor in the studio app.
 
-- [ ] Double-click search, right-click menu by category, drop link on empty space opens a filtered search.
-- [ ] Keys: undo, redo, copy, paste, select all, delete, save, open.
+- [ ] Double-click empty canvas opens search at the pointer; right-click opens a menu by category
+      with search at the top; a node library panel with a short description per node.
+- [ ] Keys: Ctrl+Z; Ctrl+Y and Ctrl+Shift+Z; Ctrl+C, Ctrl+X, Ctrl+V at the pointer; Ctrl+Shift+V
+      keeps links in; Ctrl+D; Ctrl+S, Ctrl+O. The clipboard holds graph JSON.
+- [ ] Ctrl+G puts a titled group box around the selection; dragging the box moves its nodes.
+- [ ] Minimap in a corner, on by default (setting), click and drag to move the view.
 - [ ] Save and load graph files; autosave (setting, default 30 s).
 - [ ] Settings page listing every setting with default, group, reset and change log.
 - [ ] You can build, save and reopen a small graph in the Windows app.

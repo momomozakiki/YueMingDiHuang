@@ -14,8 +14,11 @@ tuned once measured. The stage that builds each feature implements its settings.
 | Limit | Group | Default | Can be changed to | Stage |
 |:-|:-|:-|:-|:-|
 | Zoom range | Ordinary | 10% to 300% | 5% to 500% | 1b |
-| Grid spacing, snap | Ordinary | 20 px, snap off | Any spacing; snap on | 1b |
-| Left drag on empty canvas | Ordinary | Pan (Ctrl+drag selects) | Select (Space+drag pans) | 1b |
+| Zoom step per wheel notch | Ordinary | 1.1 times | 1.01 to 2.5 | 1b |
+| Grid spacing, snap | Ordinary | 20 px, snap off (Shift while dragging snaps) | Any spacing; always snap | 1b |
+| Link snap distance | Ordinary | 20 px | 0 to 60 px | 1d |
+| Minimap | Ordinary | Shown | Hidden | 1e |
+| Left drag on empty canvas | Ordinary | Pan, wheel zooms (Ctrl+drag selects) | Select, wheel pans, Ctrl+wheel zooms | 1b |
 | Undo history | Ordinary | 200 steps | 20 to 2,000 | 1a |
 | Autosave | Ordinary | 30 s after a change | Off, or 5 s to 10 min | 1e |
 | Nodes per graph before a warning | Ordinary | 500 | Any number | 1c |
