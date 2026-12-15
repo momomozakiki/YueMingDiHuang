@@ -6,6 +6,8 @@ import 'package:flutter/widgets.dart';
 import 'canvas_controller.dart';
 import 'canvas_theme.dart';
 import 'grid_painter.dart';
+import 'links_painter.dart';
+import 'node_search.dart';
 import 'node_view.dart';
 import 'nodes_painter.dart';
 
@@ -22,10 +24,20 @@ import 'nodes_painter.dart';
 /// dragging the title or empty body moves the selection (Shift snaps to the
 /// grid); the arrow in the title bar collapses it.
 ///
+/// Links: drag from a socket to a socket of the other side (either way
+/// round), or click one then the other; the loose end snaps to a fitting
+/// socket within the link snap setting, and sockets that can't take it fade.
+/// Dragging a linked input picks its link up (drop elsewhere to move it, in
+/// space to take it off); Ctrl+drag from an output moves all its links. A
+/// new link dropped in space opens the add-node search for types that fit.
+/// Click a link to pick it; the × at the middle of the link under the mouse
+/// deletes it; Ctrl+right drag across links cuts them; Alt+click on a link
+/// adds a reroute point, which can be dragged, picked and deleted.
+///
 /// Keys while the canvas has focus: + and - zoom, 0 is 100%, `.` fits;
-/// Delete or Backspace deletes the selection; arrows nudge it a grid step
-/// (Shift: ten); Ctrl+A selects all, Esc clears; Alt+C collapses;
-/// Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes.
+/// Delete or Backspace deletes what is picked; arrows nudge nodes a grid
+/// step (Shift: ten); Ctrl+A selects all, Esc clears or cancels a link;
+/// Alt+C collapses; Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes.
 class NodeCanvas extends StatefulWidget {
   const NodeCanvas({
     super.key,
@@ -48,7 +60,7 @@ class NodeCanvas extends StatefulWidget {
   State<NodeCanvas> createState() => _NodeCanvasState();
 }
 
-enum _Drag { pan, nodes, box }
+enum _Drag { pan, nodes, box, link, point, cut }
 
 class _NodeCanvasState extends State<NodeCanvas> {
   FocusNode? _ownFocus;
@@ -72,7 +84,24 @@ class _NodeCanvasState extends State<NodeCanvas> {
 
   bool _spaceDown = false;
 
+  /// A link started by a click, waiting for the click on its other end.
+  bool _armed = false;
+
+  /// The reroute point being dragged.
+  ({String link, int index})? _point;
+
+  /// The add-node search opened by a link dropped in space.
+  ({LinkDrop drop, Offset at})? _search;
+
   CanvasController get _c => widget.controller;
+  double get _zoom => _c.viewport.zoom;
+
+  /// Grab distances in screen pixels, turned into canvas units.
+  double get _socketGrab => 10 / _zoom;
+  double get _linkSnap =>
+      (_c.prefs.linkSnap < 10 ? 10 : _c.prefs.linkSnap) / _zoom;
+  double get _linkGrab => 6 / _zoom;
+  double get _pointGrab => 8 / _zoom;
 
   @override
   void initState() {
@@ -120,9 +149,34 @@ class _NodeCanvasState extends State<NodeCanvas> {
       }
     }
     if (_pointer != null) return;
+    if (_search != null) {
+      // A click outside the search closes it.
+      _closeSearch();
+      return;
+    }
     final middle = e.buttons & kMiddleMouseButton != 0;
     final left = e.buttons & kPrimaryButton != 0;
+    final right = e.buttons & kSecondaryButton != 0;
+    if (_armed) {
+      _armed = false;
+      if (left) {
+        _c.dragLinkTo(_canvasAt(e.localPosition), _linkSnap);
+        if (_c.linkDrag?.target != null) {
+          _dropLink();
+          return;
+        }
+      }
+      _c.cancelLink();
+      return;
+    }
+    if (right && _ctrl) {
+      _focus.requestFocus();
+      _c.startCut(_canvasAt(e.localPosition));
+      _start(e, _Drag.cut);
+      return;
+    }
     if (!left && !middle) return;
+    if (left && !_spaceDown && _linkPart(e)) return;
     final at = _canvasAt(e.localPosition);
     final hit = middle || _spaceDown ? null : nodeAt(at, _c.layouts, _c.order);
     final part = hit == null ? null : _c.layouts[hit]!.partAt(at);
@@ -153,6 +207,22 @@ class _NodeCanvasState extends State<NodeCanvas> {
       return;
     }
 
+    final link = left && !_spaceDown && !middle
+        ? _c.linkNear(at, _linkGrab)
+        : null;
+    if (link != null) {
+      if (HardwareKeyboard.instance.isAltPressed) {
+        final index = _c.addPoint(link, at);
+        if (index != null) {
+          _point = (link: link, index: index);
+          _start(e, _Drag.point);
+        }
+      } else {
+        _c.selectLink(link);
+      }
+      return;
+    }
+
     final boxes =
         left &&
         !middle &&
@@ -166,6 +236,88 @@ class _NodeCanvasState extends State<NodeCanvas> {
     } else {
       _start(e, _Drag.pan);
     }
+  }
+
+  /// Sockets, the × of the link under the mouse and reroute points take a
+  /// left press before nodes do. Returns whether one took it.
+  bool _linkPart(PointerDownEvent e) {
+    final editor = _c.editor;
+    if (editor == null) return false;
+    final at = _canvasAt(e.localPosition);
+    final hover = _c.hoverLink;
+    final hoverLink = hover == null ? null : editor.graph.links[hover];
+    if (hoverLink != null) {
+      final mid = shownLinkPath(_c, hoverLink)?.middle;
+      if (mid != null) {
+        final m = _c.viewport.toScreen(mid);
+        if ((Offset(m.x, m.y) - e.localPosition).distance <=
+            LinkOverlayPainter.crossRadius + 2) {
+          _c.hoverLink = null;
+          _c.removeLink(hoverLink.id);
+          return true;
+        }
+      }
+    }
+    final socket = _c.socketNear(at, _socketGrab);
+    if (socket != null) {
+      _focus.requestFocus();
+      final g = editor.graph;
+      final into = socket.isInput ? g.linkInto(socket.ref) : null;
+      final out = !socket.isInput && _ctrl
+          ? [
+              for (final l in g.linksInOrder)
+                if (l.from == socket.ref) l.id,
+            ]
+          : const <String>[];
+      if (into != null) {
+        _c.startMove([into.id], keepOutputs: true, pointer: at);
+      } else if (out.isNotEmpty) {
+        _c.startMove(out, keepOutputs: false, pointer: at);
+      } else {
+        _c.startLink(socket, at);
+      }
+      _c.hoverLink = null;
+      _start(e, _Drag.link);
+      return true;
+    }
+    final point = _c.pointNear(at, _pointGrab);
+    if (point != null) {
+      _focus.requestFocus();
+      _c.selectPoint(point.link, point.index);
+      _point = point;
+      _start(e, _Drag.point);
+      return true;
+    }
+    return false;
+  }
+
+  void _dropLink() {
+    final drop = _c.endLink();
+    if (drop == null) return;
+    final s = _c.viewport.toScreen(drop.at);
+    setState(() => _search = (drop: drop, at: Offset(s.x, s.y)));
+  }
+
+  void _closeSearch() {
+    setState(() => _search = null);
+    _focus.requestFocus();
+  }
+
+  void _pickSearch(SearchEntry entry) {
+    final drop = _search?.drop;
+    if (drop != null) _c.addLinked(drop, entry.type, entry.socket!);
+    _closeSearch();
+  }
+
+  void _hover(PointerHoverEvent e) {
+    final at = _canvasAt(e.localPosition);
+    if (_armed) {
+      _c.dragLinkTo(at, _linkSnap);
+      return;
+    }
+    if (_pointer != null || _c.editor == null) return;
+    final overNode = nodeAt(at, _c.layouts, _c.order) != null;
+    _c.hoverLink = overNode ? null : _c.linkNear(at, _linkGrab);
   }
 
   void _start(PointerDownEvent e, _Drag drag) => setState(() {
@@ -203,6 +355,13 @@ class _NodeCanvasState extends State<NodeCanvas> {
         final box = CanvasRect.corners(_boxStart!, _canvasAt(e.localPosition));
         _c.selectionBox = box;
         _c.select({..._boxBase, ...nodesTouching(box, _c.layouts)});
+      case _Drag.link:
+        _c.dragLinkTo(_canvasAt(e.localPosition), _linkSnap);
+      case _Drag.point:
+        final p = _point!;
+        _c.dragPoint(p.link, p.index, _canvasAt(e.localPosition), snap: _shift);
+      case _Drag.cut:
+        _c.cutTo(_canvasAt(e.localPosition));
     }
   }
 
@@ -217,6 +376,20 @@ class _NodeCanvasState extends State<NodeCanvas> {
         _c.endDrag();
       case _Drag.box:
         _c.selectionBox = null;
+      case _Drag.link:
+        if (!_moved && e is PointerUpEvent) {
+          // A click on a socket: the link waits for a click on its other end.
+          _armed = true;
+        } else if (e is PointerUpEvent) {
+          _dropLink();
+        } else {
+          _c.cancelLink();
+        }
+      case _Drag.point:
+        _c.endPoint();
+        _point = null;
+      case _Drag.cut:
+        _c.endCut();
     }
     setState(() {
       _pointer = null;
@@ -231,6 +404,11 @@ class _NodeCanvasState extends State<NodeCanvas> {
       _c.endDrag();
     }
     _c.selectionBox = null;
+    _c.cancelLink();
+    _c.cancelPoint();
+    if (_drag == _Drag.cut) _c.endCut();
+    _armed = false;
+    _point = null;
     setState(() {
       _pointer = null;
       _drag = null;
@@ -339,7 +517,12 @@ class _NodeCanvasState extends State<NodeCanvas> {
         k == LogicalKeyboardKey.backspace) {
       _c.deleteSelection();
     } else if (k == LogicalKeyboardKey.escape) {
-      _c.clearSelection();
+      if (_c.linkDrag != null) {
+        _armed = false;
+        _c.cancelLink();
+      } else {
+        _c.clearSelection();
+      }
     } else {
       return KeyEventResult.ignored;
     }
@@ -436,6 +619,7 @@ class _NodeCanvasState extends State<NodeCanvas> {
           final box = _c.selectionBox;
           return MouseRegion(
             cursor: cursor,
+            onExit: (_) => _c.hoverLink = null,
             child: Stack(
               fit: StackFit.expand,
               children: [
@@ -446,6 +630,7 @@ class _NodeCanvasState extends State<NodeCanvas> {
                   onPointerUp: _up,
                   onPointerCancel: _up,
                   onPointerSignal: _signal,
+                  onPointerHover: _hover,
                   onPointerPanZoomStart: _padStart,
                   onPointerPanZoomUpdate: _padUpdate,
                   child: Stack(
@@ -460,6 +645,14 @@ class _NodeCanvasState extends State<NodeCanvas> {
                           theme: widget.theme,
                         ),
                       ),
+                      if (_c.editor != null)
+                        CustomPaint(
+                          key: const ValueKey('dihuang-links'),
+                          painter: LinksPainter(
+                            controller: _c,
+                            theme: widget.theme,
+                          ),
+                        ),
                       if (_simple && _c.editor != null)
                         CustomPaint(
                           key: const ValueKey('dihuang-nodes-simple'),
@@ -477,10 +670,21 @@ class _NodeCanvasState extends State<NodeCanvas> {
                         )
                       else
                         ..._nodes(size.maxWidth, size.maxHeight),
+                      if (_c.editor != null)
+                        IgnorePointer(
+                          child: CustomPaint(
+                            key: const ValueKey('dihuang-link-overlay'),
+                            painter: LinkOverlayPainter(
+                              controller: _c,
+                              theme: widget.theme,
+                            ),
+                          ),
+                        ),
                       if (box != null) _boxView(box),
                     ],
                   ),
                 ),
+                if (_search != null) _searchView(size.maxWidth, size.maxHeight),
                 if (count > _c.prefs.nodesWarning)
                   Positioned(
                     left: 12,
@@ -500,6 +704,33 @@ class _NodeCanvasState extends State<NodeCanvas> {
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _searchView(double width, double height) {
+    final s = _search!;
+    final editor = _c.editor!;
+    final entries = [
+      for (final f in typesThatFit(editor.graph, editor.types, s.drop.from))
+        SearchEntry(f.type, socket: f.socket),
+    ];
+    final left = s.at.dx.clamp(
+      0.0,
+      (width - NodeSearch.width).clamp(0.0, width),
+    );
+    final top = s.at.dy.clamp(0.0, (height - 300).clamp(0.0, height));
+    return Positioned(
+      left: left,
+      top: top,
+      child: NodeSearch(
+        entries: entries,
+        theme: widget.theme,
+        title: s.drop.from.isInput
+            ? 'Add a node that feeds this input'
+            : 'Add a node that takes this output',
+        onPick: _pickSearch,
+        onClose: _closeSearch,
       ),
     );
   }

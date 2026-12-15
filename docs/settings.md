@@ -18,7 +18,7 @@ tuned once measured. The stage that builds each feature implements its settings.
 | Grid spacing (`canvas.grid_spacing`) | Ordinary | 20 | 4 to 200 | 1b |
 | Snap to grid (`canvas.snap_always`) | Ordinary | Off (Shift while dragging snaps) | Always snap | 1c |
 | Full node drawing from zoom (`canvas.detail_zoom`) | Ordinary | 50% (plain boxes below) | 0% (always full) to 100% | 1c |
-| Link snap distance | Ordinary | 20 px | 0 to 60 px | 1d |
+| Link snap distance (`canvas.link_snap`) | Ordinary | 20 px | 0 to 60 px | 1d |
 | Minimap | Ordinary | Shown | Hidden | 1e |
 | Left drag on empty canvas (`canvas.drag_style`) | Ordinary | Pan, wheel zooms (Ctrl+drag selects) | Select, wheel pans, Ctrl+wheel zooms | 1b |
 | Undo history (`editor.undo_steps`) | Ordinary | 200 steps | 20 to 2,000 | 1a |

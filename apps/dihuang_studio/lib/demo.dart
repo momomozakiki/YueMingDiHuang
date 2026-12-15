@@ -54,14 +54,16 @@ NodeTypeRegistry demoTypes() => NodeTypeRegistry()
     ),
   );
 
-/// A small starter graph: two sources and a Show node, laid out left to
-/// right. Links arrive in stage 1d.
+/// A small starter graph: two sources linked into a Show node, laid out
+/// left to right.
 GraphEditor demoEditor() {
   final editor = GraphEditor(Graph(), demoTypes());
   editor.apply([
-    const AddNode('demo.text', CanvasPoint(80, 80)),
-    const AddNode('demo.number', CanvasPoint(80, 280)),
-    const AddNode('demo.show', CanvasPoint(420, 160)),
+    const AddNode('demo.text', CanvasPoint(80, 80)), // n1
+    const AddNode('demo.number', CanvasPoint(80, 280)), // n2
+    const AddNode('demo.show', CanvasPoint(420, 160)), // n3
+    const AddLink(SocketRef('n1', 'text'), SocketRef('n3', 'text')),
+    const AddLink(SocketRef('n2', 'value'), SocketRef('n3', 'number')),
   ], label: 'Starter graph');
   return editor;
 }
