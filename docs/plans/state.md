@@ -34,8 +34,8 @@ a connection is its own node; a light process.
 | 1a | Graph model in dihuang_core | done |
 | 1r | Interaction research: features from other node editors, tested | done |
 | 1b | Canvas viewport: grid, pan, zoom | done |
-| 1c | Nodes: draw, sockets, settings widgets, select, move, delete | next |
-| 1d | Links: drag to connect, type check, re-route, delete | queued |
+| 1c | Nodes: draw, sockets, settings widgets, select, move, delete | done |
+| 1d | Links: drag to connect, type check, re-route, delete | next |
 | 1e | Add-node menu, keys, copy and paste, save and load, Settings page | queued |
 | 2 | Connections: DeepSeek, Ollama, SGLang | queued |
 | 3 | One agent that runs | queued |
@@ -191,17 +191,52 @@ Plan changes from 1b:
 
 Goal: nodes you can place, select, move and delete.
 
-- [ ] Title bar, input sockets left, outputs right, settings widgets in the body; collapse with
+- [x] Title bar, input sockets left, outputs right, settings widgets in the body; collapse with
       Alt+C or the title-bar arrow.
-- [ ] Click selects; Ctrl+click or Shift+click adds or removes; Ctrl+A all; Esc clears.
-- [ ] Ctrl+drag or Shift+drag on empty canvas draws a box (Shift adds); a node is picked when
+- [x] Click selects; Ctrl+click or Shift+click adds or removes; Ctrl+A all; Esc clears.
+- [x] Ctrl+drag or Shift+drag on empty canvas draws a box (Shift adds); a node is picked when
       the box touches it.
-- [ ] Drag by title or empty body moves every selected node as one undo step; arrow keys nudge
+- [x] Drag by title or empty body moves every selected node as one undo step; arrow keys nudge
       by a grid step (Shift: ten); a moved node comes to the front; Shift while dragging snaps.
-- [ ] Delete or Backspace removes the selection with its links.
-- [ ] Fixed layout sizes so socket positions are computed in pure Dart.
-- [ ] Only nodes on screen are built; 200 nodes measured.
-- [ ] Every action goes through core commands and can be undone; widget tests for each gesture.
+- [x] Delete or Backspace removes the selection with its links.
+- [x] Fixed layout sizes so socket positions are computed in pure Dart.
+- [x] Only nodes on screen are built; 200 nodes measured.
+- [x] Every action goes through core commands and can be undone; widget tests for each gesture.
+
+Proof:
+
+- Layout: `NodeMetrics`, `NodeLayout`, `layoutGraph`, `nodeAt`, `nodesTouching`, `snapToGrid`
+  in `packages/dihuang_core/lib/src/node_layout.dart`; 11 tests in `test/node_layout_test.dart`
+  (sizes, multiline rows, socket centres, collapsed size and sockets, unknown type, which part a
+  point is on, topmost wins, box touching, bounds, snapping, the new settings).
+- Widget: `NodeView`, `NodesPainter` and the rewritten `CanvasController` and `NodeCanvas`;
+  36 widget tests in `test/node_gestures_test.dart`: drawing and the socket dot on the spot the
+  core computes; click, replace, Ctrl and Shift add and remove, empty click, Esc, Ctrl+A, the
+  Ctrl box live and cleared, the Shift box adding, the select-style box; title and body drag with
+  undo, node following the pointer before drop, many nodes as one undo step, bring to front,
+  Shift snap, always-snap, half distance at 200%, touch drag; arrow nudge and Shift ten with
+  undo; Delete with links and undo, Backspace; Alt+C and the arrow; Ctrl+Z, Ctrl+Y,
+  Ctrl+Shift+Z; number arrows clamp and undo, choice, toggle, typing in a text field, Backspace
+  in a field not deleting the node, click away to send, a typed number clamped; culling and the
+  200-node measure; plain boxes below 50% and at detail zoom 0 never; dragging a setting row when
+  zoomed out moves the node; the node warning; fit.
+- Measured (debug test run, so a release build is faster): 200 nodes, 12 built at 100%; panning
+  with all 200 on screen as plain boxes about 4 ms a frame; the heaviest full view (42 number
+  nodes at 51%) about 20 ms a frame. 1,000 nodes as boxes measured 3 to 5 ms a frame.
+- Studio app opens on a demo graph (Text, Number, Show); its test moves a node.
+
+Plan changes from 1c:
+
+- With 200 full nodes on screen, panning took 330 to 730 ms a frame. Below `canvas.detail_zoom`
+  (default 50%) nodes are drawn as plain boxes in one picture, as litegraph does when zoomed out;
+  0 keeps full nodes always. Dragging still works on boxes; settings can't be edited until zoomed
+  in.
+- Text fields are plain text until clicked, so a node costs little to show.
+- Keys go to the canvas only while it has focus, so typing in a field never deletes a node.
+- Selection and drawing order are view state, not saved in the file. Ctrl+Z, Ctrl+Y and
+  Ctrl+Shift+Z came early, in 1c; 1e keeps the rest of the keys.
+- A touch drag on a node moves it; on empty canvas it pans; two fingers pinch.
+- New settings: `canvas.snap_always`, `canvas.nodes_warning` (500), `canvas.detail_zoom` (50%).
 
 ### Stage 1d: Links
 

@@ -8,3 +8,5 @@ export 'src/canvas_controller.dart';
 export 'src/canvas_theme.dart';
 export 'src/grid_painter.dart';
 export 'src/node_canvas.dart';
+export 'src/node_view.dart';
+export 'src/nodes_painter.dart';

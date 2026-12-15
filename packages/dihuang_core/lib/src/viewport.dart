@@ -23,7 +23,27 @@ class CanvasRect {
     return box;
   }
 
+  /// The rectangle with corners [a] and [b], in any order.
+  factory CanvasRect.corners(CanvasPoint a, CanvasPoint b) => CanvasRect(
+    math.min(a.x, b.x),
+    math.min(a.y, b.y),
+    math.max(a.x, b.x),
+    math.max(a.y, b.y),
+  );
+
   final double left, top, right, bottom;
+
+  /// Edges included.
+  bool contains(CanvasPoint p) =>
+      p.x >= left && p.x <= right && p.y >= top && p.y <= bottom;
+
+  /// True when the two share any point, edges included.
+  bool overlaps(CanvasRect o) =>
+      left <= o.right && o.left <= right && top <= o.bottom && o.top <= bottom;
+
+  CanvasRect inflate(double by) =>
+      CanvasRect(left - by, top - by, right + by, bottom + by);
+
   double get width => right - left;
   double get height => bottom - top;
   CanvasPoint get center => CanvasPoint((left + right) / 2, (top + bottom) / 2);
@@ -210,6 +230,9 @@ class CanvasPrefs {
     this.zoomStep = 1.1,
     this.gridSpacing = 20,
     this.dragStyle = DragStyle.pan,
+    this.snapAlways = false,
+    this.nodesWarning = 500,
+    this.detailZoom = 0.5,
   });
 
   /// Reads the `canvas.*` settings from [store] (see `canvasSettings`).
@@ -224,11 +247,23 @@ class CanvasPrefs {
       dragStyle: DragStyle.values.byName(
         store.value('canvas.drag_style') as String,
       ),
+      snapAlways: store.value('canvas.snap_always') as bool,
+      nodesWarning: store.value('canvas.nodes_warning') as int,
+      detailZoom: (store.value('canvas.detail_zoom') as num) / 100,
     );
   }
 
   final double zoomMin, zoomMax, zoomStep, gridSpacing;
   final DragStyle dragStyle;
+
+  /// Moved nodes always land on the grid (else only with Shift held).
+  final bool snapAlways;
+
+  /// Above this many nodes the canvas shows a note that it may slow down.
+  final int nodesWarning;
+
+  /// Below this zoom nodes are drawn as plain boxes (no text or controls).
+  final double detailZoom;
 
   @override
   bool operator ==(Object other) =>
@@ -237,9 +272,19 @@ class CanvasPrefs {
       other.zoomMax == zoomMax &&
       other.zoomStep == zoomStep &&
       other.gridSpacing == gridSpacing &&
-      other.dragStyle == dragStyle;
+      other.dragStyle == dragStyle &&
+      other.snapAlways == snapAlways &&
+      other.nodesWarning == nodesWarning &&
+      other.detailZoom == detailZoom;
 
   @override
-  int get hashCode =>
-      Object.hash(zoomMin, zoomMax, zoomStep, gridSpacing, dragStyle);
+  int get hashCode => Object.hash(
+    zoomMin,
+    zoomMax,
+    zoomStep,
+    gridSpacing,
+    dragStyle,
+    snapAlways,
+    nodesWarning,
+  );
 }
