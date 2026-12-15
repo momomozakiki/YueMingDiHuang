@@ -8,8 +8,9 @@ them together. Later, agents can build agents on the canvas themselves through M
 
 ## Status
 
-Early work. Stage 0 (repository skeleton) is done; see [docs/plans/state.md](docs/plans/state.md)
-for each stage's goal and proof.
+Stage 1 (the canvas) is done: you can build a graph of nodes and links in the studio app, save it,
+open it again and change every setting on the Settings page. Connections and agents come next. See
+[docs/plans/state.md](docs/plans/state.md) for each stage's goal and proof.
 
 ## Layout
 

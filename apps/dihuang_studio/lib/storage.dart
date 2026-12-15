@@ -1,0 +1,142 @@
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
+
+/// Where the studio keeps its own files (settings and the recovery copy)
+/// and how it reads and writes graph files. The app uses [DiskStorage];
+/// tests use [MemoryStorage].
+abstract class StudioStorage {
+  Future<String?> readSettings();
+  Future<void> writeSettings(String text);
+  Future<String?> readRecovery();
+  Future<void> writeRecovery(String text);
+  Future<void> deleteRecovery();
+  Future<String> readFile(String path);
+  Future<void> writeFile(String path, String text);
+}
+
+/// Asks the user which file to open or where to save.
+abstract class FilePicker {
+  Future<String?> pickOpen();
+  Future<String?> pickSave(String suggestedName);
+}
+
+/// Files on this computer. The studio's own files go in
+/// `%LOCALAPPDATA%\YueMingDiHuang` on Windows, else `~/.yueming_dihuang`.
+class DiskStorage implements StudioStorage {
+  DiskStorage([Directory? folder]) : folder = folder ?? defaultFolder();
+
+  final Directory folder;
+
+  static Directory defaultFolder() {
+    final env = Platform.environment;
+    final local = env['LOCALAPPDATA'];
+    if (Platform.isWindows && local != null && local.isNotEmpty) {
+      return Directory('$local${Platform.pathSeparator}YueMingDiHuang');
+    }
+    final home = env['HOME'] ?? env['USERPROFILE'] ?? Directory.current.path;
+    return Directory('$home${Platform.pathSeparator}.yueming_dihuang');
+  }
+
+  File _own(String name) =>
+      File('${folder.path}${Platform.pathSeparator}$name');
+
+  Future<String?> _read(File f) async =>
+      await f.exists() ? await f.readAsString() : null;
+
+  /// Writes next to the file first, then swaps it in, so a crash while
+  /// writing never leaves half a file.
+  Future<void> _write(File f, String text) async {
+    await f.parent.create(recursive: true);
+    final temp = File('${f.path}.writing');
+    await temp.writeAsString(text, flush: true);
+    await temp.rename(f.path);
+  }
+
+  @override
+  Future<String?> readSettings() => _read(_own('settings.json'));
+  @override
+  Future<void> writeSettings(String text) =>
+      _write(_own('settings.json'), text);
+  @override
+  Future<String?> readRecovery() => _read(_own('recovery.json'));
+  @override
+  Future<void> writeRecovery(String text) =>
+      _write(_own('recovery.json'), text);
+  @override
+  Future<void> deleteRecovery() async {
+    final f = _own('recovery.json');
+    if (await f.exists()) await f.delete();
+  }
+
+  @override
+  Future<String> readFile(String path) => File(path).readAsString();
+  @override
+  Future<void> writeFile(String path, String text) => _write(File(path), text);
+}
+
+/// The system's open and save dialogs.
+class SystemFilePicker implements FilePicker {
+  const SystemFilePicker();
+
+  static const _graphs = XTypeGroup(
+    label: 'YueMingDiHuang graphs',
+    extensions: ['json'],
+  );
+
+  @override
+  Future<String?> pickOpen() async =>
+      (await openFile(acceptedTypeGroups: const [_graphs]))?.path;
+
+  @override
+  Future<String?> pickSave(String suggestedName) async {
+    final at = await getSaveLocation(
+      suggestedName: suggestedName,
+      acceptedTypeGroups: const [_graphs],
+    );
+    if (at == null) return null;
+    final p = at.path;
+    return p.toLowerCase().endsWith('.json') ? p : '$p.json';
+  }
+}
+
+/// Everything in memory, for tests.
+class MemoryStorage implements StudioStorage {
+  String? settings, recovery;
+  final files = <String, String>{};
+  int recoveryWrites = 0;
+
+  @override
+  Future<String?> readSettings() async => settings;
+  @override
+  Future<void> writeSettings(String text) async => settings = text;
+  @override
+  Future<String?> readRecovery() async => recovery;
+  @override
+  Future<void> writeRecovery(String text) async {
+    recovery = text;
+    recoveryWrites++;
+  }
+
+  @override
+  Future<void> deleteRecovery() async => recovery = null;
+  @override
+  Future<String> readFile(String path) async =>
+      files[path] ?? (throw FileSystemException('No such file', path));
+  @override
+  Future<void> writeFile(String path, String text) async => files[path] = text;
+}
+
+/// Answers the dialogs with set paths, for tests.
+class FakeFilePicker implements FilePicker {
+  String? open, save;
+  String? lastSuggested;
+
+  @override
+  Future<String?> pickOpen() async => open;
+  @override
+  Future<String?> pickSave(String suggestedName) async {
+    lastSuggested = suggestedName;
+    return save;
+  }
+}
