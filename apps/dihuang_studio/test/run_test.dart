@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'menu.dart';
+
 /// Runs in the studio, with a fake chat call: nothing leaves the test.
 
 const _list = ModelListSpec(path: '/v1/models', list: 'data', id: 'id');
@@ -312,7 +314,7 @@ void main() {
     final s = await studio(tester, library: [localEngine]);
     await tapKey(tester, 'studio-run');
     expect(s.canvas.runStates, isNotEmpty);
-    await tapKey(tester, 'studio-new');
+    await tapMenu(tester, 'studio-new');
     expect(s.running, isFalse);
     expect(s.canvas.runStates, isEmpty);
     expect(find.byKey(const ValueKey('dihuang-run-status')), findsNothing);
@@ -325,7 +327,14 @@ void main() {
     tester,
   ) async {
     await studio(tester);
-    await tapKey(tester, 'studio-settings');
+    await tapMenu(tester, 'studio-settings');
+    await tapKey(tester, 'settings-nav-runs');
+    expect(
+      tester
+          .widget<Text>(find.byKey(const ValueKey('settings-section-title')))
+          .data,
+      'Runs',
+    );
     for (final key in [
       'runs.call_seconds',
       'runs.retries',
@@ -333,20 +342,17 @@ void main() {
       'runs.cost_ask',
       'runs.data_ask',
     ]) {
-      // Drag by the labels: a drag over a number box moves its text, not
-      // the page.
-      for (var i = 0; i < 60; i++) {
-        if (find.byKey(ValueKey('setting-$key')).evaluate().isNotEmpty) break;
-        await tester.dragFrom(const Offset(60, 500), const Offset(0, -200));
-        await tester.pump(const Duration(milliseconds: 50));
-      }
-      await tester.ensureVisible(find.byKey(ValueKey('setting-$key')));
-      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(ValueKey('setting-$key')),
+        100,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const ValueKey('settings-list')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
       expect(find.byKey(ValueKey('setting-$key')), findsOneWidget);
-      if (key == 'runs.call_seconds') {
-        // The heading sits just above the first of them.
-        expect(find.text('Runs', skipOffstage: false), findsOneWidget);
-      }
     }
   });
 }

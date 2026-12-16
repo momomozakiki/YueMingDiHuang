@@ -12,6 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' show MaterialApp;
 import 'package:yueming_dihuang/yueming_dihuang.dart';
 
+import 'menu.dart';
+
 late MemoryStorage disk;
 late FakeFilePicker picker;
 
@@ -108,11 +110,11 @@ void main() {
       final s = await studio(tester);
       addNode(s);
       await tester.pump();
-      await tapKey(tester, 'studio-save');
+      await tapMenu(tester, 'studio-save');
       expect(disk.files, isEmpty);
       expect(title(tester), 'Untitled • not saved');
       picker.save = '/g/a.json';
-      await tapKey(tester, 'studio-save');
+      await tapMenu(tester, 'studio-save');
       picker.save = '/g/b.json';
       await ctrl(tester, LogicalKeyboardKey.keyS, shift: true);
       expect(picker.lastSuggested, 'a.json');
@@ -141,18 +143,18 @@ void main() {
       addNode(s);
       await tester.pump();
 
-      await tapKey(tester, 'studio-open');
+      await tapMenu(tester, 'studio-open');
       expect(find.text('Save changes to Untitled?'), findsOneWidget);
       await tapKey(tester, 'ask-cancel');
       expect(s.doc.editor.graph.nodes, hasLength(5));
 
-      await tapKey(tester, 'studio-open');
+      await tapMenu(tester, 'studio-open');
       await tapKey(tester, 'ask-drop');
       expect(title(tester), 'one.json');
 
       s.doc.editor.applyOne(const AddNode('demo.show', CanvasPoint(0, 300)));
       await tester.pump();
-      await tapKey(tester, 'studio-new');
+      await tapMenu(tester, 'studio-new');
       await tapKey(tester, 'ask-save');
       expect(
         graphFromText(disk.files['/g/one.json']!, s.types).graph.nodes,
@@ -170,7 +172,7 @@ void main() {
       final s = await studio(tester);
       disk.files['/g/bad.json'] = '{"hello": 1}';
       picker.open = '/g/bad.json';
-      await tapKey(tester, 'studio-open');
+      await tapMenu(tester, 'studio-open');
       expect(find.text('Couldn\'t open bad.json'), findsOneWidget);
       expect(find.textContaining('not a'), findsOneWidget);
       expect(s.doc.editor.graph.nodes, hasLength(4));
@@ -188,7 +190,7 @@ void main() {
       ];
       disk.files['/g/odd.json'] = jsonEncode(json);
       picker.open = '/g/odd.json';
-      await tapKey(tester, 'studio-open');
+      await tapMenu(tester, 'studio-open');
       expect(find.text('Opened with 1 problem'), findsOneWidget);
       expect(s.doc.editor.graph.nodes, hasLength(1));
       expect(s.doc.editor.graph.links, isEmpty);
@@ -296,28 +298,31 @@ void main() {
       expect(s.settings.log, hasLength(1));
     });
 
-    testWidgets('the page lists every setting; a typed value applies, is '
-        'saved and logged; a value out of limits is refused; Reset', (
-      tester,
-    ) async {
+    testWidgets('every setting is in one side-menu section; a typed value '
+        'applies, is saved and logged; a value out of limits is refused; '
+        'Reset', (tester) async {
       final s = await studio(tester);
-      await tapKey(tester, 'studio-settings');
+      await tapMenu(tester, 'studio-settings');
       for (final d in coreSettings) {
+        final section = sectionFor(d.key);
+        expect(
+          find.byKey(ValueKey('settings-nav-${section.id}')),
+          findsOneWidget,
+          reason: d.key,
+        );
+        await tapKey(tester, 'settings-nav-${section.id}');
         await tester.scrollUntilVisible(
           find.byKey(ValueKey('setting-${d.key}')),
           100,
           scrollable: settingsList,
         );
       }
-      await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('setting-canvas.grid_spacing')),
-        -100,
-        scrollable: settingsList,
-      );
+      await tapKey(tester, 'settings-nav-canvas');
       final field = find.descendant(
         of: find.byKey(const ValueKey('value-canvas.grid_spacing')),
         matching: find.byType(EditableText),
       );
+      await tester.scrollUntilVisible(field, 100, scrollable: settingsList);
       await tester.enterText(field, '30');
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
@@ -334,28 +339,17 @@ void main() {
         findsOneWidget,
       );
       expect(s.settings.value('canvas.grid_spacing'), 30);
-      await tester.scrollUntilVisible(
-        find.text('Grid spacing: 20 to 30'),
-        200,
-        scrollable: settingsList,
-      );
 
-      await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('reset-canvas.grid_spacing')),
-        -200,
-        scrollable: settingsList,
-      );
       await tester.ensureVisible(
         find.byKey(const ValueKey('reset-canvas.grid_spacing')),
       );
       await tester.pumpAndSettle();
       await tapKey(tester, 'reset-canvas.grid_spacing');
       expect(s.settings.value('canvas.grid_spacing'), 20);
-      await tester.scrollUntilVisible(
-        find.text('Grid spacing: reset to 20'),
-        200,
-        scrollable: settingsList,
-      );
+
+      await tapKey(tester, 'settings-nav-log');
+      expect(find.text('Grid spacing: 20 to 30'), findsOneWidget);
+      expect(find.text('Grid spacing: reset to 20'), findsOneWidget);
     });
 
     testWidgets('turning the minimap off hides it on the canvas', (
@@ -363,7 +357,8 @@ void main() {
     ) async {
       final s = await studio(tester);
       expect(find.byKey(const ValueKey('dihuang-minimap')), findsOneWidget);
-      await tapKey(tester, 'studio-settings');
+      await tapMenu(tester, 'studio-settings');
+      await tapKey(tester, 'settings-nav-canvas');
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('value-canvas.minimap')),
         100,
@@ -399,8 +394,17 @@ void main() {
       await tester.pumpWidget(
         MaterialAppForTest(child: SettingsPage(store: store)),
       );
-      expect(find.text('Waiting for you'), findsOneWidget);
-      expect(find.text('Safety'), findsOneWidget);
+      // Open approvals come first, whatever section was shown last.
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('settings-section-title')))
+            .data,
+        'Approvals',
+      );
+      expect(
+        find.byKey(const ValueKey('settings-nav-waiting')),
+        findsOneWidget,
+      );
       expect(
         find.text('MCP claude-desktop asks to set Max agents to 20 (now 10)'),
         findsOneWidget,
@@ -409,7 +413,17 @@ void main() {
       expect(store.value('builder.max_agents'), 20);
       await tapKey(tester, 'reject-2');
       expect(store.value('builder.max_agents'), 20);
-      expect(find.text('Waiting for you'), findsNothing);
+      expect(find.byKey(const ValueKey('approvals-empty')), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings-nav-waiting')), findsNothing);
+      await tapKey(tester, 'settings-nav-builder');
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('setting-builder.max_agents')),
+          matching: find.text('Safety'),
+        ),
+        findsOneWidget,
+      );
+      await tapKey(tester, 'settings-nav-log');
       expect(find.text('Max agents: approved 20'), findsOneWidget);
       expect(find.text('Max agents: rejected 30'), findsOneWidget);
     });
