@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ui' show AppExitResponse;
+import 'dart:ui' show AppExitResponse, AppExitType;
 
 import 'package:dihuang_core/dihuang_core.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +13,7 @@ import 'mcp_server.dart';
 import 'presets.dart';
 import 'settings_page.dart';
 import 'starter.dart';
+import 'studio_menu.dart';
 import 'storage.dart';
 
 void main() {
@@ -32,6 +33,7 @@ class DihuangStudio extends StatefulWidget {
     this.chat = streamChat,
     this.readEnvironment,
     this.mcpPort,
+    this.onQuit,
   });
 
   /// Where settings and the recovery copy live; null keeps them in memory.
@@ -50,6 +52,10 @@ class DihuangStudio extends StatefulWidget {
 
   /// The MCP port to use in place of the setting; tests pass 0.
   final int? mcpPort;
+
+  /// Ends the app once File > Exit has asked about unsaved work; null quits
+  /// for real. Tests put in a fake.
+  final VoidCallback? onQuit;
 
   @override
   State<DihuangStudio> createState() => DihuangStudioState();
@@ -478,8 +484,66 @@ class DihuangStudioState extends State<DihuangStudio> {
     return AppExitResponse.exit;
   }
 
+  /// The Settings section shown last, to open there again.
+  String? settingsSection;
+
   void openSettings() => _navigator.currentState!.push(
-    MaterialPageRoute<void>(builder: (_) => SettingsPage(store: settings)),
+    MaterialPageRoute<void>(
+      builder: (_) => SettingsPage(
+        store: settings,
+        initialSection: settingsSection,
+        onSectionChanged: (id) => settingsSection = id,
+        onManageConnections: openConnections,
+      ),
+    ),
+  );
+
+  // ---- menu actions -------------------------------------------------------
+
+  bool get mcpOn => McpLimits.of(settings).enabled;
+
+  /// File > Exit: asks about unsaved work, as closing the window does.
+  Future<void> exitApp() async {
+    if (await _exitRequested() != AppExitResponse.exit) return;
+    final quit = widget.onQuit;
+    if (quit != null) {
+      quit();
+    } else {
+      await ServicesBinding.instance.exitApplication(AppExitType.required);
+    }
+  }
+
+  /// Edit > Copy and Cut: the selected nodes to the system clipboard, as
+  /// Ctrl+C and Ctrl+X on the canvas.
+  void copyNodes({bool cut = false}) {
+    final text = cut ? canvas.cutSelection() : canvas.copySelection();
+    if (text != null) Clipboard.setData(ClipboardData(text: text));
+  }
+
+  /// Edit > Paste: nodes from the system clipboard or, when it holds none,
+  /// the last copy made on the canvas, as Ctrl+V.
+  Future<void> pasteNodes() async {
+    String? text;
+    try {
+      text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    } on Exception {
+      text = null;
+    }
+    if (!mounted) return;
+    if (readClip(text) == null) text = canvas.lastCopy;
+    canvas.paste(text);
+  }
+
+  Future<void> showShortcuts() => showDialog<void>(
+    context: _dialogs,
+    builder: (_) => const ShortcutsDialog(),
+  );
+
+  void showAbout() => showAboutDialog(
+    context: _dialogs,
+    applicationName: 'YueMingDiHuang Studio',
+    applicationVersion: studioVersion,
+    applicationLegalese: 'MIT License',
   );
 
   // ---- questions for the owner ----------------------------------------------
@@ -560,6 +624,8 @@ class DihuangStudioState extends State<DihuangStudio> {
         const SingleActivator(LogicalKeyboardKey.keyO, control: true): open,
         const SingleActivator(LogicalKeyboardKey.keyN, control: true): newGraph,
         const SingleActivator(LogicalKeyboardKey.enter, control: true): run,
+        const SingleActivator(LogicalKeyboardKey.comma, control: true):
+            openSettings,
       },
       child: Scaffold(
         body: Column(
@@ -579,52 +645,61 @@ class DihuangStudioState extends State<DihuangStudio> {
     ),
   );
 
+  /// The menu bar, the graph's name, and the buttons used most: Run or
+  /// Stop, Build, and the MCP status.
   Widget _bar(BuildContext context) => Material(
     color: const Color(0xFF23252A),
     child: SizedBox(
-      height: 44,
+      height: 40,
       child: Row(
         children: [
+          const SizedBox(width: 4),
+          StudioMenuBar(studio: this),
           const SizedBox(width: 12),
           Expanded(
             child: Text(
               doc.dirty ? '${doc.name} • not saved' : doc.name,
               key: const ValueKey('studio-title'),
+              textAlign: TextAlign.center,
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          _action('studio-new', 'New', 'Ctrl+N', newGraph),
-          _action('studio-open', 'Open', 'Ctrl+O', open),
-          _action('studio-save', 'Save', 'Ctrl+S', save),
-          _action(
-            'studio-save-as',
-            'Save as',
-            'Ctrl+Shift+S',
-            () => save(askWhere: true),
-          ),
+          const SizedBox(width: 12),
           if (running)
-            _action('studio-stop', 'Stop', '', stopRun)
+            _action('studio-stop', 'Stop', '', stopRun, icon: Icons.stop)
           else
-            _action('studio-run', 'Run', 'Ctrl+Enter', run),
+            _action(
+              'studio-run',
+              'Run',
+              'Ctrl+Enter',
+              run,
+              icon: Icons.play_arrow,
+            ),
           _buildButton(),
-          if (McpLimits.of(settings).enabled) _mcpButton(),
-          _action('studio-connections', 'Connections', '', openConnections),
-          _action('studio-settings', 'Settings', '', openSettings),
+          if (mcpOn) _mcpButton(),
           const SizedBox(width: 8),
         ],
       ),
     ),
   );
 
-  Widget _action(String key, String label, String keys, VoidCallback onTap) =>
-      Tooltip(
-        message: keys.isEmpty ? label : '$label ($keys)',
-        child: TextButton(
-          key: ValueKey(key),
-          onPressed: onTap,
-          child: Text(label),
-        ),
-      );
+  Widget _action(
+    String key,
+    String label,
+    String keys,
+    VoidCallback onTap, {
+    IconData? icon,
+  }) => Tooltip(
+    message: keys.isEmpty ? label : '$label ($keys)',
+    child: icon == null
+        ? TextButton(key: ValueKey(key), onPressed: onTap, child: Text(label))
+        : TextButton.icon(
+            key: ValueKey(key),
+            onPressed: onTap,
+            icon: Icon(icon, size: 18),
+            label: Text(label),
+          ),
+  );
 
   Widget _mcpButton() {
     final ok = mcp.running;

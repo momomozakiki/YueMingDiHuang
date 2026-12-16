@@ -9,7 +9,9 @@ them together. Later, agents can build agents on the canvas themselves through M
 ## Status
 
 Stages 1 to 8 are done: you can build a graph of nodes and links in the studio app, save it,
-open it again and change every setting on the Settings page. On the Connections page you add
+open it again and change every setting on the Settings page (Tools > Settings, or Ctrl+,), where a
+side menu lists the sections and a search box finds any setting. File, Edit, View, Run, Tools and
+Help menus at the top hold every action with its shortcut. On the Connections page you add
 DeepSeek, Ollama or SGLang from a preset, press Test to list the models and pick one; a Connection
 node on the canvas picks a connection, and one click swaps it.
 
@@ -19,7 +21,7 @@ shown apart. Before a run that may cost money or sends your text off this PC, th
 once; Cancel sends nothing.
 
 Agents on this PC, such as Claude Code, can build on the open canvas through MCP. Turn on
-"MCP server" under MCP in Settings, press MCP in the top bar and copy the command it shows
+"MCP server" under Agent access (MCP) in Settings, press MCP in the top bar and copy the command it shows
 (`claude mcp add --transport http dihuang http://127.0.0.1:47821/mcp --header "Authorization:
 Bearer <token>"`). Each change an agent makes shows on the canvas at once as its own undo step,
 and a run it asks for waits for your yes.

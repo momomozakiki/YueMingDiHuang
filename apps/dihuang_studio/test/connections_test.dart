@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'menu.dart';
+
 late MemoryStorage disk;
 late FakeFilePicker picker;
 late List<String> tested;
@@ -69,7 +71,7 @@ void main() {
       'and comes back at the next start', (tester) async {
     final s = await studio(tester);
     expect(s.presets.map((p) => p.id), ['deepseek', 'ollama', 'sglang']);
-    await tapKey(tester, 'studio-connections');
+    await tapMenu(tester, 'studio-connections');
     expect(find.byKey(const ValueKey('connections-empty')), findsOneWidget);
 
     await addFromPreset(tester, 'deepseek');
@@ -107,7 +109,7 @@ void main() {
   testWidgets('Test lists the models and a tap picks one; a failure says '
       'what to do', (tester) async {
     await studio(tester);
-    await tapKey(tester, 'studio-connections');
+    await tapMenu(tester, 'studio-connections');
     await addFromPreset(tester, 'ollama');
     await addFromPreset(tester, 'deepseek');
     expect(
@@ -134,7 +136,7 @@ void main() {
     tester,
   ) async {
     final s = await studio(tester);
-    await tapKey(tester, 'studio-connections');
+    await tapMenu(tester, 'studio-connections');
     await addFromPreset(tester, 'sglang');
 
     await tapKey(tester, 'edit-sglang');
@@ -177,7 +179,7 @@ void main() {
 
   testWidgets('Delete asks first', (tester) async {
     final s = await studio(tester);
-    await tapKey(tester, 'studio-connections');
+    await tapMenu(tester, 'studio-connections');
     await addFromPreset(tester, 'ollama');
     await tapKey(tester, 'delete-ollama');
     await tapKey(tester, 'delete-cancel');
@@ -233,7 +235,7 @@ void main() {
     disk.files['/g/old.json'] = graphToText(e.graph);
     picker.open = '/g/old.json';
     final s = await studio(tester);
-    await tapKey(tester, 'studio-open');
+    await tapMenu(tester, 'studio-open');
     expect(find.text('Opened with 1 problem'), findsOneWidget);
     expect(find.textContaining('"my-old-server"'), findsOneWidget);
     await tester.tap(find.text('OK'));
