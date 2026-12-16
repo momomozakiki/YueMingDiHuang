@@ -36,6 +36,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
 OutputBaseFilename=YueMingDiHuang-Studio-{#AppVersion}-setup
 UninstallDisplayIcon={app}\dihuang_studio.exe
+; The Imperial Seal logo (docs/brand), the same icon the app's window uses.
+SetupIconFile=..\windows\runner\resources\app_icon.ico
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
