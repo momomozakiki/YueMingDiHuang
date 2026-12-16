@@ -10,6 +10,7 @@ on:
   pull_request:
     paths:
       - apps/dihuang_studio/installer/**
+      - apps/dihuang_studio/windows/runner/resources/**
       - .github/workflows/release.yml
   workflow_dispatch:
 
@@ -87,6 +88,23 @@ jobs:
           $link = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter 'YueMingDiHuang Studio.lnk'
           if (-not $link) { throw "No Start menu shortcut" }
           Write-Host "Installed: $exe"
+
+          # The app and the installer must both carry the Imperial Seal logo:
+          # mostly seal red, where Flutter's default icon has none.
+          Add-Type -AssemblyName System.Drawing
+          foreach ($file in $exe, $setup.FullName) {
+            $bmp = [System.Drawing.Icon]::ExtractAssociatedIcon($file).ToBitmap()
+            $red = 0
+            for ($x = 0; $x -lt $bmp.Width; $x++) {
+              for ($y = 0; $y -lt $bmp.Height; $y++) {
+                $c = $bmp.GetPixel($x, $y)
+                if ($c.A -gt 200 -and $c.R -gt 150 -and $c.G -lt 100 -and $c.B -lt 100) { $red++ }
+              }
+            }
+            $share = $red / ($bmp.Width * $bmp.Height)
+            Write-Host ("Icon of {0}: {1:P0} seal red" -f (Split-Path $file -Leaf), $share)
+            if ($share -lt 0.4) { throw "$file does not show the Imperial Seal icon" }
+          }
 
           $app = Start-Process $exe -PassThru
           Start-Sleep -Seconds 20
