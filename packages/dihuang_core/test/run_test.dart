@@ -481,7 +481,7 @@ void main() {
       );
       expect(result.outcome, RunOutcome.refused);
       expect(result.message, contains('nothing was sent'));
-      expect(asked!.single.connection.id, 'cloud');
+      expect(asked!.single.connection!.id, 'cloud');
       expect(states, isEmpty);
       expect(server.bodies, isEmpty);
     });

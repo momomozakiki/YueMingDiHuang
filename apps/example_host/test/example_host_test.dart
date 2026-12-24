@@ -86,7 +86,28 @@ void main() {
     expect(find.text('helper asks to run the graph.'), findsOneWidget);
     await tester.tap(byKey('host-no'));
     await tester.pumpAndSettle();
-    expect((await r)['outcome'], 'declined');
+    expect((await r).data!['outcome'], 'declined');
     expect(host.sent, isEmpty);
+  });
+
+  testWidgets('private text for an agent asks through the host\'s dialog', (
+    tester,
+  ) async {
+    final (_, app) = await start(tester);
+    await tester.tap(byKey('to-canvas'));
+    await tester.pumpAndSettle();
+    app.workspace.doc.editor.apply([
+      const RemoveItems(nodes: ['n1']),
+      const AddNode('example.note', CanvasPoint(80, 80)),
+      const AddLink(SocketRef('n5', 'text'), SocketRef('n3', 'prompt')),
+    ]);
+    final r = app.workspace.runForAgent(const Author.mcp('helper'));
+    await tester.pumpAndSettle();
+    await tester.tap(byKey('host-yes'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('A yes sends it to helper'), findsOneWidget);
+    await tester.tap(byKey('host-no'));
+    await tester.pumpAndSettle();
+    expect((await r).data!['outputs'], {'n4': '[redacted: private]'});
   });
 }

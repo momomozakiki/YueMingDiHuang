@@ -1,0 +1,13 @@
+{
+  "about": "",
+  "credential_help": "Add one if the server asks for it. Use one that can only read where the service offers that.",
+  "server": {
+    "id": "server",
+    "name": "Other MCP server",
+    "kind": "other",
+    "address": "https://example.com/mcp",
+    "credential": "optional",
+    "read_only": true,
+    "label": "private"
+  }
+}

@@ -124,6 +124,93 @@ void main() {
     expect(byKey('studio-mcp'), findsNothing);
   });
 
+  testWidgets('an agent lists and renames chats over MCP, once the owner '
+      'lets it', (tester) async {
+    final penang = SavedChat(
+      id: '20261224-090500-aaaa',
+      created: DateTime(2026, 12, 24, 9, 5),
+      name: 'Trip',
+      named: true,
+      messages: [
+        SavedMessage.user('Only between us', at: DateTime(2026, 12, 24, 9, 5)),
+      ],
+    );
+    disk.chats[penang.id] = penang.toText();
+    final s = await studio(tester);
+    s.showChat();
+    await tester.pumpAndSettle();
+    await mcpOn(tester, s, true);
+
+    /// One visit of the agent: a client of its own that calls each tool.
+    Future<List<CallToolResult>> visit(
+      List<(String, Map<String, dynamic>)> calls,
+    ) async {
+      final got = <CallToolResult>[];
+      await tester.runAsync(
+        () => HttpOverrides.runWithHttpOverrides(() async {
+          final c = McpClient(
+            const Implementation(name: 'claude-code', version: '2.0.0'),
+            options: const McpClientOptions(protocol: McpProtocol.stable),
+          );
+          await c.connect(
+            StreamableHttpClientTransport(
+              Uri.parse('http://127.0.0.1:${s.mcp.port}/mcp'),
+              opts: StreamableHttpClientTransportOptions(
+                requestInit: {
+                  'headers': {'Authorization': 'Bearer ${s.mcpToken}'},
+                },
+              ),
+            ),
+          );
+          final names = [for (final t in (await c.listTools()).tools) t.name];
+          expect(names, containsAll(['get_graph', 'list_chats']));
+          for (final (name, args) in calls) {
+            got.add(
+              await c.callTool(CallToolRequest(name: name, arguments: args)),
+            );
+          }
+          await c.close();
+        }, _RealHttp()),
+      );
+      await tester.pumpAndSettle();
+      return got;
+    }
+
+    String text(CallToolResult r) => (r.content.single as TextContent).text;
+    final rename = (
+      'rename_chat',
+      {'id': penang.id, 'title': 'Penang by train'},
+    );
+
+    // MCP is on for the canvas, and the chats are still closed.
+    for (final r in await visit([('list_chats', {}), rename])) {
+      expect(r.isError, isTrue);
+      expect(text(r), contains('chats_off'));
+      expect(text(r), isNot(contains('Trip')));
+    }
+    expect(s.chats.byId(penang.id)!.name, 'Trip');
+
+    s.settings.change('chat.agent_access', true, author: Author.owner);
+    final [list, done] = await visit([('list_chats', {}), rename]);
+    expect(text(list), contains('"title":"Trip"'));
+    expect(text(list), contains(penang.id));
+    expect(text(list), isNot(contains('between us')));
+    expect(done.isError, isFalse);
+    expect(find.text('Renamed by claude-code'), findsOneWidget);
+    expect(disk.chats[penang.id], contains('"name": "Penang by train"'));
+    await tester.tap(byKey('chat-rename-undo-${penang.id}'));
+    await tester.pumpAndSettle();
+    expect(s.chats.byId(penang.id)!.name, 'Trip');
+
+    // Read only: it may list them, not rename them.
+    s.settings.change('mcp.access', 'read_only', author: Author.owner);
+    await tester.pumpAndSettle();
+    final [still] = await visit([('list_chats', {})]);
+    expect(still.isError, isFalse);
+    expect(s.chats.byId(penang.id)!.name, 'Trip');
+    await mcpOn(tester, s, false);
+  });
+
   testWidgets('the token is kept, and New token replaces it', (tester) async {
     disk.mcpToken = 'kept-token-from-last-time';
     final s = await studio(tester);
@@ -179,5 +266,26 @@ void main() {
     final r = (await asked).data!;
     expect(r['outcome'], 'done');
     expect(r['outputs'], {'n4': 'Hello there, friend, from here.'});
+  });
+
+  testWidgets('private text of a run waits for a second yes', (tester) async {
+    final s = await studio(tester);
+    for (final yes in [false, true]) {
+      final asked = s.workspace.host.askAgentOutput!(
+        const Author.mcp('claude-code'),
+        ['n4'],
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Give private text to claude-code?'), findsOneWidget);
+      expect(find.textContaining('the AI model it uses'), findsOneWidget);
+      if (yes) {
+        await tester.tap(byKey('mcp-output-yes'));
+      } else {
+        // Enter alone never sends it.
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      }
+      await tester.pumpAndSettle();
+      expect(await asked, yes);
+    }
   });
 }

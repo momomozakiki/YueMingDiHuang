@@ -1,0 +1,43 @@
+{
+  "engine": "other",
+  "note": "Only the settings that OpenAI-style services share.",
+  "settings": [
+    {
+      "id": "longest_reply",
+      "label": "Longest reply, in tokens",
+      "kind": "whole",
+      "min": 1,
+      "max": 393216,
+      "send": "max_tokens",
+      "start": 4096,
+      "hint": "Always sent. Longer replies cost more"
+    },
+    {
+      "id": "temperature",
+      "label": "Randomness",
+      "kind": "number",
+      "min": 0,
+      "max": 2,
+      "send": "temperature",
+      "hint": "Empty uses the server's own"
+    },
+    {
+      "id": "top_p",
+      "label": "Word variety (top P)",
+      "kind": "number",
+      "min": 0,
+      "max": 1,
+      "send": "top_p",
+      "hint": "Empty uses the server's own"
+    },
+    {
+      "id": "stop",
+      "label": "Stop words, one on each line",
+      "kind": "lines",
+      "max_lines": 16,
+      "max_each": 512,
+      "unit": "bytes",
+      "send": "stop"
+    }
+  ]
+}

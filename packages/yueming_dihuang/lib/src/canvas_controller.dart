@@ -25,6 +25,62 @@ class ConnectionOption {
   int get hashCode => Object.hash(id, label, detail);
 }
 
+/// One tool of a [ServerOption], for the owner to tick.
+class ToolOption {
+  const ToolOption(
+    this.name, {
+    required this.digest,
+    this.about = '',
+    this.reads = true,
+    this.allowed = true,
+  });
+
+  final String name, digest, about;
+
+  /// False when the server doesn't say that it changes nothing.
+  final bool reads;
+
+  /// False when its server may only be read.
+  final bool allowed;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ToolOption &&
+      other.name == name &&
+      other.digest == digest &&
+      other.about == about &&
+      other.reads == reads &&
+      other.allowed == allowed;
+
+  @override
+  int get hashCode => Object.hash(name, digest, about, reads, allowed);
+}
+
+/// One MCP server that a box can pick, with its [tools] and the ones that
+/// are ticked when it is picked ([start], each with its digest).
+class ServerOption extends ConnectionOption {
+  const ServerOption(
+    super.id,
+    super.label, {
+    super.detail,
+    this.tools = const [],
+    this.start = const {},
+  });
+
+  final List<ToolOption> tools;
+  final Map<String, String> start;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ServerOption &&
+      super == other &&
+      listEquals(other.tools, tools) &&
+      mapEquals(other.start, start);
+
+  @override
+  int get hashCode => Object.hash(super.hashCode, Object.hashAll(tools));
+}
+
 /// Holds what the canvas shows and what is picked: the view (pan and zoom),
 /// the canvas settings, and, when a graph is attached, the selection, the
 /// drawing order and node layouts. The canvas widget changes it as you work;
@@ -448,6 +504,43 @@ class CanvasController extends ChangeNotifier {
   set connectionOptions(List<ConnectionOption> v) {
     _connections = List.unmodifiable(v);
     notifyListeners();
+  }
+
+  /// The MCP servers a box can pick from.
+  List<ServerOption> get serverOptions => _servers;
+  List<ServerOption> _servers = const [];
+  set serverOptions(List<ServerOption> v) {
+    _servers = List.unmodifiable(v);
+    notifyListeners();
+  }
+
+  /// Picks MCP server [id] for a box, with the tools it starts with, as one
+  /// undo step. Picking the one it has changes nothing.
+  List<GraphProblem> pickServer(String node, String key, String id) {
+    final e = _editor;
+    final n = e?.graph.nodes[node];
+    if (e == null || n == null || n.settings[key] == id) return const [];
+    final s = _servers.where((s) => s.id == id).firstOrNull;
+    return e
+        .apply(
+          [
+            SetSetting(node, key, id),
+            for (final t
+                in e.types.typeOf(n)?.settings ?? const <SettingSpec>[])
+              if (t.kind == SettingKind.tools)
+                // One that takes a single tool is for the owner to pick.
+                SetSetting(
+                  node,
+                  t.key,
+                  t.max == 1
+                      ? const <String, String>{}
+                      : s?.start ?? const <String, String>{},
+                ),
+          ],
+          author: Author.owner,
+          label: 'Pick an MCP server',
+        )
+        .problems;
   }
 
   /// Sets one setting of one node (null goes back to the default).

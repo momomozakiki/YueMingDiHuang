@@ -1,9 +1,12 @@
+import 'agent_tools.dart';
 import 'author.dart';
 import 'commands.dart';
 import 'connection.dart';
 import 'dashboard.dart';
 import 'editor.dart';
 import 'graph.dart';
+import 'key.dart';
+import 'mcp_box.dart' show ServerAccess;
 import 'model_list.dart' show ReadEnvironment;
 import 'node_layout.dart';
 import 'node_type.dart';
@@ -22,7 +25,8 @@ const mcpSettings = [
     description:
         'Lets agents outside the studio, such as Claude Code, use the '
         'canvas through MCP. Only this PC can connect, and only with the '
-        'token shown in the studio.',
+        'token shown in the studio. Your chats have a switch of their own, '
+        'under Chat.',
   ),
   SettingDef.choice(
     'mcp.access',
@@ -30,8 +34,8 @@ const mcpSettings = [
     defaultValue: 'read_edit',
     choices: ['read_only', 'read_edit'],
     description:
-        'What MCP agents may do: read the graph only, or read and edit it. '
-        'A run they start always asks you first.',
+        'What MCP agents may do: read only, or read and edit. A run they '
+        'start always asks you first.',
   ),
   SettingDef.number(
     'mcp.requests_per_minute',
@@ -73,53 +77,18 @@ class McpLimits {
   final int requestsPerMinute, port;
 }
 
-/// One tool: what an agent sees in a tool list.
-class ToolSpec {
-  const ToolSpec({
-    required this.name,
-    required this.title,
-    required this.description,
-    required this.inputSchema,
-    this.readOnly = false,
-  });
-
-  final String name, title, description;
-
-  /// A JSON schema for the arguments (an object schema).
-  final Map<String, Object?> inputSchema;
-
-  /// True when the tool changes nothing.
-  final bool readOnly;
-}
-
-/// What a tool call gave back: [data] on success, or a [code] and one plain
-/// sentence on failure. A failed call changed nothing.
-class ToolResult {
-  const ToolResult.ok(this.data) : code = null, message = null;
-  const ToolResult.error(String this.code, String this.message, {this.data});
-
-  final Map<String, Object?>? data;
-  final String? code;
-  final String? message;
-
-  bool get ok => code == null;
-
-  Map<String, Object?> toJson() => ok
-      ? {'ok': true, ...?data}
-      : {'ok': false, 'error': code, 'message': message, ...?data};
-
-  static ToolResult _problems(List<GraphProblem> problems) => ToolResult.error(
-    problems.first.code,
-    problems.map((p) => p.message).join(' '),
-    data: {
-      'problems': [for (final p in problems) p.toJson()],
-    },
-  );
-}
+ToolResult _problems(List<GraphProblem> problems) => ToolResult.error(
+  problems.first.code,
+  problems.map((p) => p.message).join(' '),
+  data: {
+    'problems': [for (final p in problems) p.toJson()],
+  },
+);
 
 /// Asks the owner, in the app, whether an agent may start a run. Only a
 /// yes lets it go on; the run's own cost and data questions still follow.
-typedef RunRequest = Future<Map<String, Object?>> Function(Author author);
+/// The result's label says how private the text in it is.
+typedef RunRequest = Future<ToolResult> Function(Author author);
 
 /// The canvas's editing actions as tools, for an agent outside the app
 /// (through MCP) or a builder node inside it. Every edit goes through the
@@ -128,16 +97,18 @@ typedef RunRequest = Future<Map<String, Object?>> Function(Author author);
 /// Agents never see keys: connections are listed by name and id only, and
 /// settings go through [SettingsStore], so a safety setting can only be
 /// made stricter or proposed looser.
-class CanvasTools {
+class CanvasTools extends AgentTools {
   CanvasTools({
     required this.editor,
     required this.connections,
     this.settings,
     this.run,
     this.readEnvironment,
+    this.keyCheck,
+    this.servers,
     this.dashboard,
-    DateTime Function()? clock,
-  }) : _clock = clock ?? DateTime.now;
+    super.clock,
+  });
 
   /// The graph open now; the app may swap it.
   final GraphEditor Function() editor;
@@ -154,13 +125,16 @@ class CanvasTools {
   /// For the check before a run (whether a key's variable is set).
   final ReadEnvironment? readEnvironment;
 
+  /// For the same check: whether the app's key store has the key.
+  final StoredKeyCheck? keyCheck;
+
+  /// The MCP servers a box can use, or null when the app has none.
+  final ServerAccess? servers;
+
   /// The Dashboard's summary now; null leaves get_dashboard out.
   final DashboardSummary Function()? dashboard;
 
-  final DateTime Function() _clock;
-  final _calls = <DateTime>[];
-
-  /// The tools an agent may use: only the reading ones when [readOnly].
+  @override
   List<ToolSpec> specs({bool readOnly = false}) => [
     for (final s in _specsWithPath)
       if (!readOnly || s.readOnly)
@@ -172,48 +146,8 @@ class CanvasTools {
               s,
   ];
 
-  /// Calls tool [name]. [readOnly] refuses every tool that changes
-  /// something; [perMinute] caps calls in any one minute.
-  Future<ToolResult> call(
-    String name,
-    Map<String, Object?> args, {
-    required Author author,
-    bool readOnly = false,
-    int? perMinute,
-  }) async {
-    final spec = specs().where((s) => s.name == name).firstOrNull;
-    if (spec == null) {
-      return ToolResult.error('no_tool', 'There is no tool "$name".');
-    }
-    if (perMinute != null) {
-      final now = _clock();
-      _calls.removeWhere(
-        (t) => now.difference(t) >= const Duration(minutes: 1),
-      );
-      if (_calls.length >= perMinute) {
-        return ToolResult.error(
-          'too_many_calls',
-          'Too many calls: at most $perMinute a minute. Wait a moment and '
-              'try again.',
-        );
-      }
-      _calls.add(now);
-    }
-    if (readOnly && !spec.readOnly) {
-      return ToolResult.error(
-        'read_only',
-        'MCP access is read only, so "$name" is not allowed. The owner can '
-            'change "mcp.access" in Settings.',
-      );
-    }
-    try {
-      return await _call(name, args, author);
-    } on _BadArgs catch (e) {
-      return ToolResult.error('bad_arguments', e.message);
-    }
-  }
-
-  Future<ToolResult> _call(
+  @override
+  Future<ToolResult> perform(
     String name,
     Map<String, Object?> args,
     Author author,
@@ -223,7 +157,7 @@ class CanvasTools {
     // file, as the owner's edits inside are.
     final path = _path(args);
     if (path.isNotEmpty && !_levelTools.contains(name)) {
-      throw _BadArgs('"$name" works on the whole file and takes no "path"');
+      throw BadArguments('"$name" works on the whole file and takes no "path"');
     }
     final inside = path.isEmpty ? null : SubgraphEditor(root, path);
     if (inside != null && !inside.open) {
@@ -263,10 +197,15 @@ class CanvasTools {
               {
                 'id': c.id,
                 'name': c.name,
-                'hosted': c.hosted,
+                'hosted': c.onInternet,
                 'model': c.model,
               },
           ],
+          if (servers case final access?)
+            'mcp_servers': [
+              for (final s in access.library.all)
+                if (s.enabled) {'id': s.id, 'name': s.name},
+            ],
         });
       case 'get_graph':
         return ToolResult.ok(_graphJson(e));
@@ -275,7 +214,7 @@ class CanvasTools {
         final keep = args.containsKey('changes')
             ? _number(args, 'changes').toInt()
             : 20;
-        if (keep < 0) throw const _BadArgs('"changes" must be 0 or more');
+        if (keep < 0) throw const BadArguments('"changes" must be 0 or more');
         final changes = json['changes']! as List;
         return ToolResult.ok({
           ...json,
@@ -291,6 +230,8 @@ class CanvasTools {
               ? const RunLimits()
               : RunLimits.of(settings!),
           readEnvironment: readEnvironment,
+          keyCheck: keyCheck,
+          servers: servers,
         );
         return ToolResult.ok({
           'can_run': plan.problems.isEmpty,
@@ -319,7 +260,9 @@ class CanvasTools {
         ], 'Link');
       case 'set_setting':
         final node = _string(args, 'node'), key = _string(args, 'key');
-        if (!args.containsKey('value')) throw const _BadArgs('needs "value"');
+        if (!args.containsKey('value')) {
+          throw const BadArguments('needs "value"');
+        }
         return _edit(e, author, [
           SetSetting(node, key, args['value']),
         ], 'Change $key');
@@ -329,7 +272,9 @@ class CanvasTools {
         ], 'Rename');
       case 'move_nodes':
         final to = _map(args, 'to');
-        if (to.isEmpty) throw const _BadArgs('needs "to": {node id: [x, y]}');
+        if (to.isEmpty) {
+          throw const BadArguments('needs "to": {node id: [x, y]}');
+        }
         return _edit(e, author, [
           MoveNodes({
             for (final m in to.entries) m.key: _point(m.value, 'to.${m.key}'),
@@ -338,7 +283,7 @@ class CanvasTools {
       case 'remove':
         final nodes = _strings(args, 'nodes'), links = _strings(args, 'links');
         if (nodes.isEmpty && links.isEmpty) {
-          throw const _BadArgs('needs "nodes" or "links"');
+          throw const BadArguments('needs "nodes" or "links"');
         }
         return _edit(e, author, [
           RemoveItems(nodes: nodes, links: links),
@@ -347,10 +292,10 @@ class CanvasTools {
         return _batch(e, author, args);
       case 'make_subgraph':
         final nodes = _strings(args, 'nodes');
-        if (nodes.isEmpty) throw const _BadArgs('needs "nodes"');
+        if (nodes.isEmpty) throw const BadArguments('needs "nodes"');
         final missing = nodes.where((n) => !e.graph.nodes.containsKey(n));
         if (missing.isNotEmpty) {
-          throw _BadArgs('there is no node ${missing.first} here');
+          throw BadArguments('there is no node ${missing.first} here');
         }
         return _edit(
           e,
@@ -368,11 +313,11 @@ class CanvasTools {
         final node = _string(args, 'node');
         final commands = unpackSubgraph(e.graph, e.types, node);
         if (commands == null) {
-          throw _BadArgs('$node is not a Subgraph node here');
+          throw BadArguments('$node is not a Subgraph node here');
         }
         return _edit(e, author, commands, 'Unpack subgraph');
       case 'run_graph':
-        return ToolResult.ok(await run!(author));
+        return run!(author);
       case 'get_settings':
         final s = settings!;
         return ToolResult.ok({
@@ -399,7 +344,7 @@ class CanvasTools {
         final s = settings!;
         final key = _string(args, 'key');
         final value = args['value'];
-        if (value == null) throw const _BadArgs('needs "value"');
+        if (value == null) throw const BadArguments('needs "value"');
         final r = s.change(key, value, author: author);
         if (r.done) return ToolResult.ok({'changed': key, 'value': value});
         if (r.status == 'needs_owner') {
@@ -436,7 +381,7 @@ class CanvasTools {
     bool idFirst = false,
   }) {
     final r = e.apply(commands, author: author, label: label);
-    if (!r.applied) return ToolResult._problems(r.problems);
+    if (!r.applied) return _problems(r.problems);
     return ToolResult.ok({
       if (idFirst && r.created.isNotEmpty) 'id': r.created.first,
       if (!idFirst && r.created.length == 1) 'id': r.created.single,
@@ -450,33 +395,35 @@ class CanvasTools {
   ToolResult _batch(GraphEditor e, Author author, Map<String, Object?> args) {
     final raw = args['commands'];
     if (raw is! List || raw.isEmpty) {
-      throw const _BadArgs('needs "commands": a list of edits');
+      throw const BadArguments('needs "commands": a list of edits');
     }
     if (raw.length > 200) {
-      throw const _BadArgs('at most 200 commands in one batch');
+      throw const BadArguments('at most 200 commands in one batch');
     }
     final made = <String>[];
     var next = e.graph.nextNodeNumber;
     String ref(Object? v, String where) {
-      if (v is! String) throw _BadArgs('$where needs a node id');
+      if (v is! String) throw BadArguments('$where needs a node id');
       final m = RegExp(r'^@(\d+)$').firstMatch(v);
       if (m == null) return v;
       final k = int.parse(m.group(1)!);
       if (k < 1 || k > made.length) {
-        throw _BadArgs('$where: "$v" names no node made earlier in this batch');
+        throw BadArguments(
+          '$where: "$v" names no node made earlier in this batch',
+        );
       }
       return made[k - 1];
     }
 
     final commands = <GraphCommand>[];
     for (final (i, c) in raw.indexed) {
-      if (c is! Map) throw _BadArgs('commands[$i] is not an object');
+      if (c is! Map) throw BadArguments('commands[$i] is not an object');
       final m = c.cast<String, Object?>();
       final at = 'commands[$i]';
       switch (m['op']) {
         case 'add_node':
           final type = m['type'];
-          if (type is! String) throw _BadArgs('$at needs "type"');
+          if (type is! String) throw BadArguments('$at needs "type"');
           commands.add(
             AddNode(
               type,
@@ -496,7 +443,7 @@ class CanvasTools {
             ),
           );
         case 'set_setting':
-          if (!m.containsKey('value')) throw _BadArgs('$at needs "value"');
+          if (!m.containsKey('value')) throw BadArguments('$at needs "value"');
           commands.add(
             SetSetting(ref(m['node'], at), _string(m, 'key'), m['value']),
           );
@@ -517,7 +464,7 @@ class CanvasTools {
             ),
           );
         default:
-          throw _BadArgs(
+          throw BadArguments(
             '$at: "op" must be add_node, add_link, set_setting, set_title, '
             'move_nodes or remove',
           );
@@ -528,7 +475,7 @@ class CanvasTools {
         ? args['label'] as String
         : 'Edit by ${author.name.isEmpty ? 'an agent' : author.name}';
     final r = e.apply(commands, author: author, label: label);
-    if (!r.applied) return ToolResult._problems(r.problems);
+    if (!r.applied) return _problems(r.problems);
     return ToolResult.ok({
       'created': r.created,
       'nodes': made,
@@ -579,6 +526,10 @@ Map<String, Object?> _typeJson(NodeType t) => {
         if (s.choices.isNotEmpty) 'choices': s.choices,
         if (s.kind == SettingKind.connection)
           'note': 'a connection id from list_connections',
+        if (s.kind == SettingKind.server)
+          'note': 'an MCP server id from list_connections',
+        if (s.kind == SettingKind.tools)
+          'note': 'only the owner can tick tools; leave this alone',
       },
   ],
 };
@@ -657,36 +608,31 @@ List<String> _path(Map<String, Object?> args) {
   if (v == null || v == '') return const [];
   if (v is String) return v.split('/');
   if (v is List && v.every((p) => p is String)) return v.cast<String>();
-  throw const _BadArgs('"path" must be Subgraph ids, as "n5" or "n5/n2"');
-}
-
-class _BadArgs implements Exception {
-  const _BadArgs(this.message);
-  final String message;
+  throw const BadArguments('"path" must be Subgraph ids, as "n5" or "n5/n2"');
 }
 
 String _string(Map<String, Object?> args, String key) {
   final v = args[key];
-  if (v is! String || v.isEmpty) throw _BadArgs('needs "$key" (text)');
+  if (v is! String || v.isEmpty) throw BadArguments('needs "$key" (text)');
   return v;
 }
 
 String? _optString(Map<String, Object?> args, String key) {
   final v = args[key];
-  if (v != null && v is! String) throw _BadArgs('"$key" must be text');
+  if (v != null && v is! String) throw BadArguments('"$key" must be text');
   return v as String?;
 }
 
 double _number(Map<String, Object?> args, String key) {
   final v = args[key];
-  if (v is! num || !v.isFinite) throw _BadArgs('needs "$key" (a number)');
+  if (v is! num || !v.isFinite) throw BadArguments('needs "$key" (a number)');
   return v.toDouble();
 }
 
 Map<String, Object?> _map(Map<String, Object?> args, String key) {
   final v = args[key];
   if (v == null) return const {};
-  if (v is! Map) throw _BadArgs('"$key" must be an object');
+  if (v is! Map) throw BadArguments('"$key" must be an object');
   return v.cast<String, Object?>();
 }
 
@@ -694,7 +640,7 @@ List<String> _strings(Map<String, Object?> args, String key) {
   final v = args[key];
   if (v == null) return const [];
   if (v is! List || v.any((s) => s is! String)) {
-    throw _BadArgs('"$key" must be a list of ids');
+    throw BadArguments('"$key" must be a list of ids');
   }
   return v.cast<String>();
 }
@@ -703,7 +649,7 @@ CanvasPoint _point(Object? v, String where) {
   if (v is List && v.length == 2 && v.every((n) => n is num && n.isFinite)) {
     return CanvasPoint((v[0] as num).toDouble(), (v[1] as num).toDouble());
   }
-  throw _BadArgs('$where must be [x, y]');
+  throw BadArguments('$where must be [x, y]');
 }
 
 const _id = {'type': 'string'};
@@ -739,7 +685,9 @@ final _specs = <ToolSpec>[
     title: 'List connections',
     description:
         'The model servers the owner set up, by id and name. Put an id in a '
-        'Connection node\'s "connection" setting. Keys are never shown.',
+        'Connection node\'s "connection" setting. When the owner has MCP '
+        'servers, they are listed too, for an MCP server node\'s "server" '
+        'setting. Keys are never shown.',
     inputSchema: _object({}),
     readOnly: true,
   ),
@@ -907,7 +855,8 @@ final _specs = <ToolSpec>[
     description:
         'Asks the owner in the studio to run the graph. Nothing runs '
         'without their yes. Returns how the run ended and what each Output '
-        'node shows.',
+        'node shows. Private text is only given with a second yes; else a '
+        'marker such as [redacted: private] stands in its place.',
     inputSchema: _object({}),
   ),
   ToolSpec(
