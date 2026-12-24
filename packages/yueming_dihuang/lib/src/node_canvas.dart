@@ -68,6 +68,7 @@ class NodeCanvas extends StatefulWidget {
     this.autofocus = false,
     this.showMinimap = true,
     this.onManageConnections,
+    this.onManageServers,
     this.onOpenSubgraph,
     this.onLeave,
   });
@@ -87,6 +88,9 @@ class NodeCanvas extends StatefulWidget {
   /// When set, the connection picker ends with "Manage connections", which
   /// calls this (the app opens its Connections page).
   final VoidCallback? onManageConnections;
+
+  /// Opens the host's list of MCP servers; null opens its connections.
+  final VoidCallback? onManageServers;
 
   /// Opens Subgraph node [nodeId]: a double-click on it, or Open in its
   /// menu. Without it, Subgraph nodes can't be opened here.
@@ -884,6 +888,7 @@ class _NodeCanvasState extends State<NodeCanvas> {
         old.selected == selected &&
         identical(old.theme, widget.theme) &&
         identical(old.connections, _c.connectionOptions) &&
+        identical(old.servers, _c.serverOptions) &&
         identical(old.run, _c.runStates[id])) {
       return old.widget;
     }
@@ -894,8 +899,9 @@ class _NodeCanvasState extends State<NodeCanvas> {
         layout: layout,
         selected: selected,
         theme: widget.theme,
-        onSetting: (key, value) => _c.setSetting(id, key, value),
+        onSetting: (key, value) => _set(id, key, value),
         connections: _c.connectionOptions,
+        servers: _c.serverOptions,
         onOpenPicker: (key) => _openPicker(id, key),
         run: _c.runStates[id],
       ),
@@ -906,6 +912,7 @@ class _NodeCanvasState extends State<NodeCanvas> {
       selected,
       widget.theme,
       _c.connectionOptions,
+      _c.serverOptions,
       _c.runStates[id],
       view,
     );
@@ -1084,6 +1091,21 @@ class _NodeCanvasState extends State<NodeCanvas> {
     );
   }
 
+  /// True when setting [key] of [node] picks an MCP server.
+  bool _picksServer(String node, String key) {
+    final n = _c.editor?.graph.nodes[node];
+    return n != null &&
+        _c.editor!.types.typeOf(n)?.setting(key)?.kind == SettingKind.server;
+  }
+
+  void _set(String node, String key, Object? value) {
+    if (value is String && _picksServer(node, key)) {
+      _c.pickServer(node, key, value);
+    } else {
+      _c.setSetting(node, key, value);
+    }
+  }
+
   /// Opens the connection list under the setting row [key] of [node].
   void _openPicker(String node, String key) {
     final row = _c.layouts[node]?.settings.where((r) => r.key == key);
@@ -1099,10 +1121,11 @@ class _NodeCanvasState extends State<NodeCanvas> {
     final node = _c.editor?.graph.nodes[p.node];
     if (node == null) return const SizedBox.shrink();
     final current = node.settings[p.key];
-    final options = _c.connectionOptions;
+    final servers = _picksServer(p.node, p.key);
+    final options = servers ? _c.serverOptions : _c.connectionOptions;
     final t = widget.theme;
     void pick(String id) {
-      _c.setSetting(p.node, p.key, id);
+      _set(p.node, p.key, id);
       _closeSearch();
     }
 
@@ -1123,7 +1146,7 @@ class _NodeCanvasState extends State<NodeCanvas> {
       Padding(
         padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
         child: Text(
-          'Pick a connection',
+          servers ? 'Pick an MCP server' : 'Pick a connection',
           style: TextStyle(color: t.mutedText, fontSize: 11),
         ),
       ),
@@ -1132,7 +1155,9 @@ class _NodeCanvasState extends State<NodeCanvas> {
           key: const ValueKey('picker-empty'),
           padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
           child: Text(
-            'No connections yet. Add one on the Connections page.',
+            servers
+                ? 'No MCP servers yet. Add one on the Connections page.'
+                : 'No connections yet. Add one on the Connections page.',
             style: TextStyle(color: t.nodeText, fontSize: 13),
           ),
         ),
@@ -1176,12 +1201,14 @@ class _NodeCanvasState extends State<NodeCanvas> {
         row(
           'picker-manage',
           Text(
-            'Manage connections…',
+            servers ? 'Manage servers…' : 'Manage connections…',
             style: TextStyle(color: t.selectedBorder, fontSize: 13),
           ),
           () {
             _closeSearch();
-            widget.onManageConnections!();
+            (servers ? widget.onManageServers : null) != null
+                ? widget.onManageServers!()
+                : widget.onManageConnections!();
           },
         ),
     ];
@@ -1368,6 +1395,7 @@ class _CachedView {
     this.selected,
     this.theme,
     this.connections,
+    this.servers,
     this.run,
     this.widget,
   );
@@ -1376,6 +1404,7 @@ class _CachedView {
   final bool selected;
   final CanvasTheme theme;
   final List<ConnectionOption> connections;
+  final List<ServerOption> servers;
   final NodeRunState? run;
   final Widget widget;
 }

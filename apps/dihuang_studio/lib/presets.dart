@@ -11,11 +11,14 @@ const connectionPresetFiles = [
   'presets/connections/sglang.json',
 ];
 
-/// What the app knows about each kind of server, such as where it tells the
-/// account's balance. Keep in step with `pubspec.yaml`.
+/// What the app knows about each kind of server: the settings its models take
+/// and where each goes in a request, where it tells the account's balance,
+/// and so on. Keep in step with `pubspec.yaml`.
 const engineProfileFiles = [
   'presets/engines/deepseek.json',
   'presets/engines/ollama.json',
+  'presets/engines/sglang.json',
+  'presets/engines/other.json',
 ];
 
 /// The profiles by engine. One that can't be read is left out: its
@@ -30,6 +33,32 @@ Future<Map<String, EngineProfile>> loadEngineProfiles(
         jsonDecode(await bundle.loadString(file)),
       );
       if (p != null) out[p.engine] = p;
+    } on Object {
+      // Left out.
+    }
+  }
+  return out;
+}
+
+/// The MCP servers the app knows, in the order the Connections page offers
+/// them; the last is any other one. Keep in step with `pubspec.yaml`.
+const serverPresetFiles = [
+  'presets/servers/context7.json',
+  'presets/servers/github.json',
+  'presets/servers/files.json',
+  'presets/servers/web.json',
+  'presets/servers/other.json',
+];
+
+/// The server presets by kind. One that can't be read is left out.
+Future<Map<String, ServerPreset>> loadServerPresets(AssetBundle bundle) async {
+  final out = <String, ServerPreset>{};
+  for (final file in serverPresetFiles) {
+    try {
+      final p = ServerPreset.fromJson(
+        jsonDecode(await bundle.loadString(file)),
+      );
+      if (p != null) out[p.server.kind] = p;
     } on Object {
       // Left out.
     }

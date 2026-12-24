@@ -43,7 +43,8 @@ void main() {
       expect(p, isNotNull);
     }
     final profiles = await loadEngineProfiles(rootBundle);
-    expect(profiles.keys, ['deepseek', 'ollama']);
+    expect(profiles.keys, ['deepseek', 'ollama', 'sglang', 'other']);
+    expect(profiles['ollama']!.chat!.path, '/api/chat');
     expect(profiles['deepseek']!.balance!.path, '/user/balance');
     expect(profiles['ollama']!.about!.path, '/api/show');
   });

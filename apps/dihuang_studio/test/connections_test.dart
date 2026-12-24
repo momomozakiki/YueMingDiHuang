@@ -452,6 +452,88 @@ void main() {
     expect(s.connections.all.single.chatPath, '/v2/chat');
   });
 
+  testWidgets('model settings: starts, ranges, warnings, and saved with the '
+      'connection', (tester) async {
+    final s = await studio(tester);
+    await tapMenu(tester, 'studio-connections');
+    await addFromPreset(tester, 'deepseek');
+    await tapKey(tester, 'key-cancel-deepseek');
+    Map<String, Object> now() => s.connections.byId('deepseek')!.modelSettings;
+    expect(now(), {'longest_reply': 4096});
+
+    await type(tester, 'longest_reply', '393217');
+    expect(boxProblem(tester, 'longest_reply'), 'Must be 1 to 393,216.');
+    expect(now(), {
+      'longest_reply': 4096,
+    }, reason: 'a wrong value is not saved');
+    await type(tester, 'longest_reply', '8,192');
+    await type(tester, 'temperature', '0.7');
+    expect(now(), {'longest_reply': 8192, 'temperature': 0.7});
+    expect(find.text('No effect while thinking.'), findsOneWidget);
+
+    Future<void> choose(String box, String label) async {
+      final drop = find.byWidgetPredicate(
+        (w) =>
+            w is DropdownButtonFormField && '${w.key}'.contains("'set-$box-"),
+      );
+      await tester.ensureVisible(drop);
+      await tester.tap(drop);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+
+    await choose('thinking', 'Off');
+    expect(now()['thinking'], 'off');
+    expect(find.text('No effect while thinking.'), findsNothing);
+    await choose('thinking', "Server's default (high)");
+    expect(now(), isNot(contains('thinking')));
+
+    await tester.enterText(byKey('field-stop'), 'END\n two words ');
+    await tapKey(tester, 'connection-deepseek');
+    expect(now()['stop'], ['END', ' two words ']);
+    await type(tester, 'temperature', '');
+    expect(now(), isNot(contains('temperature')), reason: 'empty is not sent');
+
+    // Under More, for a server on this PC.
+    await addFromPreset(tester, 'ollama');
+    expect(s.connections.byId('ollama')!.modelSettings, {
+      'context': 16384,
+      'longest_reply': 4096,
+      'keep_loaded': '30m',
+    });
+    await tapKey(tester, 'more-ollama');
+    await type(tester, 'top_k', '40');
+    await choose('runs_on', 'Processor only');
+    await choose('keep_loaded', 'Until you unload it');
+
+    final again = await studio(tester);
+    expect(again.connections.byId('ollama')!.modelSettings, {
+      'context': 16384,
+      'longest_reply': 4096,
+      'top_k': 40,
+      'runs_on': 'processor',
+      'keep_loaded': 'never',
+    });
+  });
+
+  testWidgets('a value from a file edited by hand shows what is wrong', (
+    tester,
+  ) async {
+    disk.connections =
+        '{"format":"yueming_dihuang.connections","version":1,"connections":'
+        '[{"id":"o","name":"Ollama","engine":"ollama","hosted":false,'
+        '"base_url":"http://127.0.0.1:11434","model":"m","models":{"path":'
+        '"/api/tags","list":"models","id":"name"},"model_settings":'
+        '{"context":100,"keep_loaded":"a week"}}]}';
+    await studio(tester);
+    await tapMenu(tester, 'studio-connections');
+    expect(boxProblem(tester, 'context'), 'Must be 512 to 262,144.');
+    expect(find.text('Pick one of these.'), findsOneWidget);
+    await type(tester, 'context', '8192');
+    expect(boxProblem(tester, 'context'), isNull);
+  });
+
   testWidgets('privacy: how private, and what to do past that', (tester) async {
     final s = await studio(tester);
     await tapMenu(tester, 'studio-connections');
@@ -462,6 +544,21 @@ void main() {
     await tester.pumpAndSettle();
     final c = s.connections.byId('ollama')!;
     expect([c.maxLabel, c.onExceed], [DataLabel.private, OnExceed.redact]);
+  });
+
+  testWidgets('a local engine given a public address shows as a service, with '
+      'a limit and no secret text', (tester) async {
+    final s = await studio(tester);
+    s.settings.change('connections.local_any_host', true, author: Author.owner);
+    await tapMenu(tester, 'studio-connections');
+    await addFromPreset(tester, 'ollama');
+    expect(byKey('no-cost-ollama'), findsOneWidget);
+    expect(find.text('Secret'), findsOneWidget);
+    await type(tester, 'address', 'https://llm.example.com');
+    expect(byKey('no-cost-ollama'), findsNothing);
+    expect(find.text('Data leaves this PC'), findsOneWidget);
+    expect(find.text('Secret'), findsNothing);
+    expect(s.connections.byId('ollama')!.maxLabel, DataLabel.public);
   });
 
   testWidgets('Delete says what uses it, asks first, and takes the key too', (
@@ -610,7 +707,9 @@ void main() {
     expect(s.connections.all.map((c) => c.id), ['ollama']);
     s.connections.remove('ollama');
     expect(disk.connections, isNot(contains(fakeKey)));
-    expect(disk.oldConnections, isNull, reason: 'a copy would keep the key');
+    // The entry that was left out is in the copy, but its key isn't.
+    expect(disk.oldConnections, contains('"leaky"'));
+    expect(disk.oldConnections, isNot(contains(fakeKey)));
   });
 }
 

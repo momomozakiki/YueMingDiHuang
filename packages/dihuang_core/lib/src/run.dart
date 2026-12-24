@@ -7,11 +7,15 @@ import 'connection.dart';
 import 'graph.dart';
 import 'host_node.dart';
 import 'key.dart';
+import 'mcp_box.dart';
 import 'model_list.dart' show ReadEnvironment, offMessage;
+import 'model_setting.dart';
 import 'node_type.dart';
 import 'problem.dart';
 import 'settings.dart';
 import 'subgraph.dart';
+import 'tool_loop.dart';
+import 'tool_server.dart';
 
 const promptNodeTypeId = 'core.prompt';
 const agentNodeTypeId = 'core.agent';
@@ -29,6 +33,9 @@ NodeType promptNodeType() => NodeType(
   ],
 );
 
+/// The Agent's inputs that take tools.
+const agentToolSockets = ['tools', 'tools_2'];
+
 /// The Agent node: sends its prompt to the model behind its connection and
 /// streams the reply out.
 NodeType agentNodeType() => NodeType(
@@ -37,10 +44,14 @@ NodeType agentNodeType() => NodeType(
   category: 'Agents',
   description:
       'Asks the model behind its connection and streams the reply. '
-      'Instructions say how it should answer.',
+      'Instructions say how it should answer. Link an MCP server into tools '
+      'to let it use some.',
   inputs: const [
     SocketSpec('connection', 'connection', required: true),
     SocketSpec('prompt', 'text', required: true),
+    SocketSpec('tools', toolsSocketType),
+    // Two boxes at most: a model picks worse from a longer list of tools.
+    SocketSpec('tools_2', toolsSocketType, label: 'more tools'),
   ],
   outputs: const [SocketSpec('reply', 'text')],
   settings: const [
@@ -64,10 +75,12 @@ NodeType outputNodeType() => NodeType(
 );
 
 /// The node types a run understands, apart from Connection.
-List<NodeType> agentNodeTypes() => [
+List<NodeType> agentNodeTypes({bool servers = true}) => [
   promptNodeType(),
   agentNodeType(),
   outputNodeType(),
+  mcpBoxNodeType(hidden: !servers),
+  mcpToolNodeType(hidden: !servers),
 ];
 
 /// Runs and what they may do (stage 3). Read them with [RunLimits.of].
@@ -99,8 +112,9 @@ const runSettings = [
     min: 16,
     max: 393216,
     description:
-        'Most tokens one agent call may write. A bigger number can cost more '
-        'on a paid service.',
+        'Most tokens one agent call may write, for a connection without a '
+        'longest reply of its own. A bigger number can cost more on a paid '
+        'service.',
   ),
   SettingDef.choice(
     'runs.cost_ask',
@@ -179,11 +193,24 @@ enum AskReason {
   leavesPc,
 }
 
-/// One connection a run wants to use, and why it asks first.
+/// One connection or MCP server a run wants to use, and why it asks first.
 class ApprovalAsk {
-  const ApprovalAsk(this.connection, this.reasons);
-  final Connection connection;
+  const ApprovalAsk(this.who, this.reasons);
+  final KeyUser who;
   final Set<AskReason> reasons;
+
+  /// The model connection, or null for an MCP server.
+  Connection? get connection => switch (who) {
+    final Connection c => c,
+    _ => null,
+  };
+
+  /// Its address, for a person to read.
+  String get address => switch (who) {
+    Connection(:final baseUrl) => baseUrl,
+    ToolServer(:final place) => place,
+    _ => '${who.uri}',
+  };
 }
 
 /// Asks the owner; true means go ahead. Only the app asks, never an agent.
@@ -195,19 +222,28 @@ class RunApprovals {
   final _costs = <String>{};
   final _data = <String>{};
 
-  /// A hosted service may charge, so it counts as costing money.
-  static bool costsMoney(Connection c) => c.hosted;
+  /// A service on the internet may charge, so it counts as costing money.
+  static bool costsMoney(Connection c) => c.onInternet;
 
   /// Text sent to a hosted service or another computer leaves this PC.
   static bool leavesPc(Connection c) =>
-      c.hosted || !Connection.isThisMachine(c.uri?.host ?? '');
+      c.onInternet || !Connection.isThisMachine(c.uri?.host ?? '');
 
   /// A yes is for this connection at this address; a changed address asks
   /// again.
-  static String _key(Connection c) => '${c.id} ${c.baseUrl.trim()}';
+  static String _key(KeyUser c) => switch (c) {
+    ToolServer(:final id, :final address) => 'server $id ${address.trim()}',
+    Connection(:final id, :final baseUrl) => '$id ${baseUrl.trim()}',
+    _ => '${c.kindName} ${c.id} ${c.uri}',
+  };
 
-  /// What must be asked before [connections] are used under [limits].
-  List<ApprovalAsk> needed(Iterable<Connection> connections, RunLimits limits) {
+  /// What must be asked before [connections] and [servers] are used under
+  /// [limits].
+  List<ApprovalAsk> needed(
+    Iterable<Connection> connections,
+    RunLimits limits, {
+    Iterable<ToolServer> servers = const [],
+  }) {
     final asks = <ApprovalAsk>[];
     final seen = <String>{};
     for (final c in connections) {
@@ -222,13 +258,19 @@ class RunApprovals {
       };
       if (reasons.isNotEmpty) asks.add(ApprovalAsk(c, reasons));
     }
+    for (final s in servers) {
+      if (!s.hosted || !seen.add(_key(s))) continue;
+      if (limits.dataAsk != 'first_time' || !_data.contains(_key(s))) {
+        asks.add(ApprovalAsk(s, const {AskReason.leavesPc}));
+      }
+    }
     return asks;
   }
 
   /// Remembers a yes to [asks].
   void grant(List<ApprovalAsk> asks) {
     for (final a in asks) {
-      final key = _key(a.connection);
+      final key = _key(a.who);
       if (a.reasons.contains(AskReason.costsMoney)) _costs.add(key);
       if (a.reasons.contains(AskReason.leavesPc)) _data.add(key);
     }
@@ -263,8 +305,8 @@ class NodeRunState {
   /// Tokens an agent wrote, once it is done and its server said.
   final int? outputTokens;
 
-  /// How private the node's text is, once it is done: the highest data
-  /// label of what went into it.
+  /// How private the node's text and message are: the highest data label of
+  /// what went into them. Null when nothing said so, as before it starts.
   final DataLabel? label;
 
   /// A plain sentence: a problem, a retry, or a note such as "stopped at the
@@ -349,6 +391,8 @@ Future<RunResult> runGraph({
   RetryWait wait = realRetryWait,
   ChatCall chat = streamChat,
   Map<String, HostNodeRun> hostNodes = const {},
+  ServerAccess? servers,
+  ToolLimits toolLimits = const ToolLimits(),
 }) async {
   final plan = planRun(
     graph,
@@ -358,6 +402,7 @@ Future<RunResult> runGraph({
     readEnvironment: readEnvironment,
     keyCheck: keyCheck,
     hostTypes: hostNodes.keys.toSet(),
+    servers: servers,
   );
   if (plan.problems.isNotEmpty) {
     return RunResult(
@@ -366,7 +411,11 @@ Future<RunResult> runGraph({
       message: plan.problems.first.message,
     );
   }
-  final asks = approvals.needed(plan.connections.values, limits);
+  final asks = approvals.needed(
+    plan.connections.values,
+    limits,
+    servers: [for (final b in plan.boxes.values) b.server],
+  );
   if (asks.isNotEmpty) {
     if (!await approve(asks)) {
       return const RunResult(
@@ -439,6 +488,63 @@ Future<RunResult> runGraph({
           'connection',
         );
         tell(id, const NodeRunState(NodeRunStatus.done));
+      case mcpBoxNodeTypeId:
+        // It waits until an agent uses it.
+        values[SocketRef(id, 'tools')] = id;
+      case mcpToolNodeTypeId:
+        final box = plan.boxes[id]!;
+        ToolUse? use;
+        ToolBelt? belt;
+        try {
+          belt = await ToolBelt.open(
+            servers!,
+            [box],
+            limits: toolLimits,
+            agent: id,
+            tell: tell,
+            stop: stop,
+          );
+          use = await belt.useOnly(
+            (tool) => textArguments(
+              tool,
+              field: _setting(node, types, 'field'),
+              text: input('text'),
+              more: jsonObject(_setting(node, types, 'more'))!,
+            ),
+            known: labelOf('text'),
+          );
+        } on ServerProblem catch (e) {
+          use = e.code == 'stopped' ? null : ToolUse.no(e.code, e.message);
+        }
+        await belt?.close(NodeRunStatus.done);
+        if (use == null || (stop?.stopped ?? false)) {
+          stopped = true;
+          tell(
+            id,
+            const NodeRunState(NodeRunStatus.stopped, message: 'Stopped.'),
+          );
+          continue;
+        }
+        if (!use.ok) {
+          failedNode = '${box.server.name} in $id';
+          tell(
+            id,
+            NodeRunState(
+              NodeRunStatus.failed,
+              message: use.code == 'refused'
+                  ? 'You said no, so nothing was sent.'
+                  : use.text,
+            ),
+          );
+          continue;
+        }
+        final label = higherLabel(labelOf('text'), use.label);
+        values[SocketRef(id, 'text')] = use.text;
+        labels[SocketRef(id, 'text')] = label;
+        tell(
+          id,
+          NodeRunState(NodeRunStatus.done, text: use.text, label: label),
+        );
       case passNodeTypeId:
         final link = g.linkInto(SocketRef(id, 'in'));
         values[SocketRef(id, 'value')] = input('in');
@@ -461,38 +567,100 @@ Future<RunResult> runGraph({
       case agentNodeTypeId:
         final c = plan.connections[input('connection')]!;
         final outputs = _outputsFed(g, SocketRef(id, 'reply'));
-        final messages = _messages(
-          _setting(node, types, 'instructions'),
-          input('prompt'),
-        );
-        // The instructions are typed by the owner; the prompt may come
-        // from a tool.
-        final gate = gateLabels(c, messages, [
-          for (final m in messages)
-            m.role == 'user' ? labelOf('prompt') : DataLabel.public,
-        ]);
-        if (gate.blocked != null) {
+        void fail(NodeRunState s) {
           failedNode = '${c.name} in $id';
-          final s = NodeRunState(NodeRunStatus.failed, message: gate.blocked!);
           tell(id, s);
+          // Show the failure where the reply would have been too.
           for (final o in outputs) {
             showsFailure.add(o);
             tell(o, s);
           }
-          continue;
         }
-        final r = await chatWithRetries(
-          c,
-          ChatRequest(
-            messages: gate.messages,
-            maxTokens: limits.maxOutputTokens,
-          ),
-          limits,
-          readEnvironment,
-          stop,
-          wait,
-          chat,
-          (s) {
+
+        final boxes = {
+          for (final key in agentToolSockets) ?plan.boxes[input(key)],
+        }.toList();
+        ToolBelt? belt;
+        if (boxes.isNotEmpty) {
+          tell(
+            id,
+            const NodeRunState(
+              NodeRunStatus.running,
+              message: 'Connecting to its tools…',
+            ),
+          );
+          try {
+            belt = await ToolBelt.open(
+              servers!,
+              boxes,
+              limits: toolLimits,
+              agent: id,
+              tell: tell,
+              stop: stop,
+            );
+          } on ServerProblem catch (e) {
+            for (final b in boxes) {
+              tell(
+                b.nodeId,
+                NodeRunState(
+                  e.code == 'stopped'
+                      ? NodeRunStatus.stopped
+                      : NodeRunStatus.failed,
+                  message: e.message,
+                ),
+              );
+            }
+            if (e.code == 'stopped') {
+              stopped = true;
+              tell(
+                id,
+                const NodeRunState(NodeRunStatus.stopped, message: 'Stopped.'),
+              );
+            } else {
+              fail(NodeRunState(NodeRunStatus.failed, message: e.message));
+            }
+            continue;
+          }
+        }
+        final messages = _messages(
+          [
+            _setting(node, types, 'instructions').trim(),
+            if (belt != null) toolRules,
+          ].where((t) => t.isNotEmpty).join('\n\n'),
+          input('prompt'),
+        );
+        final r = await toolLoop(
+          connection: c,
+          messages: messages,
+          // The instructions are typed by the owner; the prompt may come
+          // from a tool.
+          labels: [
+            for (final m in messages)
+              m.role == 'user' ? labelOf('prompt') : DataLabel.public,
+          ],
+          tools: belt?.tools ?? const [],
+          maxRounds: belt == null ? 1 : toolLimits.rounds,
+          carryOut:
+              (call, args, {required round, required cutOff, required known}) {
+                tell(
+                  id,
+                  NodeRunState(
+                    NodeRunStatus.running,
+                    message: 'Round $round: ${call.name}',
+                    // The model writes the name, and may put in it what it read.
+                    label: known,
+                  ),
+                );
+                return belt == null
+                    ? Future.value()
+                    : belt.call(call, args, cutOff: cutOff, known: known);
+              },
+          limits: limits,
+          readEnvironment: readEnvironment,
+          stop: stop,
+          wait: wait,
+          chat: chat,
+          tell: (s) {
             tell(id, s);
             if (s.status == NodeRunStatus.running) {
               for (final o in outputs) {
@@ -501,41 +669,47 @@ Future<RunResult> runGraph({
             }
           },
         );
-        if (!r.ok) {
-          final status = r.code == 'stopped'
+        final reply = r.reply;
+        final text = reply?.content ?? '';
+        final byStop =
+            r.outcome == ToolLoopOutcome.stopped || (stop?.stopped ?? false);
+        // Without tools a model can still ask for one; its words are the
+        // answer then, as before.
+        final answered =
+            r.outcome == ToolLoopOutcome.answered ||
+            (belt == null && r.outcome == ToolLoopOutcome.halted && !byStop);
+        await belt?.close(
+          answered
+              ? NodeRunStatus.done
+              : byStop
               ? NodeRunStatus.stopped
-              : NodeRunStatus.failed;
-          tell(
-            id,
-            NodeRunState(
-              status,
-              text: r.content,
-              thinking: r.thinking,
-              message: r.message!,
-            ),
+              : NodeRunStatus.done,
+        );
+        if (!answered) {
+          final s = NodeRunState(
+            byStop ? NodeRunStatus.stopped : NodeRunStatus.failed,
+            text: text,
+            thinking: r.thinking,
+            // Half a reply is as private as a whole one.
+            label: r.sent,
+            message: byStop
+                ? 'Stopped.'
+                : r.outcome == ToolLoopOutcome.roundsUsed
+                ? 'The agent used all ${toolLimits.rounds} of its rounds and '
+                      'was still using tools. You can raise "Rounds" under '
+                      'Tools in Settings.'
+                : r.message,
           );
-          if (status == NodeRunStatus.stopped) {
+          if (byStop) {
             stopped = true;
+            tell(id, s);
           } else {
-            failedNode = '${c.name} in $id';
-            // Show the failure where the reply would have been too.
-            for (final o in outputs) {
-              showsFailure.add(o);
-              tell(
-                o,
-                NodeRunState(
-                  NodeRunStatus.failed,
-                  text: r.content,
-                  thinking: r.thinking,
-                  message: r.message!,
-                ),
-              );
-            }
+            fail(s);
           }
           continue;
         }
-        values[SocketRef(id, 'reply')] = r.content;
-        labels[SocketRef(id, 'reply')] = gate.sent;
+        values[SocketRef(id, 'reply')] = text;
+        labels[SocketRef(id, 'reply')] = r.sent;
         plan.thinking[SocketRef(id, 'reply')] = r.thinking;
         final out = r.outputTokens;
         tokens = out == null || tokens == null ? null : tokens + out;
@@ -543,18 +717,20 @@ Future<RunResult> runGraph({
           id,
           NodeRunState(
             NodeRunStatus.done,
-            text: r.content,
+            text: text,
             thinking: r.thinking,
             outputTokens: out,
-            label: gate.sent,
-            message: r.hitLimit
-                ? 'Stopped at the output token limit '
-                      '(${limits.maxOutputTokens}). You can raise "Max output '
-                      'tokens" under Runs in Settings.'
-                : gate.redacted > 0
-                ? 'Sent with ${gate.redacted} part(s) left out, as '
-                      '${c.name} only takes ${c.maxLabel.name} text.'
-                : '',
+            label: r.sent,
+            message: [
+              if (belt?.usedText case final used? when used.isNotEmpty) used,
+              if (reply!.hitLimit)
+                'Stopped at the output token limit '
+                    '(${longestReplyOf(c, limits.maxOutputTokens)}). '
+                    '${longestReplyAdvice(c)}'
+              else if (r.redacted > 0)
+                'Sent with ${r.redacted} part(s) left out, as '
+                    '${c.name} only takes ${c.maxLabel.name} text.',
+            ].join(' '),
           ),
         );
       default:
@@ -689,7 +865,22 @@ LabelGate gateLabels(
       );
     }
     redacted++;
-    out.add(ChatMessage(m.role, redactionMarker(label)));
+    final marker = redactionMarker(label);
+    out.add(
+      m.toolCallId == null
+          ? m.toolCalls.isEmpty
+                ? ChatMessage(m.role, marker)
+                // Its calls stay, or the answers to them would hang loose; what
+                // they say is left out.
+                : ChatMessage.assistant(
+                    marker,
+                    toolCalls: [
+                      for (final t in m.toolCalls)
+                        ChatToolCall(t.id, t.name, '{}'),
+                    ],
+                  )
+          : ChatMessage.tool(m.toolCallId!, marker),
+    );
   }
   return LabelGate(List.unmodifiable(out), sent, redacted, null);
 }
@@ -772,8 +963,13 @@ Future<ChatResult> chatWithRetries(
 /// order they run, the connections the agents use, or the problems that
 /// stop the run.
 class RunPlan {
-  RunPlan(this.order, this.connections, this.problems, {Graph? graph})
-    : graph = graph ?? Graph(id: 'empty');
+  RunPlan(
+    this.order,
+    this.connections,
+    this.problems, {
+    Graph? graph,
+    this.boxes = const {},
+  }) : graph = graph ?? Graph(id: 'empty');
   final List<String> order;
 
   /// The graph that runs: the one planned, with every Subgraph node
@@ -783,6 +979,9 @@ class RunPlan {
   /// By connection id.
   final Map<String, Connection> connections;
   final List<GraphProblem> problems;
+
+  /// The MCP boxes that agents use, by node id.
+  final Map<String, McpBox> boxes;
 
   /// Thinking of each agent's reply, passed to the Output nodes it feeds.
   final thinking = <SocketRef, String>{};
@@ -798,6 +997,7 @@ RunPlan planRun(
   ReadEnvironment? readEnvironment,
   StoredKeyCheck? keyCheck,
   Set<String> hostTypes = const {},
+  ServerAccess? servers,
 }) {
   final env = readEnvironment ?? (String name) => Platform.environment[name];
   final (flat, deep) = flattenGraph(
@@ -828,6 +1028,8 @@ RunPlan planRun(
     agentNodeTypeId,
     outputNodeTypeId,
     connectionNodeTypeId,
+    mcpBoxNodeTypeId,
+    mcpToolNodeTypeId,
     passNodeTypeId,
   };
   final order = <String>[];
@@ -851,7 +1053,8 @@ RunPlan planRun(
       p(
         'cant_run_node',
         'Node $id (${type?.title ?? node.typeId}) can\'t run yet: only '
-            'Prompt, Agent, Output and Connection nodes run in this version.',
+            'Prompt, Agent, Output, Connection and MCP nodes run in this '
+            'version.',
         [id],
       );
     } else {
@@ -892,6 +1095,7 @@ RunPlan planRun(
   }
 
   final connections = <String, Connection>{};
+  final boxes = <String, McpBox>{};
   for (final id in order) {
     final node = graph.nodes[id]!;
     switch (node.typeId) {
@@ -913,9 +1117,64 @@ RunPlan planRun(
         problems.addAll(found);
         if (c == null) continue;
         connections[cid] = c;
+      case mcpBoxNodeTypeId || mcpToolNodeTypeId:
+        final (box, found) = readMcpBox(id, node.settings, servers);
+        if (node.typeId == mcpToolNodeTypeId) {
+          if (box != null && box.picks.length > 1) {
+            p('mcp_server', 'MCP tool $id takes one tool. Tick only one.', [
+              id,
+            ]);
+          }
+          if (jsonObject(_setting(node, types, 'more')) == null) {
+            p(
+              'mcp_server',
+              'What MCP tool $id has under "More for the tool" is not a JSON '
+                  'object, such as {"count": 5}.',
+              [id],
+            );
+          }
+        }
+        for (final why in found) {
+          p('mcp_server', why, [id]);
+        }
+        if (box != null) boxes[id] = box;
     }
   }
-  return RunPlan(order, connections, problems, graph: graph);
+
+  // The node a value comes from, through the sockets of subgraphs.
+  Node? source(String id, String key) {
+    var link = graph.linkInto(SocketRef(id, key));
+    while (link != null) {
+      final from = graph.nodes[link.from.node];
+      if (from?.typeId != passNodeTypeId) return from;
+      link = graph.linkInto(SocketRef(from!.id, 'in'));
+    }
+    return null;
+  }
+
+  // What a box reads goes to its agent's model, so a pair that can't work is
+  // said now, before anything is sent or paid for.
+  for (final id in order) {
+    if (graph.nodes[id]!.typeId != agentNodeTypeId) continue;
+    final from = source(id, 'connection');
+    final c = from == null
+        ? null
+        : connections[_setting(from, types, 'connection')];
+    if (c == null || c.onExceed != OnExceed.block) continue;
+    for (final key in agentToolSockets) {
+      final box = boxes[source(id, key)?.id];
+      if (box == null || box.server.label.index <= c.maxLabel.index) continue;
+      p(
+        'too_private',
+        'What ${box.server.name} reads counts as ${box.server.label.name}, and '
+            '${c.name} only takes ${c.maxLabel.name} text. Link agent $id to '
+            'another connection, or change one of the two on the Connections '
+            'page.',
+        [id, key],
+      );
+    }
+  }
+  return RunPlan(order, connections, problems, graph: graph, boxes: boxes);
 }
 
 /// Checks the connection [cid] picked on Connection node [nodeId]: that one

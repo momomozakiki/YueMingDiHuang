@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// The menu that holds each menu bar item.
 const menuOf = {
   'studio-new': 'file',
+  'studio-new-chat': 'file',
   'studio-open': 'file',
   'studio-save': 'file',
   'studio-save-as': 'file',
@@ -19,6 +20,8 @@ const menuOf = {
   'studio-group': 'edit',
   'studio-make-subgraph': 'edit',
   'studio-collapse': 'edit',
+  'studio-view-canvas': 'view',
+  'studio-view-chat': 'view',
   'studio-zoom-in': 'view',
   'studio-zoom-out': 'view',
   'studio-zoom-reset': 'view',

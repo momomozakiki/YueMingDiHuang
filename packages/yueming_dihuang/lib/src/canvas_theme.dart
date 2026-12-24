@@ -29,6 +29,7 @@ class CanvasTheme {
       'number': Color(0xFF6FA8DC),
       'bool': Color(0xFFE69F5C),
       'connection': Color(0xFFD9B44A),
+      'tools': Color(0xFFB79AE0),
       'any': Color(0xFFB0B0B0),
     },
   });
