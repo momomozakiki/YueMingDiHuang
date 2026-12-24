@@ -124,6 +124,7 @@ class ExampleHostState extends State<ExampleHost> {
       connections: widget.host.connections,
       approve: _approve,
       askAgentRun: _askAgentRun,
+      askAgentOutput: _askAgentOutput,
       chat: widget.host.chat,
       nodes: widget.host.nodes(),
     ),
@@ -170,7 +171,7 @@ class ExampleHostState extends State<ExampleHost> {
     'Send this run?',
     [
       for (final a in asks)
-        '${a.connection.name}: '
+        '${a.who.name}: '
             '${a.reasons.contains(AskReason.costsMoney) ? 'may cost money. ' : ''}'
             '${a.reasons.contains(AskReason.leavesPc) ? 'your text leaves this PC.' : ''}',
     ].join('\n'),
@@ -179,6 +180,13 @@ class ExampleHostState extends State<ExampleHost> {
   Future<bool> _askAgentRun(Author agent) => _ask(
     'Run this graph?',
     '${agent.name.isEmpty ? 'An agent' : agent.name} asks to run the graph.',
+  );
+
+  Future<bool> _askAgentOutput(Author agent, List<String> nodeIds) => _ask(
+    'Give private text to this agent?',
+    'The text in Output ${nodeIds.join(', ')} is private. A yes sends it to '
+        '${agent.name.isEmpty ? 'the agent' : agent.name} and the AI model it '
+        'uses.',
   );
 
   @override

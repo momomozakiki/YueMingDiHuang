@@ -1110,3 +1110,273 @@ host also on Flutter 3.47.0, the lowest they claim):
 - `apps/dihuang_studio/test/connections_test.dart` and `saved_key_run_test.dart`: the settings on
   the page, after a restart, and in the request of a run on the canvas.
 - Not proven: a real Ollama, SGLang or DeepSeek. The requests follow their documents.
+
+### Chat 3: Saved chats
+
+Goal: chats are kept on this PC, one file each, before there is a screen for them.
+
+- [x] Each chat is one file in `chats/` in the studio's own folder: its name, connection, model,
+      instructions, own model settings, switches, and its messages with who wrote each reply and
+      the tokens the server counted.
+- [x] A file is written next to the old one and then swapped in, so a crash can't leave half a chat.
+- [x] A damaged file, or one from a newer version, is reported and left where it is; the other
+      chats still open.
+- [x] A chat's file never holds a key: only the connection's id is in it, and a file that holds
+      what looks like a key is refused.
+- [x] Deleting a chat deletes its file, and Undo brings both back.
+- [x] What goes to the model is worked out from the saved chat: its instructions and its newest
+      messages, so a follow-up works and a long chat loses its oldest questions first.
+
+Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
+
+- `packages/dihuang_core/test/saved_chat_test.dart`: every field saved and read again, twelve
+  kinds of damage, a newer version, a key in five places, and what is sent for a short, a long and
+  a failed chat.
+- `apps/dihuang_studio/test/chat_library_test.dart`: real files on disk. A restart, a save that
+  stopped in the middle, damaged files next to good ones, delete and Undo while a save is under
+  way, and a full disk.
+
+### Chat 4: The chat screen
+
+Goal: plain chat in three columns, beside the canvas.
+
+- [x] Canvas and Chat are a switch in the top bar and in the View menu. The canvas stays as it is
+      underneath, and a run on it goes on; no key pressed on Chat reaches it.
+- [x] Left: New chat (Ctrl+N), a search over names and messages, and a box for each chat with its
+      connection and when it was last used. A chat can be renamed, and deleted with Undo.
+- [x] Middle: replies stream in, with headings, lists, tables and code drawn as such and the
+      model's thinking folded. Enter sends, Shift+Enter makes a line, and Enter that ends a word
+      being composed, as in Chinese, doesn't send.
+- [x] Stop keeps what has arrived. A reply that failed says why, and Try again asks anew.
+- [x] Every message sends the chat so far. Past the size in Settings, or the model's own, the
+      oldest messages are left out and a line in the chat says so.
+- [x] Right: the model, whether data leaves this PC, the tokens the server counted, and
+      instructions, longest reply and randomness for this chat only.
+- [x] A paid message asks as a paid run does. A message that holds what looks like a key isn't sent.
+- [x] A reply on its way is written to disk every 5 seconds, and closing the app keeps what came.
+
+Not here yet: Plan first and Memory (chats 8 and 9). Nothing on the screen stands in for them.
+
+Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
+
+- `apps/dihuang_studio/test/chat_desk_test.dart`: sending, two chats at once, paid questions, seven
+  reasons not to send, long chats, deleting while a reply comes in, and a restart in the middle of
+  one; then two turns, Stop, a refused key and a server that isn't running over real sockets.
+- `apps/dihuang_studio/test/chat_screen_test.dart`: the screen in the whole studio, with keys and
+  mouse, also in the smallest window (960 by 600).
+- `apps/dihuang_studio/test/chat_text_test.dart`: how a reply is read and drawn.
+- Not proven: a real Windows PC, a Chinese input method there, and a real Ollama, SGLang or
+  DeepSeek. No paid message was sent.
+
+### Chat 4b: Rename on the box, and chats for agents
+
+Goal: a chat is renamed where it is listed, by the person or by an agent the person lets in.
+
+- [x] A double-click on a chat's box, its pencil or F2 renames it in place. Enter or a click
+      elsewhere saves, Esc leaves the old name. A single click still opens the chat at once.
+- [x] Two tools: `list_chats` gives each chat's id, title and when it was last used, never a message;
+      `rename_chat` gives one a new title.
+- [x] One set of rules for every rename, in the core: one line, at most 80 characters, no key, and
+      an empty name goes back to the first message.
+- [x] The box says which agent renamed the chat, with Undo and Keep, also after a restart. With
+      several, one line above the list undoes or keeps them all. Undo goes back to the person's own
+      name, however many agents renamed it since.
+- [x] Chats have a switch of their own, off at first (`chat.agent_access`). MCP access set to read
+      only leaves just the list. The calls count towards the same limit a minute as the canvas's.
+- [x] Agents outside the app come in through MCP and those inside it call the same `ChatTools`. No
+      agent inside uses them yet: a Builder gets the canvas tools only, as before.
+
+`AgentTools` in the core now holds the checks that every set of tools shares, and `ToolGroup` puts
+the canvas's and the chats' tools behind one server.
+
+Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
+
+- `packages/dihuang_core/test/saved_chat_tools_test.dart`: what an agent gets and doesn't, every rule, the
+  switch, the shared limit, undo, and the chat's file.
+- `apps/dihuang_studio/test/studio_mcp_test.dart`: a real MCP client on a real socket is refused,
+  then lists and renames once the switch is on, and the owner undoes it on the box.
+- `apps/dihuang_studio/test/chat_screen_test.dart` and `chat_desk_test.dart`: renaming with mouse
+  and keys, while a reply comes in, and while an agent renames the same chat.
+- Not proven: a real Windows PC, and Claude Code itself.
+
+### Chat 5: Tokens and speed
+
+Goal: the right side of a chat shows everything the server says about its tokens, and nothing it
+doesn't say.
+
+- [x] Tokens from cache and thinking tokens, read from where each kind of server puts them. A 0 the
+      server sent shows as 0; a figure it left out reads "not reported".
+- [x] How full the model is, as text and a bar, only when its context size is known. The last
+      thinking isn't counted, because it isn't sent back.
+- [x] First word, whole reply and speed of the last reply, by the app's own clock, or by the
+      server's where it gives its writing time.
+- [x] The figures are kept with each reply in the chat's file. Older chats open as before.
+
+Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
+
+- `packages/dihuang_core/test/reply_counts_test.dart`: replies from each kind of server over real
+  sockets, with and without each figure, wrong figures, and a reply that broke off.
+- `apps/dihuang_studio/test/chat_screen_test.dart`: the figures on the screen and after a restart.
+
+### Chat 6: Cost and spending limit
+
+Goal: no paid call can take a service past the limit its owner set.
+
+- [x] Money is whole billionths of a US dollar and prices are texts in the presets, with the day
+      and page they came from (DeepSeek's on 2026-12-24). A cost is rounded up once, at the end.
+- [x] Before every paid call (a chat's, a run's, a builder's and each retry) the most it could cost
+      is set aside: a token for each byte of the request and the longest reply, at the peak price. A
+      call that could pass the limit isn't made, and says so.
+- [x] Afterwards the real cost takes its place. A reply with no token counts, or one that was
+      stopped or broke off, stays counted at its most. A request the service refused counts nothing.
+- [x] All connections to DeepSeek's own address share one count, at its listed prices; any other
+      address has a count of its own and needs a price and a limit first. Deleting a
+      connection clears nothing. Without a price or a limit nothing paid is sent.
+- [x] The record is `usage.jsonl` in the app's folder, only ever added to, one JSON object a line: a
+      `hold` before a call and a `done` or `free` after it. It holds no message, no chat title and no
+      key. A line cut off by a crash is marked and passed over; any other damage stops paid calls.
+- [x] The file is locked from reading to writing, so two windows of the app can't both take the last
+      of a limit.
+- [x] The right side of a chat shows its cost, the likely bill at the price of the hour, and the limit;
+      from 80% on, a line above the message box says so.
+- [x] "Usage and limit" on the Connections page: the limit, the price (one's own goes before the
+      listed one), and the calls by day, chat or model, with the share from cache and a CSV file.
+- [x] No agent can see or change a limit or a price.
+
+A chat still asks before every paid message, as a run does. `chat.cost_ask` can change that to the
+first message of each chat, and only the owner can loosen it.
+
+Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
+
+- `packages/dihuang_core/test/price_test.dart` and `spend_test.dart`: exact costs, the peak hours,
+  one unit below and exactly at the limit, two windows at once, retries, replies cut off or with no
+  counts, and a record that is torn, damaged, newer, full or taken away.
+- `apps/dihuang_studio/test/spend_studio_test.dart`: real files on disk, then a paid chat, a run and the
+  Connections page in the whole studio.
+- Not proven: a real Windows PC, with its file locks, and a real DeepSeek bill. No paid message was
+  sent. Chinese public holidays aren't known to the app, so the likely bill can be a little high.
+
+### MCP 1: Servers on the Connections page
+
+Goal: the owner adds an MCP server, sees what it offers, and nothing of it runs.
+
+- [x] A server is kept like a connection, in `servers.json` in the app's folder: a name, an address, a
+      switch, what it may do, how private what it gives is, and its tools at the last test. A key is in
+      the system's key store, for that address only, and apart from the keys of connections.
+- [x] Test asks for the list of tools and runs none. It tries the newest way of starting (2026-07-28)
+      and takes the older one (`initialize`) when the server turns that away.
+- [x] Every request goes to the server's own address. Redirects aren't followed, a server on this PC is
+      reached without a proxy, one elsewhere needs https, and time and size have a limit.
+- [x] A tool that the server doesn't mark as only reading counts as one that changes things, and is
+      left out while access is read only, as it is at first.
+- [x] Each tool is kept with a fingerprint of all the server says about it, so one that changes is
+      pointed out at the next test.
+- [x] No message repeats a key or what a server wrote. Names and descriptions become one short line.
+- [x] Context7 is ready to pick; "Other MCP server" takes any address.
+
+Agents use the tools through a box on the canvas; that is MCP 2.
+
+Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
+
+- `apps/dihuang_studio/test/server_client_test.dart`: pretend servers over real sockets that work, refuse the
+  key, send the request elsewhere, never answer, are slow all the way, send too much, stop halfway,
+  answer nonsense, or list a tool twice. They are written without the package the app uses.
+- `apps/dihuang_studio/test/servers_page_test.dart`: adding, testing, changing and deleting on the page, once
+  with a real line to a pretend server.
+- `packages/dihuang_core/test/tool_server_test.dart`: the file, addresses, keys and damaged entries.
+- Not proven: a real Windows PC, and the real Context7. Nothing was sent to it.
+
+### MCP 2: The box on the canvas
+
+Goal: an agent uses the tools that the owner ticked, and no others, and the owner stays in charge.
+
+- [x] An MCP server node picks a server and ticks its tools; an agent takes two of them. An agent and a
+      Builder now share one tool loop (`tool_loop.dart`).
+- [x] Only the owner ticks. An edit by a Builder or an MCP agent that ticks a tool, or moves a tick to
+      another server, is taken back whole, inside subgraphs too.
+- [x] A tick holds the tool's fingerprint. When the server's description has changed, or marks it
+      differently, the run stops before the model is asked, and the box says what to read.
+- [x] A tool that isn't marked as only reading asks each time and shows exactly what is sent. So does
+      any tool on the internet once the agent has been sent private text. Secret text never goes out. A
+      no holds for the rest of the run.
+- [x] What a tool gives back is as private as its server, and is checked against the model's connection
+      before each round. A pair that can't work is said before the run.
+- [x] Limits on rounds, calls a minute, time and text; what looks like a key is never sent.
+- [x] Each use shows on the box. Stop ends a call, and takes away a question that is open.
+- [x] An MCP tool node runs one ticked tool with no model: text in, text out.
+- [x] The graph's file keeps the server's id and the ticks, never an address or a key.
+
+Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
+
+- `packages/dihuang_core/test/mcp_box_test.dart`: the rules above with a pretend server and model.
+- `packages/yueming_dihuang/test/mcp_box_view_test.dart`: picking, ticking, changed and gone tools.
+- `apps/dihuang_studio/test/server_call_test.dart`: calls over real sockets that answer, fail, hang, send too
+  much, are refused, moved or stopped.
+- `apps/dihuang_studio/test/mcp_box_run_test.dart`: a run through the whole studio with yes, no and Stop.
+- Not proven: a real Windows PC, the real Context7, and a real model that uses tools.
+
+### MCP 3: GitHub
+
+Goal: an agent reads the owner's repositories, and can't change one by mistake.
+
+- [x] GitHub is ready to pick, at `https://api.githubcopilot.com/mcp/`. GitHub's docs say that it is
+      there for every GitHub user, with or without Copilot; a few tools need Copilot. The page says
+      how to make a token that only reads, for the repositories picked.
+- [x] While access is read only, each request carries GitHub's own read-only switch
+      (`X-MCP-Readonly`), so a change is refused by the app and by GitHub, and by the token.
+- [x] A preset can name such headers. They go only to the address of the preset, and none can stand in
+      for the key.
+- [x] GitHub lists many tools, so a box starts with six that read code, issues and pull requests.
+- [x] What looks like a fine-grained token counts as a key wherever the app looks for one.
+
+Proof: `apps/dihuang_studio/test/github_server_test.dart` with a pretend GitHub, and the page in
+`servers_page_test.dart`. Not proven: the real GitHub with a real token, which is the owner's to make.
+
+### MCP 4: Files
+
+Goal: an agent reads the folders that the owner picks, through a program that the app starts and
+always stops.
+
+- [x] Files is ready to pick. It is the official `@modelcontextprotocol/server-filesystem`, at 2.5.0. It
+      needs Node.js 24 or later, which the app looks for and names when it is missing or too old.
+- [x] Download gets exactly the 13 packages in `presets/programs/files/package-lock.json`, by their
+      fingerprints, with no install script. A download that breaks off leaves nothing half-made.
+- [x] The servers file can only name the program. What is started comes with the app.
+- [x] No shell is used, so a folder's name can't be read as a command. The program gets a short list of
+      settings from the PC's environment, and no key that is in there.
+- [x] A whole drive, and any folder around or inside the app's own, is refused.
+- [x] It is started with its own read-only switch while access is read only. Saving is ticked for one
+      box at a time and asks each time. Deleting isn't possible: the program wants to ask the owner
+      itself, and this app doesn't let it.
+- [x] It starts for a test or a run and ends with it, on Stop, and when the app closes. A crash is said
+      and it isn't started again by itself.
+
+Proof: `apps/dihuang_studio/test/program_test.dart` with a pretend program that works, crashes, hangs,
+floods or won't start, and `files_page_test.dart`. Tried once on Linux with the real server on Node.js
+24.24: it read a file in the folder, refused one outside it, by `..` and by a link, saved only with
+changes allowed, and was gone afterwards. Not proven: Windows.
+
+### MCP 5: Web
+
+Goal: an agent opens web pages and searches the web, with no key and no paid service, and can't be
+sent into the owner's home network.
+
+- [x] Web is ready to pick. Its tools are part of the app: `open_page`, and `search_web` once the owner
+      gives the address of their own SearXNG (`docs/searxng.md`).
+- [x] A site's name is looked up once, and that address is checked and used. This PC, the home network
+      and other places that aren't on the open internet are refused, also when a page sends on to them,
+      five times at most. A secure page can't send on to an open one.
+- [x] A page becomes plain text of up to 20,000 characters at a time, without scripts, hidden text or
+      invisible characters, and says that it is the page's own text and no instruction.
+- [x] A page is read up to 2 MB, beside the app, and stopped with its call, so one that is made to be
+      hard to read can't hold the app up.
+- [x] No cookies, no sign-ins and no page that sent it are passed on.
+- [x] It counts as on the internet, so after private text each page and search asks first, and shows
+      the whole address or words that would go out.
+- [x] The test of SearXNG searches nothing. It says when JSON is off, when it is busy and when it isn't
+      running, and a search says which engines didn't answer.
+
+Left out for now: Tavily as a paid backup, as it needs an account and a key.
+
+Proof: `apps/dihuang_studio/test/web_tools_test.dart` with pretend sites and a pretend SearXNG, and
+`web_page_test.dart`. Not proven: a real page, a real SearXNG, and Windows.

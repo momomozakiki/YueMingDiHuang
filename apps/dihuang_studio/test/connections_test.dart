@@ -546,6 +546,21 @@ void main() {
     expect([c.maxLabel, c.onExceed], [DataLabel.private, OnExceed.redact]);
   });
 
+  testWidgets('a local engine given a public address shows as a service, with '
+      'a limit and no secret text', (tester) async {
+    final s = await studio(tester);
+    s.settings.change('connections.local_any_host', true, author: Author.owner);
+    await tapMenu(tester, 'studio-connections');
+    await addFromPreset(tester, 'ollama');
+    expect(byKey('no-cost-ollama'), findsOneWidget);
+    expect(find.text('Secret'), findsOneWidget);
+    await type(tester, 'address', 'https://llm.example.com');
+    expect(byKey('no-cost-ollama'), findsNothing);
+    expect(find.text('Data leaves this PC'), findsOneWidget);
+    expect(find.text('Secret'), findsNothing);
+    expect(s.connections.byId('ollama')!.maxLabel, DataLabel.public);
+  });
+
   testWidgets('Delete says what uses it, asks first, and takes the key too', (
     tester,
   ) async {
@@ -692,7 +707,9 @@ void main() {
     expect(s.connections.all.map((c) => c.id), ['ollama']);
     s.connections.remove('ollama');
     expect(disk.connections, isNot(contains(fakeKey)));
-    expect(disk.oldConnections, isNull, reason: 'a copy would keep the key');
+    // The entry that was left out is in the copy, but its key isn't.
+    expect(disk.oldConnections, contains('"leaky"'));
+    expect(disk.oldConnections, isNot(contains(fakeKey)));
   });
 }
 
