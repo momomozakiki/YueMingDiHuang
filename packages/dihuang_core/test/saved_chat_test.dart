@@ -49,8 +49,15 @@ final _full = SavedChat(
       connection: 'Engine on this PC',
       model: 'small-model',
       finishReason: 'stop',
-      inputTokens: 61,
-      outputTokens: 188,
+      counts: const ReplyCounts(
+        input: 61,
+        cached: 32,
+        output: 188,
+        thinking: 40,
+        firstWord: Duration(milliseconds: 420),
+        took: Duration(milliseconds: 9100),
+        speed: 21.66,
+      ),
       leftOut: 2,
     ),
     SavedMessage.user('And then?', at: _at),
@@ -90,12 +97,16 @@ void main() {
       expect(r.connection, 'Engine on this PC');
       expect(r.model, 'small-model');
       expect(r.finishReason, 'stop');
-      expect((r.inputTokens, r.outputTokens, r.leftOut), (61, 188, 2));
+      expect((r.counts.input, r.counts.output, r.leftOut), (61, 188, 2));
+      expect((r.counts.cached, r.counts.thinking), (32, 40));
+      expect(r.counts.firstWord, const Duration(milliseconds: 420));
+      expect(r.counts.took, const Duration(milliseconds: 9100));
+      expect(r.counts.speed, 21.66);
       expect(r.failed, isFalse);
       final cut = back.messages[3];
       expect(cut.problemCode, 'cut_off');
       expect(cut.problem, contains('before it was finished'));
-      expect(cut.inputTokens, isNull);
+      expect(cut.counts.input, isNull);
     });
 
     test('an empty chat comes back empty', () {

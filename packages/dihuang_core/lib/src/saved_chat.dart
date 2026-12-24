@@ -117,8 +117,7 @@ class SavedMessage {
       connection = '',
       model = '',
       finishReason = '',
-      inputTokens = null,
-      outputTokens = null,
+      counts = ReplyCounts.none,
       problemCode = null,
       problem = null,
       leftOut = 0;
@@ -130,8 +129,7 @@ class SavedMessage {
     this.connection = '',
     this.model = '',
     this.finishReason = '',
-    this.inputTokens,
-    this.outputTokens,
+    this.counts = ReplyCounts.none,
     this.problemCode,
     this.problem,
     this.leftOut = 0,
@@ -151,8 +149,8 @@ class SavedMessage {
   /// `stop`, `length`, or what the server said; empty when it said nothing.
   final String finishReason;
 
-  /// What the server counted; null when it didn't say.
-  final int? inputTokens, outputTokens;
+  /// What the server counted and how long it took.
+  final ReplyCounts counts;
 
   /// How the reply went wrong, as in [ChatResult]; null when it didn't.
   /// [text] then holds what arrived before that.
@@ -173,8 +171,14 @@ class SavedMessage {
     if (connection.isNotEmpty) 'connection': connection,
     if (model.isNotEmpty) 'model': model,
     if (finishReason.isNotEmpty) 'finish': finishReason,
-    'input_tokens': ?inputTokens,
-    'output_tokens': ?outputTokens,
+    'input_tokens': ?counts.input,
+    'cached_tokens': ?counts.cached,
+    'output_tokens': ?counts.output,
+    'thinking_tokens': ?counts.thinking,
+    'first_word_ms': ?counts.firstWord?.inMilliseconds,
+    'took_ms': ?counts.took?.inMilliseconds,
+    if (counts.speed case final s?)
+      'tokens_a_second': double.parse(s.toStringAsFixed(2)),
     if (problemCode != null) 'problem': {'code': problemCode, 'text': problem},
     if (leftOut > 0) 'left_out': leftOut,
   };
@@ -195,8 +199,18 @@ class SavedMessage {
           connection: _string(m, 'connection', or: ''),
           model: _string(m, 'model', or: ''),
           finishReason: _string(m, 'finish', or: ''),
-          inputTokens: _count(m, 'input_tokens'),
-          outputTokens: _count(m, 'output_tokens'),
+          counts: ReplyCounts(
+            input: _count(m, 'input_tokens'),
+            cached: _count(m, 'cached_tokens'),
+            output: _count(m, 'output_tokens'),
+            thinking: _count(m, 'thinking_tokens'),
+            firstWord: _span(m, 'first_word_ms'),
+            took: _span(m, 'took_ms'),
+            speed: switch (m['tokens_a_second']) {
+              final num n when n > 0 => n.toDouble(),
+              _ => null,
+            },
+          ),
           problemCode: p == null ? null : _string(p, 'code'),
           problem: p == null ? null : _string(p, 'text'),
           leftOut: _count(m, 'left_out') ?? 0,
@@ -467,6 +481,11 @@ int? _count(Map<String, Object?> m, String key) => switch (m[key]) {
   null => null,
   final int n when n >= 0 => n,
   _ => throw ChatFormatException('bad_format', 'It is damaged at "$key".'),
+};
+
+Duration? _span(Map<String, Object?> m, String key) => switch (_count(m, key)) {
+  null => null,
+  final n => Duration(milliseconds: n),
 };
 
 DateTime _time(Object? v, String what) =>

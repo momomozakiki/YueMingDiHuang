@@ -439,7 +439,7 @@ void main() {
         [for (final x in m) x.text],
         ['One planet?', 'Mars.', 'Again?', 'Mars.'],
       );
-      expect((m.last.inputTokens, m.last.outputTokens), (12, 3));
+      expect((m.last.counts.input, m.last.counts.output), (12, 3));
       expect(got.last.$2['messages'], [
         {'role': 'user', 'content': 'One planet?'},
         {'role': 'assistant', 'content': 'Mars.'},
