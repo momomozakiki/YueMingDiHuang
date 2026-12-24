@@ -54,6 +54,9 @@ abstract class FilePicker {
 
   /// Where to save a file for a spreadsheet.
   Future<String?> pickTable(String suggestedName);
+
+  /// A folder that a program may see.
+  Future<String?> pickFolder();
 }
 
 /// Files on this computer. The studio's own files go in
@@ -256,6 +259,10 @@ class SystemFilePicker implements FilePicker {
   }
 
   @override
+  Future<String?> pickFolder() =>
+      getDirectoryPath(confirmButtonText: 'Use this folder');
+
+  @override
   Future<String?> pickTable(String suggestedName) async {
     final at = await getSaveLocation(
       suggestedName: suggestedName,
@@ -337,7 +344,7 @@ class MemoryStorage implements StudioStorage {
 
 /// Answers the dialogs with set paths, for tests.
 class FakeFilePicker implements FilePicker {
-  String? open, save;
+  String? open, save, folder;
   String? lastSuggested;
 
   @override
@@ -350,4 +357,6 @@ class FakeFilePicker implements FilePicker {
 
   @override
   Future<String?> pickTable(String suggestedName) => pickSave(suggestedName);
+  @override
+  Future<String?> pickFolder() async => folder;
 }

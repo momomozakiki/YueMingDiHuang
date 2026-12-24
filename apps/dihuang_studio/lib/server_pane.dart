@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'key_store.dart';
 import 'page_parts.dart';
+import 'program_shelf.dart';
 import 'saving_box.dart';
 
 /// Asks a server for its tools; the app uses `testServer`, tests a fake.
@@ -19,6 +20,8 @@ class ServerDesk {
     required this.reports,
     required this.tester,
     required this.usedBy,
+    this.shelf,
+    this.pickFolder,
   });
 
   final ServerLibrary library;
@@ -33,9 +36,22 @@ class ServerDesk {
   /// The names of what uses the server with this id.
   final List<String> Function(String id) usedBy;
 
+  /// The programs that serve tools on this PC; null when there can be none.
+  final ProgramShelf? shelf;
+
+  /// Asks the owner for a folder that a program may see.
+  final Future<String?> Function()? pickFolder;
+
   /// A few words on how [s] is, and whether they are good, bad or neither.
   (String, bool?) stateOf(ToolServer s, KeyStore keys, String? keyProblem) {
     if (!s.enabled) return ('Off', null);
+    if (s.program case final p?) {
+      final spec = presets[s.kind]?.program;
+      if (spec == null || shelf == null || !shelf!.has(p, spec)) {
+        return ('Not set up', null);
+      }
+      if (s.folders.isEmpty) return ('Needs a folder', null);
+    }
     if (keyProblem != null) {
       return s.credentialRef == null && keys.stateOf(s) == KeyState.otherAddress
           ? ('Needs its key again', false)
@@ -48,6 +64,7 @@ class ServerDesk {
     return switch (r.code) {
       'key_refused' => (s.usesKey ? 'Key refused' : 'Needs a key', false),
       'not_running' ||
+      'program_stopped' ||
       'timed_out' => (s.hosted ? 'Not answering' : 'Not running', false),
       _ => ('Test failed', false),
     };
@@ -141,6 +158,8 @@ class _ServerPaneState extends State<ServerPane> {
     final same = _lib.byId(now.id);
     if (same != null &&
         same.address == now.address &&
+        same.readOnly == now.readOnly &&
+        '${same.folders}' == '${now.folders}' &&
         same.credentialRef == now.credentialRef) {
       widget.desk.reports[now.id] = r;
       if (r.ok) {
@@ -238,14 +257,145 @@ class _ServerPaneState extends State<ServerPane> {
           const SizedBox(height: 12),
           Text(about, style: mutedOf(context)),
         ],
-        PartSection('Server', _server(preset)),
+        if (s.isProgram) ...[
+          PartSection('Folders it may see', _folders()),
+          PartSection('Program', _program(preset)),
+        ] else
+          PartSection('Server', _server(preset)),
         PartSection('What it may do', _access()),
         PartSection('Test', _testPart()),
         PartSection('Privacy and limit', _privacy()),
         PartSection('Used by', _users()),
-        _advanced(),
+        if (!s.isProgram) _advanced(),
       ],
     );
+  }
+
+  Future<void> _addFolder() async {
+    final picked = await widget.desk.pickFolder?.call();
+    if (picked == null || !mounted) return;
+    final now = _now;
+    if (now.folders.contains(picked)) return;
+    final why =
+        widget.desk.shelf?.folderProblem(picked) ??
+        ToolServer.folderProblem(picked);
+    if (why != null) return _say(why);
+    _change(now.copyWith(folders: [...now.folders, picked]), retest: true);
+  }
+
+  List<Widget> _folders() => [
+    if (_s.folders.isEmpty)
+      Text(
+        'None yet. It can\'t see anything until you add one.',
+        key: ValueKey('no-folder-${_s.id}'),
+      ),
+    for (final (i, f) in _s.folders.indexed)
+      Row(
+        children: [
+          const Icon(Icons.folder_outlined, size: 18),
+          const SizedBox(width: 8),
+          Expanded(child: SelectableText(f, key: ValueKey('folder-$i'))),
+          TextButton(
+            key: ValueKey('folder-remove-$i'),
+            onPressed: () => _change(
+              _now.copyWith(
+                folders: [
+                  for (final o in _now.folders)
+                    if (o != f) o,
+                ],
+              ),
+              retest: true,
+            ),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    const SizedBox(height: 8),
+    Align(
+      alignment: Alignment.centerLeft,
+      child: OutlinedButton.icon(
+        key: ValueKey('folder-add-${_s.id}'),
+        onPressed: _s.folders.length >= ToolServer.foldersMax
+            ? null
+            : _addFolder,
+        icon: const Icon(Icons.add),
+        label: const Text('Add folder'),
+      ),
+    ),
+    const SizedBox(height: 8),
+    Text(
+      'It can open everything inside these folders, and nothing else on this '
+      'PC. Leave out folders that hold passwords.',
+      style: mutedOf(context),
+    ),
+  ];
+
+  /// Why the last download didn't work.
+  String? _downloadProblem;
+  bool _downloading = false;
+
+  Future<void> _download(ProgramSpec spec) async {
+    setState(() {
+      _downloading = true;
+      _downloadProblem = null;
+    });
+    final why = await widget.desk.shelf!.download(_s.program!, spec);
+    if (!mounted) return;
+    setState(() {
+      _downloading = false;
+      _downloadProblem = why;
+    });
+    widget.onReport();
+  }
+
+  List<Widget> _program(ServerPreset? preset) {
+    final spec = preset?.program, shelf = widget.desk.shelf;
+    if (spec == null || shelf == null) {
+      return const [Text('This app can\'t run it here.')];
+    }
+    final here = shelf.has(_s.program!, spec);
+    final what = '${spec.name}, version ${spec.version}';
+    return [
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              here ? 'Ready: $what.' : 'Not here yet: $what.',
+              key: ValueKey('program-${_s.id}'),
+            ),
+          ),
+          if (!here)
+            FilledButton(
+              key: ValueKey('program-get-${_s.id}'),
+              onPressed: _downloading ? null : () => _download(spec),
+              child: const Text('Download'),
+            ),
+        ],
+      ),
+      if (_downloading)
+        const Padding(
+          padding: EdgeInsets.only(top: 12),
+          child: SizedBox(height: 2, child: LinearProgressIndicator()),
+        ),
+      if (_downloadProblem case final why?)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            why,
+            key: ValueKey('program-problem-${_s.id}'),
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ),
+      const SizedBox(height: 8),
+      Text(
+        here
+            ? 'It starts for a test or a run and ends right after.'
+            : 'It needs Node.js ${spec.nodeAtLeast} or later on this PC. '
+                  'Download gets it from npm into this app\'s own folder, '
+                  'always the same files, and runs nothing.',
+        style: mutedOf(context),
+      ),
+    ];
   }
 
   List<Widget> _server(ServerPreset? preset) => [
@@ -329,9 +479,10 @@ class _ServerPaneState extends State<ServerPane> {
   /// True when the service itself can be told to only read.
   bool get _ownSwitch =>
       widget.desk.presets[_s.kind]
-          ?.headersFor(_s.copyWith(readOnly: true))
-          .isNotEmpty ??
-      false;
+              ?.headersFor(_s.copyWith(readOnly: true))
+              .isNotEmpty ==
+          true ||
+      _s.isProgram;
 
   List<Widget> _access() => [
     ChoicePart(
@@ -345,8 +496,11 @@ class _ServerPaneState extends State<ServerPane> {
     Text(
       _s.readOnly
           ? 'Every tool that the server doesn\'t mark as only reading is left '
-                'out.${_ownSwitch ? ' The service\'s own read-only switch '
-                          'is on too.' : ''}'
+                'out.${!_ownSwitch
+                    ? ''
+                    : _s.isProgram
+                    ? ' The program is started as read only too.'
+                    : ' The service\'s own read-only switch is on too.'}'
           : 'Its changing tools can now be ticked on a box. Each use of one '
                 'still asks you first, every time.'
                 '${_ownSwitch ? ' Press Test to list them.' : ''}',
@@ -542,11 +696,15 @@ class _ServerPaneState extends State<ServerPane> {
 /// What asking a server for its tools found, a line each.
 List<(bool?, String)> serverLines(ToolServer s, ServerReport r) {
   if (!r.ok) return [(false, r.message!)];
-  final u = s.uri!;
   final n = r.tools.length;
+  final u = s.uri;
   return [
-    (true, '${u.hasPort ? '${u.host}:${u.port}' : u.host} answers'),
-    (true, r.usedKey ? 'The key is accepted' : 'It works without a key'),
+    if (s.isProgram || u == null)
+      (true, 'The program starts and answers')
+    else ...[
+      (true, '${u.hasPort ? '${u.host}:${u.port}' : u.host} answers'),
+      (true, r.usedKey ? 'The key is accepted' : 'It works without a key'),
+    ],
     if (n == 0)
       (null, 'It has no tools')
     else

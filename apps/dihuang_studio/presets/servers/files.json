@@ -1,0 +1,27 @@
+{
+  "about": "Lets an agent read the folders you pick, and nothing outside them. It is the official MCP file server, which runs as a program on this PC.",
+  "credential_help": "",
+  "start_tools": [
+    "list_allowed_directories",
+    "list_directory",
+    "search_files",
+    "read_text_file"
+  ],
+  "program": {
+    "name": "the official file server",
+    "version": "2.5.0",
+    "entry": "node_modules/@modelcontextprotocol/server-filesystem/dist/index.js",
+    "node_at_least": 24,
+    "args": ["--confine-roots"],
+    "read_only_args": ["--read-only"]
+  },
+  "server": {
+    "id": "files",
+    "name": "Files",
+    "kind": "files",
+    "program": "files",
+    "folders": [],
+    "read_only": true,
+    "label": "private"
+  }
+}

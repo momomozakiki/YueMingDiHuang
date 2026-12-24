@@ -1331,3 +1331,27 @@ Goal: an agent reads the owner's repositories, and can't change one by mistake.
 
 Proof: `apps/dihuang_studio/test/github_server_test.dart` with a pretend GitHub, and the page in
 `servers_page_test.dart`. Not proven: the real GitHub with a real token, which is the owner's to make.
+
+### MCP 4: Files
+
+Goal: an agent reads the folders that the owner picks, through a program that the app starts and
+always stops.
+
+- [x] Files is ready to pick. It is the official `@modelcontextprotocol/server-filesystem`, at 2.5.0. It
+      needs Node.js 24 or later, which the app looks for and names when it is missing or too old.
+- [x] Download gets exactly the 13 packages in `presets/programs/files/package-lock.json`, by their
+      fingerprints, with no install script. A download that breaks off leaves nothing half-made.
+- [x] The servers file can only name the program. What is started comes with the app.
+- [x] No shell is used, so a folder's name can't be read as a command. The program gets a short list of
+      settings from the PC's environment, and no key that is in there.
+- [x] A whole drive, and any folder around or inside the app's own, is refused.
+- [x] It is started with its own read-only switch while access is read only. Saving is ticked for one
+      box at a time and asks each time. Deleting isn't possible: the program wants to ask the owner
+      itself, and this app doesn't let it.
+- [x] It starts for a test or a run and ends with it, on Stop, and when the app closes. A crash is said
+      and it isn't started again by itself.
+
+Proof: `apps/dihuang_studio/test/program_test.dart` with a pretend program that works, crashes, hangs,
+floods or won't start, and `files_page_test.dart`. Tried once on Linux with the real server on Node.js
+24.24: it read a file in the folder, refused one outside it, by `..` and by a link, saved only with
+changes allowed, and was gone afterwards. Not proven: Windows.

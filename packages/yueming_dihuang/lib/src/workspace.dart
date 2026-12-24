@@ -194,7 +194,7 @@ class WorkspaceController extends ChangeNotifier {
         ServerOption(
           s.id,
           s.name,
-          detail: [if (!s.enabled) 'Off', s.address].join(' · '),
+          detail: [if (!s.enabled) 'Off', s.place].join(' · '),
           tools: [
             for (final t in s.tools)
               ToolOption(

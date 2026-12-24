@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform;
+import 'dart:io' show Directory, Platform;
 import 'dart:ui' show AppExitResponse, AppExitType;
 
 import 'package:dihuang_core/dihuang_core.dart';
@@ -16,6 +16,7 @@ import 'demo.dart';
 import 'key_store.dart';
 import 'mcp_server.dart';
 import 'presets.dart';
+import 'program_shelf.dart';
 import 'server_client.dart';
 import 'server_pane.dart';
 import 'tool_ask_dialog.dart';
@@ -41,6 +42,7 @@ class DihuangStudio extends StatefulWidget {
     this.tester,
     this.serverTester,
     this.serverOpener,
+    this.shelf,
     this.chat,
     this.readEnvironment,
     this.mcpPort,
@@ -65,6 +67,10 @@ class DihuangStudio extends StatefulWidget {
 
   /// Opens a line to an MCP server for a run; null opens a real one.
   final OpenServer? serverOpener;
+
+  /// The programs that serve tools on this PC; null keeps them next to the
+  /// app's own files.
+  final ProgramShelf? shelf;
 
   /// Makes a run's chat calls; null makes them for real. Tests put in a fake.
   final ChatCall? chat;
@@ -138,7 +144,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     library: servers,
     open: _openServer,
     ask: _askTool,
-    problem: _keyProblem,
+    problem: _serverProblem,
     clock: widget.clock,
   );
 
@@ -332,6 +338,7 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   @override
   void dispose() {
+    unawaited(ServerSession.closePrograms());
     _life.dispose();
     _edits?.cancel();
     _autosave?.cancel();
@@ -599,6 +606,26 @@ class DihuangStudioState extends State<DihuangStudio> {
     );
   }
 
+  late final ProgramShelf? shelf =
+      widget.shelf ??
+      switch (storage) {
+        final DiskStorage disk => ProgramShelf(
+          Directory('${disk.folder.path}${Platform.pathSeparator}programs'),
+        ),
+        _ => null,
+      };
+
+  /// Why [s] can't be used now, or null.
+  String? _serverProblem(ToolServer s) => s.isProgram
+      ? shelf == null
+            ? 'This app can\'t run ${s.name} here.'
+            : shelf!.problem(s, serverPresets[s.kind]?.program)
+      : _keyProblem(s);
+
+  Future<ProgramStart?> _programFor(ToolServer s) async => s.isProgram
+      ? await shelf?.startOf(s, serverPresets[s.kind]?.program)
+      : null;
+
   Map<String, String> _headersFor(ToolServer s) =>
       serverPresets[s.kind]?.headersFor(s) ?? const {};
 
@@ -614,6 +641,7 @@ class DihuangStudioState extends State<DihuangStudio> {
             readEnvironment: widget.readEnvironment,
             storedKey: keys.keyFor,
             headers: _headersFor(s),
+            program: await _programFor(s),
           );
     final now = [for (final t in session.offered) t.known];
     final saved = servers.byId(s.id);
@@ -641,14 +669,25 @@ class DihuangStudioState extends State<DihuangStudio> {
   }
 
   @visibleForTesting
-  Future<ServerReport> testServerNow(ToolServer s, ConnectionLimits limits) =>
-      testServer(
-        s,
-        limits: limits,
-        readEnvironment: widget.readEnvironment,
-        storedKey: keys.keyFor,
-        headers: _headersFor(s),
-      );
+  Future<ServerReport> testServerNow(
+    ToolServer s,
+    ConnectionLimits limits,
+  ) async {
+    final ProgramStart? program;
+    try {
+      program = await _programFor(s);
+    } on ServerProblem catch (e) {
+      return ServerReport.failed(e.code, e.message);
+    }
+    return testServer(
+      s,
+      limits: limits,
+      readEnvironment: widget.readEnvironment,
+      storedKey: keys.keyFor,
+      headers: _headersFor(s),
+      program: program,
+    );
+  }
 
   Future<void> openConnections() async {
     await _navigator.currentState!.push(
@@ -673,6 +712,8 @@ class DihuangStudioState extends State<DihuangStudio> {
             reports: serverReports,
             tester: widget.serverTester ?? testServerNow,
             usedBy: _serverUsedBy,
+            shelf: shelf,
+            pickFolder: widget.picker.pickFolder,
           ),
         ),
       ),
@@ -857,6 +898,10 @@ class DihuangStudioState extends State<DihuangStudio> {
     // What has arrived of a reply is kept, and every chat is on disk.
     _chatScreen.currentState?.saveBoxes();
     await desk.finish().timeout(const Duration(seconds: 5), onTimeout: () {});
+    await ServerSession.closePrograms().timeout(
+      const Duration(seconds: 5),
+      onTimeout: () => const [],
+    );
     return AppExitResponse.exit;
   }
 

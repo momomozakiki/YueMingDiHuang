@@ -45,6 +45,7 @@ Future<Map<String, EngineProfile>> loadEngineProfiles(
 const serverPresetFiles = [
   'presets/servers/context7.json',
   'presets/servers/github.json',
+  'presets/servers/files.json',
   'presets/servers/other.json',
 ];
 

@@ -102,6 +102,8 @@ class ToolServer implements KeyUser {
     this.label = DataLabel.private,
     this.perMinute = 30,
     this.tools = const [],
+    this.program,
+    this.folders = const [],
   });
 
   @override
@@ -113,7 +115,17 @@ class ToolServer implements KeyUser {
   final String kind;
 
   /// Its whole address, with the path, such as `https://example.com/mcp`.
+  /// Empty for a [program].
   final String address;
+
+  /// The program on this PC that it is, by the name the app knows it by, or
+  /// null for one with an address. What is started comes with the app: a file
+  /// can only name it, so no file can make the app run something else.
+  final String? program;
+  bool get isProgram => program != null;
+
+  /// The folders a [program] may see.
+  final List<String> folders;
   final KeyNeed key;
   @override
   final String? credentialRef;
@@ -146,7 +158,10 @@ class ToolServer implements KeyUser {
   String get kindName => 'server';
 
   /// True when what is sent to it leaves this PC.
-  bool get hosted => !Connection.isThisMachine(uri?.host ?? '');
+  bool get hosted => !isProgram && !Connection.isThisMachine(uri?.host ?? '');
+
+  /// Where it is, for a person to read.
+  String get place => isProgram ? 'A program on this PC' : address;
 
   bool get usesKey => credentialRef != null || keyStored;
 
@@ -165,6 +180,7 @@ class ToolServer implements KeyUser {
     DataLabel? label,
     int? perMinute,
     List<KnownTool>? tools,
+    List<String>? folders,
   }) => ToolServer(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -178,13 +194,19 @@ class ToolServer implements KeyUser {
     label: label ?? this.label,
     perMinute: perMinute ?? this.perMinute,
     tools: tools ?? this.tools,
+    program: program,
+    folders: folders ?? this.folders,
   );
 
   Map<String, Object?> toJson() => {
     'id': id,
     'name': name,
     'kind': kind,
-    'address': address,
+    if (isProgram) ...{
+      'program': program,
+      'folders': folders,
+    } else
+      'address': address,
     'credential': key.name,
     'credential_ref': ?credentialRef,
     if (keyStored) 'credential_stored': true,
@@ -200,6 +222,8 @@ class ToolServer implements KeyUser {
     'name',
     'kind',
     'address',
+    'program',
+    'folders',
     'credential',
     'credential_ref',
     'credential_stored',
@@ -236,7 +260,10 @@ class ToolServer implements KeyUser {
       return v is T ? v : null;
     }
 
-    final id = json['id'], name = json['name'], address = json['address'];
+    final program = json['program'];
+    final id = json['id'], name = json['name'];
+    final address = json['address'] ?? (program == null ? null : '');
+    final folders = json['folders'] ?? const <Object?>[];
     final kind = json['kind'];
     final ref = json['credential_ref'];
     final need = KeyNeed.byName(json['credential'] ?? 'none');
@@ -248,6 +275,9 @@ class ToolServer implements KeyUser {
     if (id is! String ||
         name is! String ||
         address is! String ||
+        program is! String? ||
+        folders is! List<Object?> ||
+        folders.any((f) => f is! String) ||
         kind is! String ||
         ref is! String? ||
         need == null ||
@@ -274,6 +304,8 @@ class ToolServer implements KeyUser {
       // The list is only a memory of the last test, so a damaged entry is left
       // out, which leaves its tool not allowed.
       tools: [for (final t in list) ?KnownTool.fromJson(t)],
+      program: program,
+      folders: folders.cast<String>().toList(),
     );
     final problems = s.check();
     return problems.isEmpty ? (s, problems) : (null, problems);
@@ -305,6 +337,25 @@ class ToolServer implements KeyUser {
     return null;
   }
 
+  static const foldersMax = 20;
+
+  static final _wholeDrive = RegExp(r'^(?:[A-Za-z]:[\\/]*|[\\/]+)$');
+  static final _fromTheTop = RegExp(r'^(?:[A-Za-z]:[\\/]|/|\\\\)');
+
+  /// Why a program may not be given [folder], in one sentence, or null.
+  static String? folderProblem(String folder) {
+    if (_wholeDrive.hasMatch(folder)) {
+      return 'Pick a folder, not a whole drive.';
+    }
+    if (folder.length > 1024 ||
+        !_fromTheTop.hasMatch(folder) ||
+        folder.contains(RegExp(r'[\x00-\x1f]')) ||
+        folder.split(RegExp(r'[\\/]')).contains('..')) {
+      return 'A folder must be given by its whole path.';
+    }
+    return null;
+  }
+
   static final _kind = RegExp(r'^[a-z][a-z0-9_-]{0,39}$');
 
   /// The problems that stop it from being used, each in one plain sentence.
@@ -330,7 +381,18 @@ class ToolServer implements KeyUser {
           ),
         if (perMinute < 1 || perMinute > perMinuteMax)
           ('bad_limit', 'The most calls in a minute is from 1 to 1,000.'),
-        if (addressProblem(address) case final why?) ('bad_url', why),
+        if (program case final p?) ...[
+          if (!_kind.hasMatch(p) || address.isNotEmpty || usesKey)
+            ('bad_program', 'What it says about its program is wrong.'),
+          if (folders.length > foldersMax)
+            ('bad_folder', 'A server can see at most $foldersMax folders.'),
+          for (final f in folders)
+            if (folderProblem(f) case final why?) ('bad_folder', why),
+        ] else ...[
+          if (addressProblem(address) case final why?) ('bad_url', why),
+          if (folders.isNotEmpty)
+            ('bad_folder', 'Only a program on this PC takes folders.'),
+        ],
       ])
         GraphProblem(code, message, ids: ids),
     ];
@@ -377,6 +439,63 @@ class ServerLibrary extends SavedList<ToolServer> {
       item.check();
 }
 
+/// A program that the app gets from npm at one version and starts with
+/// Node.js. It comes with the app, never from a person's file.
+class ProgramSpec {
+  const ProgramSpec({
+    required this.name,
+    required this.version,
+    required this.entry,
+    required this.nodeAtLeast,
+    this.args = const [],
+    this.readOnlyArgs = const [],
+  });
+
+  /// What it is called, for a person to read, and its version.
+  final String name, version;
+
+  /// The file that Node.js starts, inside the program's own folder.
+  final String entry;
+
+  /// The oldest Node.js it works with.
+  final int nodeAtLeast;
+
+  /// What it is started with before the folders: always, and while access is
+  /// read only.
+  final List<String> args, readOnlyArgs;
+
+  /// What Node.js is given to start it for [s], after its file.
+  List<String> argsFor(ToolServer s) => [
+    ...args,
+    if (s.readOnly) ...readOnlyArgs,
+    '--',
+    ...s.folders,
+  ];
+
+  static ProgramSpec? fromJson(Object? json) => switch (json) {
+    {
+      'name': final String name,
+      'version': final String version,
+      'entry': final String entry,
+      'node_at_least': final int node,
+      'args': final List<Object?> args,
+      'read_only_args': final List<Object?> reading,
+    }
+        when RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version) &&
+            !entry.startsWith('/') &&
+            !entry.split('/').contains('..') =>
+      ProgramSpec(
+        name: name,
+        version: version,
+        entry: entry,
+        nodeAtLeast: node,
+        args: args.whereType<String>().toList(),
+        readOnlyArgs: reading.whereType<String>().toList(),
+      ),
+    _ => null,
+  };
+}
+
 /// What the app knows of a kind of server, besides its address.
 class ServerPreset {
   const ServerPreset({
@@ -386,6 +505,7 @@ class ServerPreset {
     this.headers = const {},
     this.readOnlyHeaders = const {},
     this.startTools = const {},
+    this.program,
   });
 
   /// How a new one starts.
@@ -400,6 +520,9 @@ class ServerPreset {
 
   /// The tools a box starts with, of a service that has many.
   final Set<String> startTools;
+
+  /// How to get and start it, for a program on this PC.
+  final ProgramSpec? program;
 
   /// The headers for [s], which only go to the address they were made for.
   Map<String, String> headersFor(ToolServer s) =>
@@ -431,6 +554,7 @@ class ServerPreset {
       keyHelp: text('credential_help'),
       headers: pairs('headers'),
       readOnlyHeaders: pairs('read_only_headers'),
+      program: s.isProgram ? ProgramSpec.fromJson(json['program']) : null,
       startTools: {
         if (json['start_tools'] case final List<Object?> l)
           for (final t in l)
