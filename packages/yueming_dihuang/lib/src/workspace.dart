@@ -21,6 +21,7 @@ class DihuangHost {
     this.chat = streamChat,
     this.readEnvironment,
     this.keyCheck,
+    this.servers,
     this.nodes = const [],
     this.coreNodes = true,
   });
@@ -51,6 +52,10 @@ class DihuangHost {
   /// also gives them to its [chat] call.
   final StoredKeyCheck? keyCheck;
 
+  /// The MCP servers a box on the canvas can use and how to reach them;
+  /// null keeps the MCP server node out of the list to add.
+  final ServerAccess? servers;
+
   /// The host's own node types, such as its tools, and the code that runs
   /// them.
   final List<HostNode> nodes;
@@ -60,9 +65,12 @@ class DihuangHost {
 }
 
 /// Every node type of the canvas, without the host's.
-NodeTypeRegistry coreNodeTypes() {
+///
+/// Without [servers] the MCP server node can't be added, but a file that has
+/// one still opens.
+NodeTypeRegistry coreNodeTypes({bool servers = true}) {
   final types = NodeTypeRegistry()..register(connectionNodeType());
-  for (final t in agentNodeTypes()) {
+  for (final t in agentNodeTypes(servers: servers)) {
     types.register(t);
   }
   types.register(builderNodeType());
@@ -77,7 +85,11 @@ NodeTypeRegistry coreNodeTypes() {
 /// shows it; the host app adds its own buttons, pages and files around it.
 class WorkspaceController extends ChangeNotifier {
   WorkspaceController(this.host, {NodeTypeRegistry? types, GraphEditor? graph})
-    : types = types ?? (host.coreNodes ? coreNodeTypes() : NodeTypeRegistry()) {
+    : types =
+          types ??
+          (host.coreNodes
+              ? coreNodeTypes(servers: host.servers != null)
+              : NodeTypeRegistry()) {
     for (final n in host.nodes) {
       if (this.types[n.type.typeId] != null) {
         throw ArgumentError(
@@ -98,6 +110,8 @@ class WorkspaceController extends ChangeNotifier {
     settings.addListener(_settingsChanged);
     host.connections.addListener(_showConnections);
     _showConnections();
+    host.servers?.library.addListener(_showServers);
+    _showServers();
   }
 
   final DihuangHost host;
@@ -171,6 +185,29 @@ class WorkspaceController extends ChangeNotifier {
     ];
   }
 
+  void _showServers() {
+    final access = host.servers;
+    canvas.serverOptions = [
+      for (final s in access?.library.all ?? const <ToolServer>[])
+        ServerOption(
+          s.id,
+          s.name,
+          detail: [if (!s.enabled) 'Off', s.address].join(' · '),
+          tools: [
+            for (final t in s.tools)
+              ToolOption(
+                t.name,
+                digest: t.digest,
+                about: t.about.isEmpty ? t.title : t.about,
+                reads: t.readOnly,
+                allowed: t.readOnly || !s.readOnly,
+              ),
+          ],
+          start: access!.startPicks(s),
+        ),
+    ];
+  }
+
   @override
   void dispose() {
     _disposed = true;
@@ -181,6 +218,7 @@ class WorkspaceController extends ChangeNotifier {
     _inside?.close();
     settings.removeListener(_settingsChanged);
     connections.removeListener(_showConnections);
+    host.servers?.library.removeListener(_showServers);
     unawaited(_changes.close());
     canvas.dispose();
     dashboardTick.dispose();
@@ -245,6 +283,7 @@ class WorkspaceController extends ChangeNotifier {
     run: runForAgent,
     readEnvironment: host.readEnvironment,
     keyCheck: host.keyCheck,
+    servers: host.servers,
     dashboard: dashboardSummary,
     clock: clock,
   );
@@ -452,6 +491,8 @@ class WorkspaceController extends ChangeNotifier {
         keyCheck: host.keyCheck,
         stop: stop,
         chat: host.chat,
+        servers: host.servers,
+        toolLimits: ToolLimits.of(settings),
         hostNodes: {for (final n in host.nodes) n.type.typeId: n.run},
         onNode: (id, state) {
           if (!_disposed && generation == _runGeneration) {
@@ -573,6 +614,7 @@ class WorkspaceController extends ChangeNotifier {
         run: runForAgent,
         readEnvironment: host.readEnvironment,
         keyCheck: host.keyCheck,
+        servers: host.servers,
         stop: stop,
         chat: host.chat,
         onState: (state) {

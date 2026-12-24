@@ -1,6 +1,7 @@
 import 'author.dart';
 import 'builder.dart' show builderSettings;
 import 'dashboard.dart' show dashboardSettings;
+import 'mcp_box.dart' show toolSettings;
 import 'run.dart' show runSettings;
 import 'saved_chat.dart' show chatSettings;
 import 'tools.dart' show mcpSettings;
@@ -500,6 +501,7 @@ const coreSettings = [
   ...fileSettings,
   ...connectionSettings,
   ...runSettings,
+  ...toolSettings,
   ...chatSettings,
   ...mcpSettings,
   ...builderSettings,

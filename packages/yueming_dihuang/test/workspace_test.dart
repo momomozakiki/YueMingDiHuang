@@ -157,7 +157,7 @@ void main() {
     await tester.pumpAndSettle();
     // The host was asked first (cost and data), then the label check
     // stopped the private notes before anything was sent.
-    expect(fake.asked.single.single.connection.id, 'c');
+    expect(fake.asked.single.single.connection!.id, 'c');
     expect(fake.sent, isEmpty);
     expect(w.lastRun!.outcome, RunOutcome.failed);
     expect(w.allRunStates['n3']!.message, contains('marked private'));

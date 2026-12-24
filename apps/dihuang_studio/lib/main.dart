@@ -18,6 +18,7 @@ import 'mcp_server.dart';
 import 'presets.dart';
 import 'server_client.dart';
 import 'server_pane.dart';
+import 'tool_ask_dialog.dart';
 import 'settings_page.dart';
 import 'starter.dart';
 import 'studio_menu.dart';
@@ -39,6 +40,7 @@ class DihuangStudio extends StatefulWidget {
     this.vault,
     this.tester,
     this.serverTester,
+    this.serverOpener,
     this.chat,
     this.readEnvironment,
     this.mcpPort,
@@ -60,6 +62,9 @@ class DihuangStudio extends StatefulWidget {
 
   /// Asks an MCP server for its tools; null asks for real.
   final ServerTester? serverTester;
+
+  /// Opens a line to an MCP server for a run; null opens a real one.
+  final OpenServer? serverOpener;
 
   /// Makes a run's chat calls; null makes them for real. Tests put in a fake.
   final ChatCall? chat;
@@ -139,6 +144,13 @@ class DihuangStudioState extends State<DihuangStudio> {
       chat: spend.guard(widget.chat ?? _chat, () => const UsagePlace.canvas()),
       readEnvironment: widget.readEnvironment,
       keyCheck: keys.problem,
+      servers: ServerAccess(
+        library: servers,
+        open: _openServer,
+        ask: _askTool,
+        problem: _keyProblem,
+        clock: widget.clock,
+      ),
     ),
     types: types,
     graph: GraphEditor(
@@ -471,19 +483,29 @@ class DihuangStudioState extends State<DihuangStudio> {
     return c.keyStored ? keys.problem(c) : null;
   }
 
-  /// What uses connection [id]: the graph open now, with how many of its
-  /// Connection nodes pick it, inside Subgraphs too.
-  List<String> _usedBy(String id) {
+  /// The graph open now, with how many of its nodes of [types] have [id] picked
+  /// as their [key], inside Subgraphs too.
+  List<String> _onCanvas(Set<String> types, String key, String id) {
     int count(Graph g) => [
       for (final n in g.nodes.values)
-        if (n.typeId == connectionNodeTypeId && n.settings['connection'] == id)
+        if (types.contains(n.typeId) && n.settings[key] == id)
           1
         else if (n.typeId == subgraphNodeTypeId)
-          count(innerGraph(n, types)),
+          count(innerGraph(n, this.types)),
     ].fold(0, (a, b) => a + b);
     final n = count(doc.editor.graph);
     return [
       if (n > 0) '${doc.name} on the canvas ($n node${n == 1 ? '' : 's'})',
+    ];
+  }
+
+  List<String> _serverUsedBy(String id) =>
+      _onCanvas(const {mcpBoxNodeTypeId, mcpToolNodeTypeId}, 'server', id);
+
+  /// What uses connection [id].
+  List<String> _usedBy(String id) {
+    return [
+      ..._onCanvas(const {connectionNodeTypeId}, 'connection', id),
       for (final c in chats.all)
         if (c.connection == id && !c.isEmpty) 'Chat: ${c.name}',
     ];
@@ -568,7 +590,45 @@ class DihuangStudioState extends State<DihuangStudio> {
     );
   }
 
-  Future<ServerReport> _testServer(ToolServer s, ConnectionLimits limits) =>
+  /// Opens a line to [s] for a run. The tools it lists now are kept, so a box
+  /// shows which of its ticks no longer hold.
+  Future<ToolSession> _openServer(ToolServer s) async {
+    final open = widget.serverOpener;
+    final session = open != null
+        ? await open(s)
+        : await ServerSession.open(
+            s,
+            limits: ConnectionLimits.of(settings),
+            readEnvironment: widget.readEnvironment,
+            storedKey: keys.keyFor,
+          );
+    final now = [for (final t in session.offered) t.known];
+    final saved = servers.byId(s.id);
+    String look(List<KnownTool> l) =>
+        [for (final t in l) '${t.name} ${t.digest}'].join('\n');
+    if (mounted && saved != null && look(saved.tools) != look(now)) {
+      servers.change(
+        saved.copyWith(tools: now),
+        localAnyHost: settings.value('connections.local_any_host') == true,
+      );
+    }
+    return session;
+  }
+
+  /// Asks before a tool that may change something, or that private text could
+  /// go to. Shows exactly what would be sent.
+  Future<bool> _askTool(ToolAsk ask, StopSignal? stop) async {
+    if (!mounted || (stop?.stopped ?? false)) return false;
+    final yes = await showDialog<bool>(
+      context: _dialogs,
+      barrierDismissible: false,
+      builder: (_) => ToolAskDialog(ask: ask, stop: stop, onStop: stopRun),
+    );
+    return yes ?? false;
+  }
+
+  @visibleForTesting
+  Future<ServerReport> testServerNow(ToolServer s, ConnectionLimits limits) =>
       testServer(
         s,
         limits: limits,
@@ -597,8 +657,8 @@ class DihuangStudioState extends State<DihuangStudio> {
             library: servers,
             presets: serverPresets,
             reports: serverReports,
-            tester: widget.serverTester ?? _testServer,
-            usedBy: (_) => const [],
+            tester: widget.serverTester ?? testServerNow,
+            usedBy: _serverUsedBy,
           ),
         ),
       ),
@@ -864,10 +924,8 @@ class DihuangStudioState extends State<DihuangStudio> {
   Future<bool> _approve(List<ApprovalAsk> asks, {bool chat = false}) async {
     final blocked = {
       for (final a in asks)
-        a.connection.id: ?spend.blocked(
-          a.connection,
-          profiles[a.connection.engine],
-        ),
+        if (a.connection case final c?)
+          c.id: ?spend.blocked(c, profiles[c.engine]),
     };
     final yes = await showDialog<bool>(
       context: _dialogs,
@@ -882,26 +940,30 @@ class DihuangStudioState extends State<DihuangStudio> {
             children: [
               for (final a in asks) ...[
                 Text(
-                  '${a.connection.name} at ${a.connection.baseUrl}',
+                  '${a.who.name} at ${a.address}',
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
                 if (a.reasons.contains(AskReason.costsMoney))
                   Text(
                     '• It is a paid service, so this '
                     '${chat ? 'message' : 'run'} may cost money.'
-                    '${_countedLine(a.connection)}',
+                    '${_countedLine(a.connection!)}',
                   ),
-                if (blocked[a.connection.id] case final why?)
+                if (blocked[a.connection?.id] case final why?)
                   Text(
                     '• $why',
-                    key: ValueKey('approve-blocked-${a.connection.id}'),
+                    key: ValueKey('approve-blocked-${a.who.id}'),
                     style: TextStyle(
                       color: Theme.of(context).colorScheme.error,
                     ),
                   ),
                 if (a.reasons.contains(AskReason.leavesPc))
                   Text(
-                    chat
+                    a.connection == null
+                        ? '• What an agent asks its tools leaves this PC and '
+                              'goes to it. Private text is asked about each '
+                              'time.'
+                        : chat
                         ? '• This chat and its instructions leave this PC '
                               'and go to it.'
                         : '• Your prompt and instructions leave this PC and '

@@ -6,6 +6,7 @@ import 'dashboard.dart';
 import 'editor.dart';
 import 'graph.dart';
 import 'key.dart';
+import 'mcp_box.dart' show ServerAccess;
 import 'model_list.dart' show ReadEnvironment;
 import 'node_layout.dart';
 import 'node_type.dart';
@@ -103,6 +104,7 @@ class CanvasTools extends AgentTools {
     this.run,
     this.readEnvironment,
     this.keyCheck,
+    this.servers,
     this.dashboard,
     super.clock,
   });
@@ -124,6 +126,9 @@ class CanvasTools extends AgentTools {
 
   /// For the same check: whether the app's key store has the key.
   final StoredKeyCheck? keyCheck;
+
+  /// The MCP servers a box can use, or null when the app has none.
+  final ServerAccess? servers;
 
   /// The Dashboard's summary now; null leaves get_dashboard out.
   final DashboardSummary Function()? dashboard;
@@ -195,6 +200,11 @@ class CanvasTools extends AgentTools {
                 'model': c.model,
               },
           ],
+          if (servers case final access?)
+            'mcp_servers': [
+              for (final s in access.library.all)
+                if (s.enabled) {'id': s.id, 'name': s.name},
+            ],
         });
       case 'get_graph':
         return ToolResult.ok(_graphJson(e));
@@ -220,6 +230,7 @@ class CanvasTools extends AgentTools {
               : RunLimits.of(settings!),
           readEnvironment: readEnvironment,
           keyCheck: keyCheck,
+          servers: servers,
         );
         return ToolResult.ok({
           'can_run': plan.problems.isEmpty,
@@ -514,6 +525,10 @@ Map<String, Object?> _typeJson(NodeType t) => {
         if (s.choices.isNotEmpty) 'choices': s.choices,
         if (s.kind == SettingKind.connection)
           'note': 'a connection id from list_connections',
+        if (s.kind == SettingKind.server)
+          'note': 'an MCP server id from list_connections',
+        if (s.kind == SettingKind.tools)
+          'note': 'only the owner can tick tools; leave this alone',
       },
   ],
 };
@@ -669,7 +684,9 @@ final _specs = <ToolSpec>[
     title: 'List connections',
     description:
         'The model servers the owner set up, by id and name. Put an id in a '
-        'Connection node\'s "connection" setting. Keys are never shown.',
+        'Connection node\'s "connection" setting. When the owner has MCP '
+        'servers, they are listed too, for an MCP server node\'s "server" '
+        'setting. Keys are never shown.',
     inputSchema: _object({}),
     readOnly: true,
   ),

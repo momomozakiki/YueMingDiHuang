@@ -1274,7 +1274,7 @@ Goal: the owner adds an MCP server, sees what it offers, and nothing of it runs.
 - [x] No message repeats a key or what a server wrote. Names and descriptions become one short line.
 - [x] Context7 is ready to pick; "Other MCP server" takes any address.
 
-Agents can't use the tools yet; that is MCP 2.
+Agents use the tools through a box on the canvas; that is MCP 2.
 
 Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
 
@@ -1285,3 +1285,32 @@ Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
   with a real line to a pretend server.
 - `packages/dihuang_core/test/tool_server_test.dart`: the file, addresses, keys and damaged entries.
 - Not proven: a real Windows PC, and the real Context7. Nothing was sent to it.
+
+### MCP 2: The box on the canvas
+
+Goal: an agent uses the tools that the owner ticked, and no others, and the owner stays in charge.
+
+- [x] An MCP server node picks a server and ticks its tools; an agent takes two of them. An agent and a
+      Builder now share one tool loop (`tool_loop.dart`).
+- [x] Only the owner ticks. An edit by a Builder or an MCP agent that ticks a tool, or moves a tick to
+      another server, is taken back whole, inside subgraphs too.
+- [x] A tick holds the tool's fingerprint. When the server's description has changed, or marks it
+      differently, the run stops before the model is asked, and the box says what to read.
+- [x] A tool that isn't marked as only reading asks each time and shows exactly what is sent. So does
+      any tool on the internet once the agent has been sent private text. Secret text never goes out. A
+      no holds for the rest of the run.
+- [x] What a tool gives back is as private as its server, and is checked against the model's connection
+      before each round. A pair that can't work is said before the run.
+- [x] Limits on rounds, calls a minute, time and text; what looks like a key is never sent.
+- [x] Each use shows on the box. Stop ends a call, and takes away a question that is open.
+- [x] An MCP tool node runs one ticked tool with no model: text in, text out.
+- [x] The graph's file keeps the server's id and the ticks, never an address or a key.
+
+Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
+
+- `packages/dihuang_core/test/mcp_box_test.dart`: the rules above with a pretend server and model.
+- `packages/yueming_dihuang/test/mcp_box_view_test.dart`: picking, ticking, changed and gone tools.
+- `apps/dihuang_studio/test/server_call_test.dart`: calls over real sockets that answer, fail, hang, send too
+  much, are refused, moved or stopped.
+- `apps/dihuang_studio/test/mcp_box_run_test.dart`: a run through the whole studio with yes, no and Stop.
+- Not proven: a real Windows PC, the real Context7, and a real model that uses tools.

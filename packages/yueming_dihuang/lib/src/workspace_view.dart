@@ -20,6 +20,7 @@ class DihuangWorkspace extends StatefulWidget {
     required this.controller,
     this.runButtons = true,
     this.onManageConnections,
+    this.onManageServers,
     this.theme = const CanvasTheme(),
     this.autofocus = true,
   });
@@ -29,6 +30,9 @@ class DihuangWorkspace extends StatefulWidget {
 
   /// Opens the host's connections page from a Connection node.
   final VoidCallback? onManageConnections;
+
+  /// The same for its list of MCP servers.
+  final VoidCallback? onManageServers;
   final CanvasTheme theme;
   final bool autofocus;
 
@@ -239,6 +243,7 @@ class _DihuangWorkspaceState extends State<DihuangWorkspace> {
                   theme: _theme,
                   autofocus: widget.autofocus,
                   onManageConnections: widget.onManageConnections,
+                  onManageServers: widget.onManageServers,
                   onOpenSubgraph: c.openSubgraph,
                   onLeave: c.path.isEmpty ? null : c.leaveSubgraph,
                 ),

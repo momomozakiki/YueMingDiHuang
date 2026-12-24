@@ -170,7 +170,7 @@ class ExampleHostState extends State<ExampleHost> {
     'Send this run?',
     [
       for (final a in asks)
-        '${a.connection.name}: '
+        '${a.who.name}: '
             '${a.reasons.contains(AskReason.costsMoney) ? 'may cost money. ' : ''}'
             '${a.reasons.contains(AskReason.leavesPc) ? 'your text leaves this PC.' : ''}',
     ].join('\n'),

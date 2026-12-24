@@ -10,6 +10,7 @@ import 'editor.dart';
 import 'graph.dart';
 import 'graph_file.dart';
 import 'key.dart';
+import 'mcp_box.dart' show ServerAccess;
 import 'model_list.dart' show ReadEnvironment;
 import 'model_setting.dart';
 import 'node_type.dart';
@@ -17,6 +18,7 @@ import 'problem.dart';
 import 'run.dart';
 import 'settings.dart';
 import 'subgraph.dart';
+import 'tool_loop.dart';
 import 'tools.dart';
 
 const builderNodeTypeId = 'core.builder';
@@ -251,6 +253,7 @@ Future<BuildResult> runBuild({
   RunRequest? run,
   ReadEnvironment? readEnvironment,
   StoredKeyCheck? keyCheck,
+  ServerAccess? servers,
   StopSignal? stop,
   RetryWait wait = realRetryWait,
   ChatCall chat = streamChat,
@@ -347,6 +350,7 @@ Future<BuildResult> runBuild({
     run: caps.mayRun ? run : null,
     readEnvironment: readEnvironment,
     keyCheck: keyCheck,
+    servers: servers,
   );
   final specs = tools.specs();
   final chatTools = [
@@ -382,115 +386,99 @@ Future<BuildResult> runBuild({
     );
   }
 
-  while (true) {
-    if (stop?.stopped ?? false) return end(BuildOutcome.stopped, 'Stopped.');
-    if (rounds >= caps.rounds) {
+  String? over;
+  final r = await toolLoop(
+    connection: connection,
+    messages: messages,
+    labels: [for (final _ in messages) DataLabel.public],
+    tools: chatTools,
+    maxRounds: caps.rounds,
+    limits: limits,
+    readEnvironment: readEnvironment,
+    stop: stop,
+    wait: wait,
+    chat: chat,
+    tell: tell,
+    carryOut:
+        (call, args, {required round, required cutOff, required known}) async {
+          tell(
+            NodeRunState(
+              NodeRunStatus.running,
+              message: 'Round $round: ${call.name}',
+            ),
+          );
+          final ToolResult result;
+          if (args == null) {
+            result = ToolResult.error(
+              'bad_arguments',
+              cutOff
+                  ? 'The arguments were cut off by the output token limit. '
+                        'Make smaller edits, a few at a time.'
+                  : 'The arguments are not a JSON object.',
+            );
+          } else {
+            final before = scratch.sequence;
+            result = await tools.call(call.name, args, author: author);
+            if (scratch.sequence != before) {
+              over = _overCap(base, copy, caps, editor);
+              if (over != null) {
+                scratch.undo(author: author);
+                return null;
+              }
+            }
+          }
+          return (jsonEncode(result.toJson()), DataLabel.public);
+        },
+  );
+  rounds = r.rounds;
+  tokens = r.outputTokens;
+  switch (r.outcome) {
+    case ToolLoopOutcome.stopped:
+      return end(BuildOutcome.stopped, 'Stopped.');
+    case ToolLoopOutcome.failed:
+      return end(BuildOutcome.failed, r.message);
+    case ToolLoopOutcome.halted:
+      return end(
+        BuildOutcome.capReached,
+        '$over The build stopped; its plan up to that edit is kept.',
+      );
+    case ToolLoopOutcome.roundsUsed:
       return end(
         BuildOutcome.roundsUsed,
         'The builder used all ${caps.rounds} of its rounds and was still '
         'working. Its plan so far is kept. You can raise "builder.rounds" '
         'in Settings.',
       );
-    }
-    rounds++;
-    final r = await chatWithRetries(
-      connection,
-      ChatRequest(
-        messages: messages,
-        maxTokens: longestReplyOf(connection, limits.maxOutputTokens),
-        tools: chatTools,
-      ),
-      limits,
-      readEnvironment,
-      stop,
-      wait,
-      chat,
-      tell,
-    );
-    if (!r.ok) {
-      if (r.code == 'stopped') return end(BuildOutcome.stopped, 'Stopped.');
-      return end(BuildOutcome.failed, r.message ?? 'The call failed.');
-    }
-    final out = r.outputTokens;
-    tokens = out == null || tokens == null ? null : tokens + out;
-    if (r.toolCalls.isEmpty) {
-      final cut = r.finishReason == 'length'
-          ? 'The reply stopped at the output token limit '
-                '(${longestReplyOf(connection, limits.maxOutputTokens)}). '
-          : '';
-      final p = plan();
-      if (p.isEmpty) {
-        return end(
-          BuildOutcome.nothingToDo,
-          '${cut}The builder made no changes.',
-          report: r.content,
-        );
-      }
-      final planned = end(BuildOutcome.planned, cut, report: r.content);
-      if (!caps.autoApply) return planned;
-      final applied = applyBuildPlan(editor, planned.plan!);
-      if (applied == null || !applied.applied) {
-        return BuildResult(
-          BuildOutcome.planned,
-          message:
-              '${cut}The graph changed while the builder worked, so its plan '
-              'was not applied. Look it over, or build again.',
-          report: r.content,
-          plan: planned.plan,
-          rounds: rounds,
-          outputTokens: tokens,
-        );
-      }
-      return BuildResult(
-        BuildOutcome.applied,
-        message: '${cut}Applied. Undo takes it back in one step.',
-        report: r.content,
-        plan: planned.plan,
-        rounds: rounds,
-        outputTokens: tokens,
-      );
-    }
-    messages.add(
-      ChatMessage.assistant(
-        r.content,
-        toolCalls: r.toolCalls,
-        thinking: r.thinking,
-      ),
-    );
-    for (final (i, call) in r.toolCalls.indexed) {
-      tell(
-        NodeRunState(
-          NodeRunStatus.running,
-          message: 'Round $rounds: ${call.name}',
-        ),
-      );
-      final args = _arguments(call.arguments);
-      final ToolResult result;
-      if (args == null) {
-        result = ToolResult.error(
-          'bad_arguments',
-          r.finishReason == 'length' && i == r.toolCalls.length - 1
-              ? 'The arguments were cut off by the output token limit. Make '
-                    'smaller edits, a few at a time.'
-              : 'The arguments are not a JSON object.',
-        );
-      } else {
-        final before = scratch.sequence;
-        result = await tools.call(call.name, args, author: author);
-        if (scratch.sequence != before) {
-          final over = _overCap(base, copy, caps, editor);
-          if (over != null) {
-            scratch.undo(author: author);
-            return end(
-              BuildOutcome.capReached,
-              '$over The build stopped; its plan up to that edit is kept.',
-            );
-          }
-        }
-      }
-      messages.add(ChatMessage.tool(call.id, jsonEncode(result.toJson())));
-    }
+    case ToolLoopOutcome.answered:
+      break;
   }
+  final reply = r.reply!;
+  final cut = reply.finishReason == 'length'
+      ? 'The reply stopped at the output token limit '
+            '(${longestReplyOf(connection, limits.maxOutputTokens)}). '
+      : '';
+  if (plan().isEmpty) {
+    return end(
+      BuildOutcome.nothingToDo,
+      '${cut}The builder made no changes.',
+      report: reply.content,
+    );
+  }
+  final planned = end(BuildOutcome.planned, cut, report: reply.content);
+  if (!caps.autoApply) return planned;
+  final applied = applyBuildPlan(editor, planned.plan!);
+  final done = applied != null && applied.applied;
+  return BuildResult(
+    done ? BuildOutcome.applied : BuildOutcome.planned,
+    message: done
+        ? '${cut}Applied. Undo takes it back in one step.'
+        : '${cut}The graph changed while the builder worked, so its plan was '
+              'not applied. Look it over, or build again.',
+    report: reply.content,
+    plan: planned.plan,
+    rounds: rounds,
+    outputTokens: tokens,
+  );
 }
 
 /// Applies [plan] to the graph as one undo step made by its builder. Refused
@@ -502,16 +490,6 @@ EditResult? applyBuildPlan(GraphEditor editor, BuildPlan plan) {
     author: Author.builder(plan.builderId),
     label: 'Builder ${plan.builderId}',
   );
-}
-
-Map<String, Object?>? _arguments(String text) {
-  if (text.trim().isEmpty) return const {};
-  try {
-    final v = jsonDecode(text);
-    return v is Map ? v.cast<String, Object?>() : null;
-  } on FormatException {
-    return null;
-  }
 }
 
 /// How many nodes of each type [g] holds, those inside its subgraphs too.

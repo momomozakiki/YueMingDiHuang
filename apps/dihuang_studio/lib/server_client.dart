@@ -8,21 +8,12 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:mcp_dart/mcp_dart.dart' hide ToolAnnotations;
 
-/// Why a server can't be used: a short code and one plain sentence, which
-/// never holds a key or anything the server wrote.
-class ServerProblem implements Exception {
-  const ServerProblem(this.code, this.message);
-  final String code, message;
-  @override
-  String toString() => '$code: $message';
-}
-
 /// The most tools of one server that the app lists.
 const serverToolsMax = 500;
 
 /// An open line to a tool server. It talks to exactly the address of its
 /// [ToolServer], and closing it ends whatever is under way.
-class ServerSession {
+class ServerSession implements ToolSession {
   ServerSession._(this._door, this._client, this.title, this._tools);
 
   final _Door _door;
@@ -34,6 +25,16 @@ class ServerSession {
 
   /// The tools as the server lists them now.
   List<KnownTool> get tools => [for (final (k, _) in _tools) k];
+
+  @override
+  List<OfferedTool> get offered => [
+    for (final (k, t) in _tools)
+      OfferedTool(
+        k,
+        (t.description ?? t.title ?? '').trim(),
+        t.inputSchema.toJson(),
+      ),
+  ];
 
   /// How many tools the server listed that the app can't use.
   int get skipped => _skipped;
@@ -142,6 +143,54 @@ class ServerSession {
     } while (cursor != null && seen.length < 100 && seen.add(cursor));
   }
 
+  /// The most one answer may hold as it is sent, before its text is cut to
+  /// the size in Settings.
+  static const answerMostKb = 4096;
+
+  @override
+  Future<ToolAnswer> call(
+    String name,
+    Map<String, Object?> args, {
+    required Duration time,
+    StopSignal? stop,
+  }) async {
+    if (stop?.stopped ?? false) {
+      throw const ServerProblem('stopped', 'Stopped.');
+    }
+    final abort = BasicAbortController();
+    final failed = _door.startCall(answerMostKb);
+    // The package's own time limit is only a net under this one.
+    final asked = _client.callTool(
+      CallToolRequest(name: name, arguments: args),
+      options: RequestOptions(
+        signal: abort.signal,
+        timeout: time + const Duration(seconds: 10),
+      ),
+    );
+    try {
+      final r = await Future.any([
+        asked,
+        failed.then((e) => throw e),
+        if (stop != null) stop.whenStopped.then((_) => throw _Stopped()),
+      ]).timeout(time);
+      return ToolAnswer(_textOf(r), failed: r.isError);
+    } on Object catch (e) {
+      asked.ignore();
+      abort.abort();
+      if (e is _Stopped) throw const ServerProblem('stopped', 'Stopped.');
+      // The server's own words for what went wrong go to the model as a tool's
+      // answer does: they are never shown as the app's own.
+      if (e is McpError &&
+          _door.working &&
+          e.code != ErrorCode.connectionClosed.value &&
+          e.code != ErrorCode.requestTimeout.value) {
+        return ToolAnswer(e.message, failed: true);
+      }
+      throw _door.problemFor(e, calling: time);
+    }
+  }
+
+  @override
   Future<void> close() async {
     try {
       await _client.close();
@@ -150,6 +199,30 @@ class ServerSession {
     }
     _door.close();
   }
+}
+
+/// What a tool gave back, as text for a model. A picture, sound or file is
+/// only named.
+String _textOf(CallToolResult r) {
+  final parts = [
+    for (final c in r.content)
+      switch (c) {
+        TextContent() => c.text,
+        ImageContent() => '[A picture was left out.]',
+        AudioContent() => '[A sound was left out.]',
+        ResourceLink() => '[${c.name}: ${c.uri}]',
+        EmbeddedResource() => switch (c.resource) {
+          TextResourceContents(:final text) => text,
+          final other => '[A file was left out: ${other.uri}]',
+        },
+        _ => '',
+      },
+  ].where((t) => t.isNotEmpty);
+  if (parts.isNotEmpty) return parts.join('\n\n');
+  final json = r.structuredContentJson;
+  return json == null
+      ? 'Done. It gave no text back.'
+      : jsonEncode(json.toJson());
 }
 
 /// [t] as the app keeps it.
@@ -206,6 +279,8 @@ class _TryOlder implements Exception {}
 
 class _TooBig implements Exception {}
 
+class _Stopped implements Exception {}
+
 /// The only way out to a server: one address, the key for it, no redirects,
 /// no proxy for a server on this PC, and answers of a limited size.
 class _Door extends http.BaseClient {
@@ -228,6 +303,25 @@ class _Door extends http.BaseClient {
   int? _status;
   bool _worked = false;
   bool _tooBig = false;
+  late int _mostKb = limits.answerKb;
+  Completer<Object>? _failed;
+
+  /// Gets ready for a call whose answer may be up to [mostKb]. What it gives
+  /// back completes when the way out fails under it.
+  Future<Object> startCall(int mostKb) {
+    _mostKb = mostKb;
+    _status = null;
+    _tooBig = false;
+    return (_failed = Completer()).future;
+  }
+
+  /// False once an answer was no success.
+  bool get working => _status == null && !_tooBig;
+
+  void _fail(Object e) {
+    final f = _failed;
+    if (f != null && !f.isCompleted) f.complete(e);
+  }
 
   String get _where => server.uri!.hasPort
       ? '${server.uri!.host}:${server.uri!.port}'
@@ -255,7 +349,13 @@ class _Door extends http.BaseClient {
     request.followRedirects = false;
     request.headers.removeWhere((k, _) => k.toLowerCase() == 'authorization');
     if (key != null) request.headers['authorization'] = 'Bearer $key';
-    final r = await _inner.send(request);
+    final http.StreamedResponse r;
+    try {
+      r = await _inner.send(request);
+    } on Object catch (e) {
+      _fail(e);
+      rethrow;
+    }
     if (r.statusCode >= 200 && r.statusCode < 300) {
       _worked = true;
       // What a server said before it took the older way of starting isn't what
@@ -278,8 +378,9 @@ class _Door extends http.BaseClient {
     var size = 0;
     await for (final part in stream) {
       size += part.length;
-      if (size > limits.answerKb * 1024) {
+      if (size > _mostKb * 1024) {
         _tooBig = true;
+        _fail(_TooBig());
         throw _TooBig();
       }
       yield part;
@@ -289,9 +390,15 @@ class _Door extends http.BaseClient {
   @override
   void close() => _inner.close();
 
-  /// [e] in a plain sentence.
-  ServerProblem problemFor(Object e) {
+  /// [e] in a plain sentence. [calling] is how long a tool was waited for.
+  ServerProblem problemFor(Object e, {Duration? calling}) {
     if (e is ServerProblem) return e;
+    if (_tooBig && calling != null) {
+      return ServerProblem(
+        'too_big',
+        'What $_where sent is over ${_mostKb ~/ 1024} MB, so it wasn\'t read.',
+      );
+    }
     if (_tooBig) {
       return ServerProblem(
         'too_big',
@@ -322,6 +429,11 @@ class _Door extends http.BaseClient {
           'busy',
           '$_where has had too many questions. Wait a little, then try again.',
         );
+      case 404 when calling != null:
+        return ServerProblem(
+          'line_ended',
+          '$_where closed the line. Run it again.',
+        );
       case 404 || 405:
         return ServerProblem(
           'not_found',
@@ -334,7 +446,8 @@ class _Door extends http.BaseClient {
     return switch (e) {
       TimeoutException() => ServerProblem(
         'timed_out',
-        'No answer from $_where within ${limits.seconds} seconds.',
+        'No answer from $_where within '
+            '${calling?.inSeconds ?? limits.seconds} seconds.',
       ),
       HandshakeException() || TlsException() => ServerProblem(
         'tls_failed',

@@ -33,10 +33,17 @@ the listed peak price, so the bill can be lower. A model on your own PC costs no
 
 The Connections page also takes MCP servers, which give agents tools. Press Add connection, pick
 Context7 (current docs for coding libraries, no key needed) or "Other MCP server", and press "Test
-and list tools": it shows what the server offers and runs none of it. Agents can't use these tools
-yet.
+and list tools": it shows what the server offers and runs none of it.
 
 ![An MCP server on the Connections page](docs/images/mcp/1-context7.png)
+
+To let an agent use the tools, add an **MCP server** node to the canvas, pick the server on it, tick
+the tools and link it into an agent's `tools` (an agent takes two). Only you can tick tools. A tool
+that isn't marked as only reading asks you each time and shows exactly what it would send, and so
+does any tool on the internet once the agent has read private text. The box shows each use, and Stop
+ends one in the middle. An **MCP tool** node runs one ticked tool with no AI: text in, text out.
+
+![An agent with an MCP server box](docs/images/mcp/2-mcp-box.png)
 
 A new graph is a Prompt and a Connection linked into an Agent, and the Agent into an Output.
 Press Run (or Ctrl+Enter) and the reply streams into the Output node, with the model's thinking

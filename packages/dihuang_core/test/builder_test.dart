@@ -570,7 +570,7 @@ void main() {
         chat: script.call,
       );
       expect(r.outcome, BuildOutcome.refused);
-      expect(asked.single.single.connection.id, 'cloud');
+      expect(asked.single.single.connection!.id, 'cloud');
       expect(script.sent, isEmpty);
     },
   );

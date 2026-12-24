@@ -53,6 +53,10 @@ tuned once measured. The stage that builds each feature implements its settings.
 | Paid messages in a chat (`chat.cost_ask`) | Safety | Ask every message (`every_message`) | Ask on the first message of each chat while the app is open (`first_message`); the spending limit holds either way | Chat 6 |
 | Spending limit of a paid service: on the Connections page, not in Settings, and no agent can change it | Owner only | US$0.50 for DeepSeek; none for another service, which sends nothing until one is set | US$0 to US$1,000 | Chat 6 |
 | MCP servers agents may be given: on the Connections page, not in Settings | Owner only | None; a new one is read only, gives private data and takes 30 calls a minute | Up to 1,000 calls a minute | MCP 1 |
+| Times an agent with tools may ask its model in one run (`tools.rounds`) | Safety | 8 | 1 to 100 | MCP 2 |
+| Most text one tool may give back, in KB (`tools.answer_kb`) | Safety | 32 | 1 to 1,024 | MCP 2 |
+| Longest one use of a tool may take, in seconds (`tools.call_seconds`) | Ordinary | 60 | 5 to 600 | MCP 2 |
+| The tools an agent may use: ticked on its MCP server box, not in Settings | Owner only | Those that only read, up to 12; else none | Any the server's access allows | MCP 2 |
 | Start on the chat screen (`chat.open_first`) | Ordinary | Off (the canvas) | On | Chat 4 |
 | Right side of the chat screen (`chat.side`) | Ordinary | Shown | Hidden | Chat 4 |
 | Agents may list and rename chats (`chat.agent_access`), never read one. A chat without a name of its own shows its first words as its title. Agents outside the studio also need the MCP server on | Safety | Off | On | Chat 4b |
