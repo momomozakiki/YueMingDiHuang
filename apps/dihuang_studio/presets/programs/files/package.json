@@ -1,0 +1,7 @@
+{
+  "name": "dihuang-file-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "The official MCP file server, kept at one version for YueMingDiHuang Studio.",
+  "dependencies": { "@modelcontextprotocol/server-filesystem": "2.5.0" }
+}

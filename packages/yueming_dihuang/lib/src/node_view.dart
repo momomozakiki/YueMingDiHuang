@@ -2,7 +2,7 @@ import 'package:dihuang_core/dihuang_core.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter/widgets.dart';
 
-import 'canvas_controller.dart' show ConnectionOption;
+import 'canvas_controller.dart' show ConnectionOption, ServerOption, ToolOption;
 import 'canvas_theme.dart';
 
 /// Draws one node at canvas size (the canvas scales it). Every part sits
@@ -20,6 +20,7 @@ class NodeView extends StatelessWidget {
     required this.theme,
     required this.onSetting,
     this.connections = const [],
+    this.servers = const [],
     this.onOpenPicker,
     this.run,
   });
@@ -35,6 +36,19 @@ class NodeView extends StatelessWidget {
 
   /// What a connection setting can pick from.
   final List<ConnectionOption> connections;
+
+  /// What an MCP server setting can pick from.
+  final List<ServerOption> servers;
+
+  /// The server this node has picked, if it is one of [servers].
+  ServerOption? get _server {
+    for (final s in type?.settings ?? const <SettingSpec>[]) {
+      if (s.kind != SettingKind.server) continue;
+      final id = node.settings[s.key];
+      return servers.where((o) => o.id == id).firstOrNull;
+    }
+    return null;
+  }
 
   /// Called when the middle of a connection setting is clicked, to open the
   /// list of connections for setting [key].
@@ -164,7 +178,10 @@ class NodeView extends StatelessWidget {
               value: node.settings[row.key] ?? spec.defaultValue,
               theme: theme,
               onChanged: (v) => onSetting(row.key, v),
-              connections: connections,
+              connections: spec.kind == SettingKind.server
+                  ? servers
+                  : connections,
+              server: spec.kind == SettingKind.tools ? _server : null,
               onOpen: onOpenPicker == null
                   ? null
                   : () => onOpenPicker!(row.key),
@@ -300,6 +317,7 @@ class SettingControl extends StatelessWidget {
     required this.theme,
     required this.onChanged,
     this.connections = const [],
+    this.server,
     this.onOpen,
   });
 
@@ -308,7 +326,10 @@ class SettingControl extends StatelessWidget {
   final CanvasTheme theme;
   final void Function(Object? value) onChanged;
 
-  /// Connection settings: what the arrows step through.
+  /// Tools settings: the server whose tools are listed.
+  final ServerOption? server;
+
+  /// Connection and server settings: what the arrows step through.
   final List<ConnectionOption> connections;
 
   /// Connection settings: opens the full list.
@@ -423,7 +444,19 @@ class SettingControl extends StatelessWidget {
             ),
           ),
         );
+      case SettingKind.tools:
+        return DecoratedBox(
+          decoration: box,
+          child: _ToolTicks(
+            server: server,
+            ticked: pickedTools(value),
+            one: spec.max == 1,
+            theme: theme,
+            onChanged: onChanged,
+          ),
+        );
       case SettingKind.connection:
+      case SettingKind.server:
         final id = value is String ? value : null;
         final ids = [for (final c in connections) c.id];
         final i = id == null ? -1 : ids.indexOf(id);
@@ -510,6 +543,162 @@ class SettingControl extends StatelessWidget {
   static String _formatNumber(num n) {
     if (n is int) return '$n';
     return n == n.roundToDouble() ? n.toStringAsFixed(1) : '$n';
+  }
+}
+
+/// The tools of an MCP server, to tick. What was ticked and has changed, or
+/// is gone, says so: it isn't used until it is ticked again.
+class _ToolTicks extends StatelessWidget {
+  const _ToolTicks({
+    required this.server,
+    required this.ticked,
+    required this.one,
+    required this.theme,
+    required this.onChanged,
+  });
+
+  final ServerOption? server;
+  final Map<String, String> ticked;
+
+  /// Only one can be ticked: ticking another moves the tick.
+  final bool one;
+  final CanvasTheme theme;
+  final void Function(Object? value) onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = server;
+    if (s == null || (s.tools.isEmpty && ticked.isEmpty)) {
+      return Padding(
+        padding: const EdgeInsets.all(6),
+        child: Text(
+          s == null
+              ? 'Pick a server to see its tools.'
+              : 'No tools known yet. Press Test on the Connections page.',
+          style: TextStyle(color: theme.mutedText, fontSize: 12),
+        ),
+      );
+    }
+    final names = {for (final t in s.tools) t.name};
+    return ListView(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      children: [
+        for (final t in s.tools) _row(t.name, t),
+        for (final name in ticked.keys)
+          if (!names.contains(name)) _row(name, null),
+      ],
+    );
+  }
+
+  Widget _row(String name, ToolOption? t) {
+    final had = ticked[name];
+    final changed = had != null && t != null && had != t.digest;
+    final (note, bad) = switch (t) {
+      null => ('gone from the server; click to untick', true),
+      _ when changed && t.allowed => (
+        'changed; read it, then click to tick it again: ${t.about}',
+        true,
+      ),
+      ToolOption(allowed: false) => (
+        had == null
+            ? 'not marked as only reading; this server is read only'
+            : 'this server is read only; click to untick',
+        had != null,
+      ),
+      _ => (
+        [
+          if (!t.reads) 'asks you each time',
+          if (t.about.isNotEmpty) t.about,
+        ].join(' · '),
+        false,
+      ),
+    };
+    final color = bad
+        ? theme.failed
+        : had != null
+        ? theme.selectedBorder
+        : theme.mutedText;
+    final can = had != null || (t?.allowed ?? false);
+    void tap() {
+      final next = {...ticked}..remove(name);
+      if (t != null && t.allowed && (had == null || changed)) {
+        if (one) next.clear();
+        next[name] = t.digest;
+      }
+      onChanged(next);
+    }
+
+    return MouseRegion(
+      cursor: can ? SystemMouseCursors.click : MouseCursor.defer,
+      child: GestureDetector(
+        key: ValueKey('tool-$name'),
+        behavior: HitTestBehavior.opaque,
+        onTap: can ? tap : null,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 18,
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: Container(
+                    key: had == null ? null : ValueKey('ticked-$name'),
+                    width: 12,
+                    height: 12,
+                    margin: const EdgeInsets.only(top: 2),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(2),
+                      border: Border.all(color: color),
+                      color: had != null && !bad ? color : null,
+                    ),
+                    child: had == null
+                        ? null
+                        : Text(
+                            bad ? '!' : '✓',
+                            style: TextStyle(
+                              fontSize: 9,
+                              height: 1,
+                              fontWeight: FontWeight.w700,
+                              color: bad ? color : theme.fieldBackground,
+                            ),
+                          ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: can ? theme.nodeText : theme.mutedText,
+                      ),
+                    ),
+                    if (note.isNotEmpty)
+                      Text(
+                        note,
+                        maxLines: changed ? 6 : 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: bad ? theme.failed : theme.mutedText,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

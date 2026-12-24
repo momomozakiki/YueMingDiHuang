@@ -49,8 +49,15 @@ final _full = SavedChat(
       connection: 'Engine on this PC',
       model: 'small-model',
       finishReason: 'stop',
-      inputTokens: 61,
-      outputTokens: 188,
+      counts: const ReplyCounts(
+        input: 61,
+        cached: 32,
+        output: 188,
+        thinking: 40,
+        firstWord: Duration(milliseconds: 420),
+        took: Duration(milliseconds: 9100),
+        speed: 21.66,
+      ),
       leftOut: 2,
     ),
     SavedMessage.user('And then?', at: _at),
@@ -90,12 +97,16 @@ void main() {
       expect(r.connection, 'Engine on this PC');
       expect(r.model, 'small-model');
       expect(r.finishReason, 'stop');
-      expect((r.inputTokens, r.outputTokens, r.leftOut), (61, 188, 2));
+      expect((r.counts.input, r.counts.output, r.leftOut), (61, 188, 2));
+      expect((r.counts.cached, r.counts.thinking), (32, 40));
+      expect(r.counts.firstWord, const Duration(milliseconds: 420));
+      expect(r.counts.took, const Duration(milliseconds: 9100));
+      expect(r.counts.speed, 21.66);
       expect(r.failed, isFalse);
       final cut = back.messages[3];
       expect(cut.problemCode, 'cut_off');
       expect(cut.problem, contains('before it was finished'));
-      expect(cut.inputTokens, isNull);
+      expect(cut.counts.input, isNull);
     });
 
     test('an empty chat comes back empty', () {
@@ -195,15 +206,23 @@ void main() {
       'AKIA${'A1' * 8}',
       'Bearer ${'ab1' * 10}',
       ['-----BEGIN RSA PRIVATE', 'KEY-----'].join(' '),
+      ['tvly', 'dev', 'a1B2' * 5].join('-'),
     ]) {
       expect(holdsKey('Here: $key.'), isTrue, reason: key);
       expect(withoutKeys('Here: $key'), 'Here: •••', reason: key);
     }
+    // Right after a letter that JSON writes as its number.
+    expect(holdsKey('a\\u003d$fakeKey'), isTrue);
+    expect(withoutKeys('a\\u003d$fakeKey'), 'a\\u003d•••');
     for (final fine in [
       'The bearer of this letter may pass.',
       'Bearer authentication is described in the standard document.',
       'class="sk-chasing-dot-before"',
       'a task-list-with-many-words-in-2026',
+      'task-management-app-v2',
+      'flask-sqlalchemy-extension',
+      r'C:\dev\task-management-app-v2',
+      'https://example.com/disk-usage-report-2026-12',
       'How many tokens is a key?',
     ]) {
       expect(holdsKey(fine), isFalse, reason: fine);

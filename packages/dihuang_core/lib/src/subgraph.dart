@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'commands.dart';
 import 'graph.dart';
 import 'graph_file.dart';
+import 'mcp_box.dart' show toolsSocketType;
 import 'node_type.dart';
 import 'problem.dart';
 import 'settings.dart';
@@ -15,7 +16,12 @@ const graphOutputTypeId = 'core.graph_output';
 const passNodeTypeId = 'core.pass';
 
 /// The socket types a Graph input or output can carry.
-const subgraphSocketTypes = ['text', 'connection', anySocketType];
+const subgraphSocketTypes = [
+  'text',
+  'connection',
+  toolsSocketType,
+  anySocketType,
+];
 
 /// Subgraph settings (stage 6).
 const subgraphSettings = [

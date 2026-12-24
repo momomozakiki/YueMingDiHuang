@@ -1,8 +1,59 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'author.dart';
 import 'chat.dart';
 import 'connection.dart';
+import 'key_shape.dart';
+import 'settings.dart';
+
+/// The chat screen.
+const chatSettings = [
+  SettingDef.number(
+    'chat.send_tokens',
+    group: SettingGroup.safety,
+    defaultValue: 12000,
+    min: 500,
+    max: 1000000,
+    description:
+        'About how many tokens of a chat go to the model with each message. '
+        'A longer chat leaves out its oldest messages, and a line in the '
+        'chat says so. A bigger number can cost more on a paid service.',
+  ),
+  SettingDef.choice(
+    'chat.cost_ask',
+    group: SettingGroup.safety,
+    defaultValue: 'every_message',
+    choices: ['every_message', 'first_message'],
+    description:
+        'When a chat asks before it uses a service that may cost money: every '
+        'message, or the first one of each chat while the app is open. The '
+        'spending limit holds either way.',
+  ),
+  SettingDef.toggle(
+    'chat.open_first',
+    group: SettingGroup.ordinary,
+    defaultValue: false,
+    description: 'Start the app on Chat instead of the canvas.',
+  ),
+  SettingDef.toggle(
+    'chat.side',
+    group: SettingGroup.ordinary,
+    defaultValue: true,
+    description:
+        'Show the model, tokens and settings to the right of the open chat.',
+  ),
+  SettingDef.toggle(
+    'chat.agent_access',
+    group: SettingGroup.safety,
+    defaultValue: false,
+    description:
+        'Lets agents see the titles of your chats and rename them. They never '
+        'see the messages, but a chat you haven\'t named has the first words '
+        'of its first message as its title. Agents outside the studio, such as '
+        'Claude Code, also need "Enabled" on under Agent access (MCP).',
+  ),
+];
 
 /// The file of one chat.
 const chatFormatName = 'yueming_dihuang.chat';
@@ -14,6 +65,60 @@ const newChatName = 'New chat';
 /// The longest name a chat may have, in characters.
 const chatNameMaxLength = 80;
 
+/// [typed] as the name of a chat: on one line, without the ends.
+String cleanChatName(String typed) =>
+    typed.replaceAll(RegExp(r'[\s\p{Cc}]+', unicode: true), ' ').trim();
+
+/// Why [typed] can't be the name of a chat, or null when it can. The same
+/// rules hold for the person and for an agent.
+String? chatNameProblem(String typed) {
+  final t = cleanChatName(typed);
+  if (holdsKey(t)) return 'This looks like a key.';
+  if (t.length > chatNameMaxLength) {
+    return 'Use at most $chatNameMaxLength characters.';
+  }
+  return null;
+}
+
+/// That an agent gave a chat the name it has now, and what it was before.
+class AgentRename {
+  const AgentRename({
+    required this.by,
+    required this.name,
+    required this.named,
+  });
+
+  final Author by;
+
+  /// The name before, and whether the person had given it.
+  final String name;
+  final bool named;
+
+  Map<String, Object?> toJson() => {
+    'by': by.toJson(),
+    'from': name,
+    'named': named,
+  };
+
+  static AgentRename _read(Object? json) {
+    final m = _map(json, 'its new name');
+    final Author by;
+    try {
+      by = Author.fromJson(_map(m['by'], 'its new name'));
+    } on Object {
+      throw const ChatFormatException(
+        'bad_format',
+        'It is damaged at its new name.',
+      );
+    }
+    return AgentRename(
+      by: by,
+      name: _string(m, 'from'),
+      named: m['named'] == true,
+    );
+  }
+}
+
 /// One message of a saved chat: what the person typed (`user`) or the
 /// model's reply (`assistant`).
 class SavedMessage {
@@ -23,8 +128,7 @@ class SavedMessage {
       connection = '',
       model = '',
       finishReason = '',
-      inputTokens = null,
-      outputTokens = null,
+      counts = ReplyCounts.none,
       problemCode = null,
       problem = null,
       leftOut = 0;
@@ -36,8 +140,7 @@ class SavedMessage {
     this.connection = '',
     this.model = '',
     this.finishReason = '',
-    this.inputTokens,
-    this.outputTokens,
+    this.counts = ReplyCounts.none,
     this.problemCode,
     this.problem,
     this.leftOut = 0,
@@ -57,8 +160,8 @@ class SavedMessage {
   /// `stop`, `length`, or what the server said; empty when it said nothing.
   final String finishReason;
 
-  /// What the server counted; null when it didn't say.
-  final int? inputTokens, outputTokens;
+  /// What the server counted and how long it took.
+  final ReplyCounts counts;
 
   /// How the reply went wrong, as in [ChatResult]; null when it didn't.
   /// [text] then holds what arrived before that.
@@ -79,8 +182,14 @@ class SavedMessage {
     if (connection.isNotEmpty) 'connection': connection,
     if (model.isNotEmpty) 'model': model,
     if (finishReason.isNotEmpty) 'finish': finishReason,
-    'input_tokens': ?inputTokens,
-    'output_tokens': ?outputTokens,
+    'input_tokens': ?counts.input,
+    'cached_tokens': ?counts.cached,
+    'output_tokens': ?counts.output,
+    'thinking_tokens': ?counts.thinking,
+    'first_word_ms': ?counts.firstWord?.inMilliseconds,
+    'took_ms': ?counts.took?.inMilliseconds,
+    if (counts.speed case final s?)
+      'tokens_a_second': double.parse(s.toStringAsFixed(2)),
     if (problemCode != null) 'problem': {'code': problemCode, 'text': problem},
     if (leftOut > 0) 'left_out': leftOut,
   };
@@ -101,8 +210,18 @@ class SavedMessage {
           connection: _string(m, 'connection', or: ''),
           model: _string(m, 'model', or: ''),
           finishReason: _string(m, 'finish', or: ''),
-          inputTokens: _count(m, 'input_tokens'),
-          outputTokens: _count(m, 'output_tokens'),
+          counts: ReplyCounts(
+            input: _count(m, 'input_tokens'),
+            cached: _count(m, 'cached_tokens'),
+            output: _count(m, 'output_tokens'),
+            thinking: _count(m, 'thinking_tokens'),
+            firstWord: _span(m, 'first_word_ms'),
+            took: _span(m, 'took_ms'),
+            speed: switch (m['tokens_a_second']) {
+              final num n when n > 0 => n.toDouble(),
+              _ => null,
+            },
+          ),
           problemCode: p == null ? null : _string(p, 'code'),
           problem: p == null ? null : _string(p, 'text'),
           leftOut: _count(m, 'left_out') ?? 0,
@@ -127,6 +246,7 @@ class SavedChat {
     DateTime? updated,
     this.name = newChatName,
     this.named = false,
+    this.agentRename,
     this.connection = '',
     this.model = '',
     this.instructions = '',
@@ -141,8 +261,12 @@ class SavedChat {
   final DateTime created, updated;
   final String name;
 
-  /// True once the person named the chat; until then its first message does.
+  /// True once the chat was given a name; until then its first message does.
   final bool named;
+
+  /// Set while the name is one that an agent gave and the person has neither
+  /// kept nor undone.
+  final AgentRename? agentRename;
 
   /// The [Connection.id] it uses, and the model when it isn't the one picked
   /// for the connection.
@@ -176,6 +300,7 @@ class SavedChat {
     updated: updated ?? this.updated,
     name: name ?? this.name,
     named: named ?? this.named,
+    agentRename: agentRename,
     connection: connection ?? this.connection,
     model: model ?? this.model,
     instructions: instructions ?? this.instructions,
@@ -183,6 +308,60 @@ class SavedChat {
     switches: switches ?? this.switches,
     messages: messages ?? this.messages,
   );
+
+  SavedChat _called(String name, bool named, [AgentRename? by]) => SavedChat(
+    id: id,
+    created: created,
+    updated: updated,
+    name: name,
+    named: named,
+    agentRename: by,
+    connection: connection,
+    model: model,
+    instructions: instructions,
+    modelSettings: modelSettings,
+    switches: switches,
+    messages: messages,
+  );
+
+  /// The name its first message gives it.
+  String get _ownName =>
+      messages.isEmpty ? newChatName : nameFromMessage(messages.first.text);
+
+  /// This chat named [typed], which has no [chatNameProblem]. An empty name
+  /// takes the one from its first message again. A new name from an agent is
+  /// remembered as [agentRename] with the last name that wasn't an agent's. A
+  /// new name doesn't count as using the chat, so [updated] stays.
+  SavedChat renamed(String typed, {Author by = Author.owner}) {
+    final t = cleanChatName(typed);
+    final named = t.isNotEmpty;
+    final name = named ? t : _ownName;
+    if (!by.isAgent) return _called(name, named);
+    if (name == this.name) return this;
+    final before =
+        agentRename ?? AgentRename(by: by, name: this.name, named: this.named);
+    if (name == before.name) return _called(name, before.named);
+    // The agent chose its own name, so it is kept short and free of keys.
+    final who = withoutKeys(cleanChatName(by.name));
+    return _called(
+      name,
+      named,
+      AgentRename(
+        by: Author(by.kind, String.fromCharCodes(who.runes.take(40))),
+        name: before.name,
+        named: before.named,
+      ),
+    );
+  }
+
+  /// This chat with the name it had before an agent renamed it.
+  SavedChat renameUndone() => switch (agentRename) {
+    null => this,
+    final r => _called(r.named ? r.name : _ownName, r.named),
+  };
+
+  /// This chat with the agent's name kept for good.
+  SavedChat renameKept() => _called(name, named);
 
   /// [c] as this chat uses it: with the chat's own model and settings.
   Connection use(Connection c) => c.copyWith(
@@ -197,6 +376,7 @@ class SavedChat {
     'version': chatFormatVersion,
     'name': name,
     'named': named,
+    'renamed': ?agentRename?.toJson(),
     'created': created.toUtc().toIso8601String(),
     'updated': updated.toUtc().toIso8601String(),
     'connection': connection,
@@ -268,6 +448,9 @@ class SavedChat {
       updated: _time(json['updated'], 'the chat'),
       name: _string(json, 'name'),
       named: json['named'] == true,
+      agentRename: json['renamed'] == null
+          ? null
+          : AgentRename._read(json['renamed']),
       connection: _string(json, 'connection', or: ''),
       model: _string(json, 'model', or: ''),
       instructions: _string(json, 'instructions', or: ''),
@@ -311,6 +494,11 @@ int? _count(Map<String, Object?> m, String key) => switch (m[key]) {
   _ => throw ChatFormatException('bad_format', 'It is damaged at "$key".'),
 };
 
+Duration? _span(Map<String, Object?> m, String key) => switch (_count(m, key)) {
+  null => null,
+  final n => Duration(milliseconds: n),
+};
+
 DateTime _time(Object? v, String what) =>
     (v is String ? DateTime.tryParse(v)?.toLocal() : null) ??
     (throw ChatFormatException(
@@ -319,23 +507,6 @@ DateTime _time(Object? v, String what) =>
     ));
 
 // ---- keys -------------------------------------------------------------------
-
-/// Text shaped like a key: the same shapes the repository's secret scan looks
-/// for, and a long word after "Bearer". A `sk-` word needs a digit, so names
-/// such as `sk-chasing-dot-before` aren't taken for one.
-final _keyShape = RegExp(
-  r'\bsk-(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,}|'
-  r'\bgithub_pat_[A-Za-z0-9_]{20,}|\bAKIA[0-9A-Z]{16}|'
-  r'\bAIza[0-9A-Za-z_-]{30,}|\bxox[baprs]-[A-Za-z0-9-]{10,}|'
-  r'-----BEGIN [A-Z ]*PRIVATE KEY-----|'
-  r'\b[Bb]earer\s+(?=[A-Za-z._~+/=-]*\d)[A-Za-z0-9._~+/=-]{20,}',
-);
-
-/// True when [text] holds something shaped like a key.
-bool holdsKey(String text) => _keyShape.hasMatch(text);
-
-/// [text] with everything shaped like a key taken out.
-String withoutKeys(String text) => text.replaceAll(_keyShape, '•••');
 
 /// Field names that suggest someone put a key in the file.
 final _keyField = RegExp(

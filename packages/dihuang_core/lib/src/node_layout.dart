@@ -15,6 +15,9 @@ abstract final class NodeMetrics {
   static const settingRow = 26.0;
   static const multilineRow = 70.0;
 
+  /// Height of the list of a server's tools: five, and it scrolls.
+  static const toolsRow = 128.0;
+
   /// Height of the area where a result node (such as Output) shows text.
   static const resultHeight = 160.0;
   static const padding = 6.0;
@@ -111,9 +114,11 @@ class NodeLayout {
 
     final settings = <SettingRowLayout>[];
     for (final s in type?.settings ?? const <SettingSpec>[]) {
-      final h = s.kind == SettingKind.multiline
-          ? NodeMetrics.multilineRow
-          : NodeMetrics.settingRow;
+      final h = switch (s.kind) {
+        SettingKind.multiline => NodeMetrics.multilineRow,
+        SettingKind.tools => NodeMetrics.toolsRow,
+        _ => NodeMetrics.settingRow,
+      };
       settings.add(
         SettingRowLayout(s.key, CanvasRect(x + m, top, x + width - m, top + h)),
       );
