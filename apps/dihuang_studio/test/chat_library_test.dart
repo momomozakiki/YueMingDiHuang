@@ -61,6 +61,7 @@ void main() {
     now = now.add(const Duration(minutes: 1));
     again.put(say(again.byId(a.id)!, 'More'));
     expect(again.all.first.name, 'A');
+    await again.flush();
   });
 
   test('an empty chat is not written, and there is only one', () async {
