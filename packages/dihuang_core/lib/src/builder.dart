@@ -218,6 +218,7 @@ class BuildResult {
     this.problems = const [],
     this.rounds = 0,
     this.outputTokens,
+    this.label,
   });
 
   final BuildOutcome outcome;
@@ -237,6 +238,10 @@ class BuildResult {
 
   /// Tokens written over all calls; null when the server didn't say.
   final int? outputTokens;
+
+  /// How private [message] and [report] are: the highest label of what the
+  /// model was sent. Null when nothing was.
+  final DataLabel? label;
 }
 
 /// Runs the Builder node [builderId]: the model calls the canvas tools on a
@@ -363,6 +368,7 @@ Future<BuildResult> runBuild({
   ];
   var rounds = 0;
   int? tokens = 0;
+  DataLabel? label;
   BuildPlan plan() => BuildPlan(
     builderId: builderId,
     baseSequence: baseSequence,
@@ -383,6 +389,7 @@ Future<BuildResult> runBuild({
       plan: p.isEmpty ? null : p,
       rounds: rounds,
       outputTokens: tokens,
+      label: label,
     );
   }
 
@@ -405,6 +412,8 @@ Future<BuildResult> runBuild({
             NodeRunState(
               NodeRunStatus.running,
               message: 'Round $round: ${call.name}',
+              // The model writes the name, and may put in it what it read.
+              label: known,
             ),
           );
           final ToolResult result;
@@ -427,11 +436,12 @@ Future<BuildResult> runBuild({
               }
             }
           }
-          return (jsonEncode(result.toJson()), DataLabel.public);
+          return (jsonEncode(result.toJson()), result.label);
         },
   );
   rounds = r.rounds;
   tokens = r.outputTokens;
+  label = r.sent;
   switch (r.outcome) {
     case ToolLoopOutcome.stopped:
       return end(BuildOutcome.stopped, 'Stopped.');
@@ -478,6 +488,7 @@ Future<BuildResult> runBuild({
     plan: planned.plan,
     rounds: rounds,
     outputTokens: tokens,
+    label: label,
   );
 }
 

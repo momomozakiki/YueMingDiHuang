@@ -70,7 +70,8 @@ Agents on this PC, such as Claude Code, can build on the open canvas through MCP
 "Enabled" under Agent access (MCP) in Settings, press MCP in the top bar and copy the command it shows
 (`claude mcp add --transport http dihuang http://127.0.0.1:47821/mcp --header "Authorization:
 Bearer <token>"`). Each change an agent makes shows on the canvas at once as its own undo step,
-and a run it asks for waits for your yes.
+and a run it asks for waits for your yes. If the run wrote private text, such as from a private
+MCP server, the studio asks again before the agent gets it; secret text never goes.
 
 The same agents can tidy up your chats once you turn on "Agent access" under Chat in Settings. They
 get two tools: one lists your chats by title and date, never their messages, and one renames a
@@ -128,9 +129,14 @@ Uninstall it from Settings > Apps; your graphs, settings and connections stay in
 `%LOCALAPPDATA%\YueMingDiHuang`. The [Release workflow](.github/workflows/release.yml), started by hand, builds it,
 installs it on a Windows machine, opens the studio and uninstalls it again before keeping it.
 
+The studio has one window: opening it again brings that window to the front. If one of its own files
+is damaged or can't be read, the studio says which one and, before it writes over it, keeps a copy
+next to it, such as `servers.old.json`, then `servers.old-2.json`, up to 10. Anything in such
+a file that may be a key is left out of the copy.
+
 ## Run from source
 
-Needs Flutter 3.47 or newer (tested with 3.50.3). On Windows the studio also needs "C++ ATL" from
+Needs Flutter 3.47 or newer (tested with 3.50.4). On Windows the studio also needs "C++ ATL" from
 the Visual Studio Installer (Individual components), for the package that keeps the keys.
 
 ```

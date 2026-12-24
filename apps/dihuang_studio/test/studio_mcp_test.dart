@@ -267,4 +267,25 @@ void main() {
     expect(r['outcome'], 'done');
     expect(r['outputs'], {'n4': 'Hello there, friend, from here.'});
   });
+
+  testWidgets('private text of a run waits for a second yes', (tester) async {
+    final s = await studio(tester);
+    for (final yes in [false, true]) {
+      final asked = s.workspace.host.askAgentOutput!(
+        const Author.mcp('claude-code'),
+        ['n4'],
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Give private text to claude-code?'), findsOneWidget);
+      expect(find.textContaining('the AI model it uses'), findsOneWidget);
+      if (yes) {
+        await tester.tap(byKey('mcp-output-yes'));
+      } else {
+        // Enter alone never sends it.
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      }
+      await tester.pumpAndSettle();
+      expect(await asked, yes);
+    }
+  });
 }

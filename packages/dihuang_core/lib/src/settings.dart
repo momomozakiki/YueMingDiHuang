@@ -534,7 +534,8 @@ const connectionSettings = [
     description:
         'Let a local engine connection reach another computer. Local engines '
         'have no password, so this is off: a local connection only talks to '
-        'this machine.',
+        'this machine. One at a public address counts as a service on the '
+        'internet: it needs a price and a spending limit.',
   ),
 ];
 

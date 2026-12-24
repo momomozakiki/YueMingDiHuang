@@ -1,3 +1,4 @@
+import 'connection.dart' show fileHoldsKey;
 import 'problem.dart';
 
 /// Things a person has set up, such as connections, each with an id and kept
@@ -67,6 +68,22 @@ abstract class SavedList<T extends Object> {
   List<GraphProblem> _put(String id, T item, bool localAnyHost) {
     final problems = check(item, localAnyHost: localAnyHost);
     if (problems.isNotEmpty) return problems;
+    // What the file couldn't be read back with is refused now, while the
+    // person can still mend it: at the next start it would just be gone.
+    final json = write(item);
+    if (json.entries.where((e) => fileHoldsKey({e.key: e.value})).firstOrNull
+        case final held?) {
+      return [
+        GraphProblem(
+          'key_in_file',
+          'Not saved: "${held.key}" of this $one holds what looks like a key. '
+              'Keys go under Key on the Connections page, never in a file.',
+          ids: [id],
+        ),
+      ];
+    }
+    final (back, wrong) = read(json);
+    if (back == null) return wrong;
     _items[id] = item;
     _notify();
     return const [];

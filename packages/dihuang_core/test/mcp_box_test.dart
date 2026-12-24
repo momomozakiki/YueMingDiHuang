@@ -48,6 +48,14 @@ class FakeSession implements ToolSession {
   Future<void> close() async => closed = true;
 }
 
+/// Reads files on this PC, so what it gives is private.
+const _files = ToolServer(
+  id: 'docs',
+  name: 'Files',
+  kind: 'other',
+  address: 'http://127.0.0.1:9/mcp',
+);
+
 ChatResult says(String text) =>
     ChatResult.ok(content: text, outputTokens: 5, inputTokens: 10);
 ChatResult uses(String tool, [Object? args = const <String, Object?>{}]) =>
@@ -538,6 +546,20 @@ void main() {
       expect(w.requests.last.messages.last.toolCallId, 'c1');
       expect(w.requests.toString(), isNot(contains('says hi')));
     });
+
+    test('a tool name the model wrote is as private as what it read', () async {
+      final w = World(server: _files);
+      w.replies = [uses('look'), uses('my diary'), says('ok')];
+      await w.run();
+      final rounds = [
+        for (final s in w.states['n3']!)
+          if (s.message.startsWith('Round ')) (s.message, s.label),
+      ];
+      expect(rounds, [
+        ('Round 1: look', DataLabel.public),
+        ('Round 2: my diary', DataLabel.private),
+      ]);
+    });
   });
 
   group('before a run', () {
@@ -645,6 +667,11 @@ void main() {
           uses('look', '{"q":'),
           uses('look', '[1]'),
           uses('look', {'q': key}),
+          // Written as JSON, the line break would end in a letter.
+          uses('look', {
+            'q': ['Use this:\n$key'],
+          }),
+          uses('look', {key: 1}),
           says('ok'),
         ];
       await w.run();
@@ -657,7 +684,19 @@ void main() {
         contains('not a JSON object'),
         contains('not a JSON object'),
         contains('looks like a key'),
+        contains('looks like a key'),
+        contains('looks like a key'),
       ]);
+    });
+
+    test('an ordinary name with "sk-" in it is sent', () async {
+      final w = World()
+        ..replies = [
+          uses('look', {'q': 'task-management-app-v2'}),
+          says('ok'),
+        ];
+      await w.run();
+      expect(w.session.calls, hasLength(1));
     });
 
     test('a tool that fails tells the model, and the run goes on', () async {
