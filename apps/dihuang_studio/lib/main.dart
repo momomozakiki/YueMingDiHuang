@@ -133,6 +133,15 @@ class DihuangStudioState extends State<DihuangStudio> {
     clock: widget.clock,
   );
 
+  /// How runs reach the MCP servers, and ask before using a tool.
+  late final serverAccess = ServerAccess(
+    library: servers,
+    open: _openServer,
+    ask: _askTool,
+    problem: _keyProblem,
+    clock: widget.clock,
+  );
+
   /// The canvas as a whole: the graph open now, runs, builds, subgraphs
   /// and the Dashboard. The studio adds files, pages and MCP around it.
   late final workspace = WorkspaceController(
@@ -144,13 +153,7 @@ class DihuangStudioState extends State<DihuangStudio> {
       chat: spend.guard(widget.chat ?? _chat, () => const UsagePlace.canvas()),
       readEnvironment: widget.readEnvironment,
       keyCheck: keys.problem,
-      servers: ServerAccess(
-        library: servers,
-        open: _openServer,
-        ask: _askTool,
-        problem: _keyProblem,
-        clock: widget.clock,
-      ),
+      servers: serverAccess,
     ),
     types: types,
     graph: GraphEditor(
@@ -318,6 +321,12 @@ class DihuangStudioState extends State<DihuangStudio> {
     final (bundled, _) = await loadConnectionPresets(rootBundle);
     presets = bundled;
     serverPresets = await loadServerPresets(rootBundle);
+    if (!mounted) return;
+    serverAccess.starts = {
+      for (final MapEntry(:key, :value) in serverPresets.entries)
+        if (value.startTools.isNotEmpty) key: value.startTools,
+    };
+    workspace.showServers();
     await _profilesReady;
   }
 
@@ -590,6 +599,9 @@ class DihuangStudioState extends State<DihuangStudio> {
     );
   }
 
+  Map<String, String> _headersFor(ToolServer s) =>
+      serverPresets[s.kind]?.headersFor(s) ?? const {};
+
   /// Opens a line to [s] for a run. The tools it lists now are kept, so a box
   /// shows which of its ticks no longer hold.
   Future<ToolSession> _openServer(ToolServer s) async {
@@ -601,6 +613,7 @@ class DihuangStudioState extends State<DihuangStudio> {
             limits: ConnectionLimits.of(settings),
             readEnvironment: widget.readEnvironment,
             storedKey: keys.keyFor,
+            headers: _headersFor(s),
           );
     final now = [for (final t in session.offered) t.known];
     final saved = servers.byId(s.id);
@@ -634,6 +647,7 @@ class DihuangStudioState extends State<DihuangStudio> {
         limits: limits,
         readEnvironment: widget.readEnvironment,
         storedKey: keys.keyFor,
+        headers: _headersFor(s),
       );
 
   Future<void> openConnections() async {

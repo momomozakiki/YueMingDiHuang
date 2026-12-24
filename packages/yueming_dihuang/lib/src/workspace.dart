@@ -110,8 +110,8 @@ class WorkspaceController extends ChangeNotifier {
     settings.addListener(_settingsChanged);
     host.connections.addListener(_showConnections);
     _showConnections();
-    host.servers?.library.addListener(_showServers);
-    _showServers();
+    host.servers?.library.addListener(showServers);
+    showServers();
   }
 
   final DihuangHost host;
@@ -185,7 +185,9 @@ class WorkspaceController extends ChangeNotifier {
     ];
   }
 
-  void _showServers() {
+  /// Lists the MCP servers for the boxes again, as after a change of
+  /// [ServerAccess.starts]. A change to the servers does this by itself.
+  void showServers() {
     final access = host.servers;
     canvas.serverOptions = [
       for (final s in access?.library.all ?? const <ToolServer>[])
@@ -218,7 +220,7 @@ class WorkspaceController extends ChangeNotifier {
     _inside?.close();
     settings.removeListener(_settingsChanged);
     connections.removeListener(_showConnections);
-    host.servers?.library.removeListener(_showServers);
+    host.servers?.library.removeListener(showServers);
     unawaited(_changes.close());
     canvas.dispose();
     dashboardTick.dispose();

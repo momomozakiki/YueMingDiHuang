@@ -32,7 +32,7 @@ the listed peak price, so the bill can be lower. A model on your own PC costs no
 ![The chat screen](docs/images/chat/1-chat.png)
 
 The Connections page also takes MCP servers, which give agents tools. Press Add connection, pick
-Context7 (current docs for coding libraries, no key needed) or "Other MCP server", and press "Test
+Context7 (current docs for coding libraries, no key needed), GitHub or "Other MCP server", and press "Test
 and list tools": it shows what the server offers and runs none of it.
 
 ![An MCP server on the Connections page](docs/images/mcp/1-context7.png)
@@ -44,6 +44,11 @@ does any tool on the internet once the agent has read private text. The box show
 ends one in the middle. An **MCP tool** node runs one ticked tool with no AI: text in, text out.
 
 ![An agent with an MCP server box](docs/images/mcp/2-mcp-box.png)
+
+**GitHub** is ready to pick too. It uses GitHub's own server with its read-only switch on, and needs
+a fine-grained token: on GitHub, open Settings, Developer settings, pick only the repositories an
+agent may see, and give read-only access to Contents, Issues and Pull requests. What it reads counts
+as private, so it goes to a model on your own PC unless you change that.
 
 A new graph is a Prompt and a Connection linked into an Agent, and the Agent into an Output.
 Press Run (or Ctrl+Enter) and the reply streams into the Output node, with the model's thinking

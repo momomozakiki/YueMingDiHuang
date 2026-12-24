@@ -1314,3 +1314,20 @@ Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
   much, are refused, moved or stopped.
 - `apps/dihuang_studio/test/mcp_box_run_test.dart`: a run through the whole studio with yes, no and Stop.
 - Not proven: a real Windows PC, the real Context7, and a real model that uses tools.
+
+### MCP 3: GitHub
+
+Goal: an agent reads the owner's repositories, and can't change one by mistake.
+
+- [x] GitHub is ready to pick, at `https://api.githubcopilot.com/mcp/`. GitHub's docs say that it is
+      there for every GitHub user, with or without Copilot; a few tools need Copilot. The page says
+      how to make a token that only reads, for the repositories picked.
+- [x] While access is read only, each request carries GitHub's own read-only switch
+      (`X-MCP-Readonly`), so a change is refused by the app and by GitHub, and by the token.
+- [x] A preset can name such headers. They go only to the address of the preset, and none can stand in
+      for the key.
+- [x] GitHub lists many tools, so a box starts with six that read code, issues and pull requests.
+- [x] What looks like a fine-grained token counts as a key wherever the app looks for one.
+
+Proof: `apps/dihuang_studio/test/github_server_test.dart` with a pretend GitHub, and the page in
+`servers_page_test.dart`. Not proven: the real GitHub with a real token, which is the owner's to make.

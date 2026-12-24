@@ -42,12 +42,14 @@ class ServerSession implements ToolSession {
   bool get usedKey => _door.key != null;
 
   /// Opens a line to [s] and lists its tools, within the time and size of
-  /// [limits]. Runs none of them. Throws a [ServerProblem].
+  /// [limits]. Runs none of them. [headers] go with every request. Throws a
+  /// [ServerProblem].
   static Future<ServerSession> open(
     ToolServer s, {
     ConnectionLimits limits = const ConnectionLimits(),
     ReadEnvironment? readEnvironment,
     ReadStoredKey? storedKey,
+    Map<String, String> headers = const {},
   }) async {
     // The package writes errors, which can hold what a server sent, to the
     // console.
@@ -69,21 +71,29 @@ class ServerSession implements ToolSession {
     if (found.code != null) throw ServerProblem(found.code!, found.message!);
     final end = DateTime.now().add(Duration(seconds: limits.seconds));
     try {
-      return await _open(s, found.key, limits, end, McpProtocol.stable);
+      return await _open(
+        s,
+        found.key,
+        headers,
+        limits,
+        end,
+        McpProtocol.stable,
+      );
     } on _TryOlder {
       // It turned the newest way of starting away, as an older server may.
-      return _open(s, found.key, limits, end, McpProtocol.legacy);
+      return _open(s, found.key, headers, limits, end, McpProtocol.legacy);
     }
   }
 
   static Future<ServerSession> _open(
     ToolServer s,
     String? key,
+    Map<String, String> headers,
     ConnectionLimits limits,
     DateTime end,
     McpProtocol protocol,
   ) async {
-    final door = _Door(s, key, limits);
+    final door = _Door(s, key, headers, limits);
     final client = McpClient(
       const Implementation(name: 'YueMingDiHuang Studio', version: '1'),
       options: McpClientOptions(protocol: protocol),
@@ -255,6 +265,7 @@ Future<ServerReport> testServer(
   ConnectionLimits limits = const ConnectionLimits(),
   ReadEnvironment? readEnvironment,
   ReadStoredKey? storedKey,
+  Map<String, String> headers = const {},
 }) async {
   try {
     final session = await ServerSession.open(
@@ -262,6 +273,7 @@ Future<ServerReport> testServer(
       limits: limits,
       readEnvironment: readEnvironment,
       storedKey: storedKey,
+      headers: headers,
     );
     unawaited(session.close());
     return ServerReport.ok(
@@ -284,7 +296,7 @@ class _Stopped implements Exception {}
 /// The only way out to a server: one address, the key for it, no redirects,
 /// no proxy for a server on this PC, and answers of a limited size.
 class _Door extends http.BaseClient {
-  _Door(this.server, this.key, this.limits)
+  _Door(this.server, this.key, this.headers, this.limits)
     : _inner = IOClient(
         HttpClient()
           ..connectionTimeout = Duration(seconds: limits.seconds)
@@ -295,6 +307,7 @@ class _Door extends http.BaseClient {
 
   final ToolServer server;
   final String? key;
+  final Map<String, String> headers;
   final ConnectionLimits limits;
   final http.Client _inner;
 
@@ -347,7 +360,9 @@ class _Door extends http.BaseClient {
       throw const ServerProblem('redirect', 'Another address was asked for.');
     }
     request.followRedirects = false;
-    request.headers.removeWhere((k, _) => k.toLowerCase() == 'authorization');
+    request.headers
+      ..removeWhere((k, _) => k.toLowerCase() == 'authorization')
+      ..addAll(headers);
     if (key != null) request.headers['authorization'] = 'Bearer $key';
     final http.StreamedResponse r;
     try {

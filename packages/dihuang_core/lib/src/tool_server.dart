@@ -383,6 +383,9 @@ class ServerPreset {
     required this.server,
     this.about = '',
     this.keyHelp = '',
+    this.headers = const {},
+    this.readOnlyHeaders = const {},
+    this.startTools = const {},
   });
 
   /// How a new one starts.
@@ -391,16 +394,48 @@ class ServerPreset {
   /// What it is for, and what to know of its key, a sentence or two each.
   final String about, keyHelp;
 
+  /// What this service takes with every request besides the key, and what
+  /// switches the service itself to reading only.
+  final Map<String, String> headers, readOnlyHeaders;
+
+  /// The tools a box starts with, of a service that has many.
+  final Set<String> startTools;
+
+  /// The headers for [s], which only go to the address they were made for.
+  Map<String, String> headersFor(ToolServer s) =>
+      s.origin != server.origin || !s.hosted
+      ? const {}
+      : {...headers, if (s.readOnly) ...readOnlyHeaders};
+
+  static final _headerName = RegExp(r'^X-[A-Za-z0-9-]{1,60}$');
+  static final _headerValue = RegExp(r'^[\x20-\x7e]{1,200}$');
+
   static ServerPreset? fromJson(Object? json) {
     if (json is! Map<String, Object?>) return null;
     final (s, _) = ToolServer.fromJson(json['server']);
     if (s == null) return null;
     String text(String field) =>
         json[field] is String ? json[field] as String : '';
+    Map<String, String> pairs(String field) => {
+      if (json[field] case final Map<Object?, Object?> m)
+        for (final MapEntry(:key, :value) in m.entries)
+          if (key is String &&
+              value is String &&
+              _headerName.hasMatch(key) &&
+              _headerValue.hasMatch(value))
+            key: value,
+    };
     return ServerPreset(
       server: s,
       about: text('about'),
       keyHelp: text('credential_help'),
+      headers: pairs('headers'),
+      readOnlyHeaders: pairs('read_only_headers'),
+      startTools: {
+        if (json['start_tools'] case final List<Object?> l)
+          for (final t in l)
+            if (t is String) t,
+      },
     );
   }
 }

@@ -24,6 +24,7 @@ class PretendServer {
   /// What it was asked, in order, and the headers of each.
   final asked = <String>[];
   final keys = <String?>[];
+  final headers = <HttpHeaders>[];
   final methods = <String>{};
   final ids = <Object?>[];
 
@@ -95,6 +96,7 @@ class PretendServer {
       final method = body['method']! as String;
       asked.add(method);
       ids.add(body['id']);
+      headers.add(r.headers);
       keys.add(r.headers.value('authorization'));
       if (await instead?.call(method, r) ?? false) return;
       if (key != null && keys.last != 'Bearer $key') {

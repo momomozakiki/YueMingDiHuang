@@ -192,7 +192,8 @@ class Connection implements KeyUser {
   /// Values shaped like a key (the same shapes the repository's secret scan
   /// looks for), or a value carrying an Authorization header.
   static final keyShape = RegExp(
-    r'sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|'
+    r'sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|'
+    r'github_pat_[A-Za-z0-9_]{20,}|tvly-[A-Za-z0-9-]{16,}|AKIA[0-9A-Z]{16}|'
     r'AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{10,}|^\s*bearer\s+\S',
     caseSensitive: false,
   );

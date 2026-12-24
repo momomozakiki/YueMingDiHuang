@@ -44,6 +44,7 @@ Future<Map<String, EngineProfile>> loadEngineProfiles(
 /// them; the last is any other one. Keep in step with `pubspec.yaml`.
 const serverPresetFiles = [
   'presets/servers/context7.json',
+  'presets/servers/github.json',
   'presets/servers/other.json',
 ];
 

@@ -121,6 +121,27 @@ void main() {
     expect(s.servers.all.single.allowed, hasLength(2));
   });
 
+  testWidgets('GitHub needs its token, and its own switch follows Access', (
+    tester,
+  ) async {
+    final s = await studio(tester);
+    await addFromPreset(tester, 'server-github');
+    expect(textOf(tester, 'key-hint-github'), contains('fine-grained token'));
+    expect(
+      find.textContaining('own read-only switch is on too'),
+      findsOneWidget,
+    );
+    expect(saved()['address'], 'https://api.githubcopilot.com/mcp/');
+    expect(saved()['label'], 'private');
+    await tapKey(tester, 'test-github');
+    expect(resultText(tester, 'github'), contains('answers'));
+    await tester.tap(find.text('Read and change'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Press Test to list them'), findsOneWidget);
+    expect(byKey('result-github'), findsNothing, reason: 'it may list more');
+    expect(s.servers.byId('github')!.readOnly, isFalse);
+  });
+
   testWidgets('a tool that is new or has changed is pointed out', (
     tester,
   ) async {

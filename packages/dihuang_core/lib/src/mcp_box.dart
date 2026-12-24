@@ -252,7 +252,7 @@ class ServerAccess {
 
   /// For servers with many tools, the ones to tick at the start, by
   /// [ToolServer.kind].
-  final Map<String, Set<String>> starts;
+  Map<String, Set<String>> starts;
   final DateTime Function() _clock;
   final _calls = <String, List<DateTime>>{};
 

@@ -326,21 +326,30 @@ class _ServerPaneState extends State<ServerPane> {
     ),
   );
 
+  /// True when the service itself can be told to only read.
+  bool get _ownSwitch =>
+      widget.desk.presets[_s.kind]
+          ?.headersFor(_s.copyWith(readOnly: true))
+          .isNotEmpty ??
+      false;
+
   List<Widget> _access() => [
     ChoicePart(
       buttonsKey: ValueKey('access-${_s.id}'),
       label: 'Access',
       value: _s.readOnly,
       all: const {true: 'Read only', false: 'Read and change'},
-      onPick: (v) => _change(_now.copyWith(readOnly: v)),
+      onPick: (v) => _change(_now.copyWith(readOnly: v), retest: _ownSwitch),
     ),
     const SizedBox(height: 8),
     Text(
       _s.readOnly
           ? 'Every tool that the server doesn\'t mark as only reading is left '
-                'out.'
+                'out.${_ownSwitch ? ' The service\'s own read-only switch '
+                          'is on too.' : ''}'
           : 'Its changing tools can now be ticked on a box. Each use of one '
-                'still asks you first, every time.',
+                'still asks you first, every time.'
+                '${_ownSwitch ? ' Press Test to list them.' : ''}',
       style: mutedOf(context),
     ),
   ];

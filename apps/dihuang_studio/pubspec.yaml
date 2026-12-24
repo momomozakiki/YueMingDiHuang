@@ -37,4 +37,5 @@ flutter:
     - presets/engines/sglang.json
     - presets/engines/other.json
     - presets/servers/context7.json
+    - presets/servers/github.json
     - presets/servers/other.json
