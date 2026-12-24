@@ -4,6 +4,7 @@ import 'connection.dart';
 import 'dashboard.dart';
 import 'editor.dart';
 import 'graph.dart';
+import 'key.dart';
 import 'model_list.dart' show ReadEnvironment;
 import 'node_layout.dart';
 import 'node_type.dart';
@@ -135,6 +136,7 @@ class CanvasTools {
     this.settings,
     this.run,
     this.readEnvironment,
+    this.keyCheck,
     this.dashboard,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
@@ -153,6 +155,9 @@ class CanvasTools {
 
   /// For the check before a run (whether a key's variable is set).
   final ReadEnvironment? readEnvironment;
+
+  /// For the same check: whether the app's key store has the key.
+  final StoredKeyCheck? keyCheck;
 
   /// The Dashboard's summary now; null leaves get_dashboard out.
   final DashboardSummary Function()? dashboard;
@@ -291,6 +296,7 @@ class CanvasTools {
               ? const RunLimits()
               : RunLimits.of(settings!),
           readEnvironment: readEnvironment,
+          keyCheck: keyCheck,
         );
         return ToolResult.ok({
           'can_run': plan.problems.isEmpty,

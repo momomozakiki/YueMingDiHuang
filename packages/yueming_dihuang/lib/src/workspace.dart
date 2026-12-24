@@ -20,6 +20,7 @@ class DihuangHost {
     this.askAgentRun,
     this.chat = streamChat,
     this.readEnvironment,
+    this.keyCheck,
     this.nodes = const [],
     this.coreNodes = true,
   });
@@ -44,6 +45,11 @@ class DihuangHost {
   /// Reads environment variables (API keys) at call time; null reads the
   /// real ones.
   final ReadEnvironment? readEnvironment;
+
+  /// Says why a key the host keeps itself ([Connection.keyStored]) can't be
+  /// used, or null when it can; asked before a run. A host that keeps keys
+  /// also gives them to its [chat] call.
+  final StoredKeyCheck? keyCheck;
 
   /// The host's own node types, such as its tools, and the code that runs
   /// them.
@@ -157,6 +163,7 @@ class WorkspaceController extends ChangeNotifier {
           c.id,
           c.name,
           detail: [
+            if (!c.enabled) 'Off',
             c.model.isEmpty ? 'no model picked' : c.model,
             c.baseUrl,
           ].join(' · '),
@@ -237,6 +244,7 @@ class WorkspaceController extends ChangeNotifier {
     settings: settings,
     run: runForAgent,
     readEnvironment: host.readEnvironment,
+    keyCheck: host.keyCheck,
     dashboard: dashboardSummary,
     clock: clock,
   );
@@ -441,6 +449,7 @@ class WorkspaceController extends ChangeNotifier {
         approve: host.approve,
         limits: RunLimits.of(settings),
         readEnvironment: host.readEnvironment,
+        keyCheck: host.keyCheck,
         stop: stop,
         chat: host.chat,
         hostNodes: {for (final n in host.nodes) n.type.typeId: n.run},
@@ -563,6 +572,7 @@ class WorkspaceController extends ChangeNotifier {
         approve: host.approve,
         run: runForAgent,
         readEnvironment: host.readEnvironment,
+        keyCheck: host.keyCheck,
         stop: stop,
         chat: host.chat,
         onState: (state) {

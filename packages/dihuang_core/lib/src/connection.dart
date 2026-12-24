@@ -60,8 +60,9 @@ class ModelListSpec {
 
 /// A saved way to reach one model server. Its fields follow the host app's (Yueming)
 /// `Binding`: [id] is the `endpointRef`, [credentialRef] the name of the
-/// environment variable that holds the key. The key itself is never part of
-/// a connection; it is read by name only when a call is made.
+/// environment variable that holds the key. Without one, [keyStored] says
+/// that the app keeps the key in the system's own key store. The key itself
+/// is never part of a connection; it is read only when a call is made.
 class Connection {
   Connection({
     required this.id,
@@ -76,6 +77,8 @@ class Connection {
     DataLabel? maxLabel,
     this.onExceed = OnExceed.block,
     this.sendThinkingBack = false,
+    this.enabled = true,
+    this.keyStored = false,
   }) : maxLabel = maxLabel ?? (hosted ? DataLabel.public : DataLabel.secret);
 
   /// Lower case letters, digits, `_` and `-`, starting with a letter.
@@ -106,6 +109,20 @@ class Connection {
   /// refused with error 400; other engines are not sent it.
   final bool sendThinkingBack;
 
+  /// False while the person has switched this connection off: nothing is
+  /// sent to it, not even a test.
+  final bool enabled;
+
+  /// True when the app keeps this connection's key itself, tied to its
+  /// [origin]. An environment variable in [credentialRef] goes before it.
+  final bool keyStored;
+
+  /// True when the key comes from the app's own key store.
+  bool get usesStoredKey => credentialRef == null && keyStored;
+
+  /// True when a call to this connection carries a key.
+  bool get usesKey => credentialRef != null || keyStored;
+
   static final idPattern = RegExp(r'^[a-z][a-z0-9_-]{0,63}$');
   static final keyNamePattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,63}$');
   static final _engine = RegExp(r'^[a-z][a-z0-9_.-]{0,63}$');
@@ -123,6 +140,8 @@ class Connection {
     'models',
     'chat_path',
     'send_thinking_back',
+    'enabled',
+    'credential_stored',
   };
 
   /// Field names that suggest someone put a key in the file.
@@ -133,7 +152,7 @@ class Connection {
 
   /// Values shaped like a key (the same shapes the repository's secret scan
   /// looks for), or a value carrying an Authorization header.
-  static final _keyValue = RegExp(
+  static final keyShape = RegExp(
     r'sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|'
     r'AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{10,}|^\s*bearer\s+\S',
     caseSensitive: false,
@@ -152,6 +171,8 @@ class Connection {
     ModelListSpec? models,
     String? chatPath,
     bool? sendThinkingBack,
+    bool? enabled,
+    bool? keyStored,
   }) => Connection(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -165,6 +186,8 @@ class Connection {
     models: models ?? this.models,
     chatPath: chatPath ?? this.chatPath,
     sendThinkingBack: sendThinkingBack ?? this.sendThinkingBack,
+    enabled: enabled ?? this.enabled,
+    keyStored: keyStored ?? this.keyStored,
   );
 
   Map<String, Object?> toJson() => {
@@ -180,6 +203,10 @@ class Connection {
     'models': models.toJson(),
     'chat_path': chatPath,
     if (sendThinkingBack) 'send_thinking_back': true,
+    // Written only when they differ from what an older file means, so a
+    // file made before them stays as it was.
+    if (!enabled) 'enabled': false,
+    if (keyStored) 'credential_stored': true,
   };
 
   /// Reads one connection. Returns null with the problems when it can't be
@@ -235,14 +262,20 @@ class Connection {
     final credentialRef = text('credential_ref', required: false);
     final chatPath =
         text('chat_path', required: false) ?? Connection.defaultChatPath;
-    final thinkingBack = json['send_thinking_back'] ?? false;
-    if (thinkingBack is! bool) {
+    bool flag(String field, bool normal) {
+      final v = json[field] ?? normal;
+      if (v is bool) return v;
       p(
         'bad_connection',
-        'The connection field "send_thinking_back" must be true or false.',
+        'The connection field "$field" must be true or false.',
         ids,
       );
+      return normal;
     }
+
+    final thinkingBack = flag('send_thinking_back', false);
+    final enabled = flag('enabled', true);
+    final keyStored = flag('credential_stored', false);
     final hosted = json['hosted'];
     if (hosted is! bool) {
       p(
@@ -309,7 +342,9 @@ class Connection {
       onExceed: onExceed,
       models: models,
       chatPath: chatPath,
-      sendThinkingBack: thinkingBack == true,
+      sendThinkingBack: thinkingBack,
+      enabled: enabled,
+      keyStored: keyStored,
     );
     // The host rule depends on a setting that may change, so loading checks
     // the shape only; a call checks the host again.
@@ -327,7 +362,7 @@ class Connection {
   }
 
   static bool _valueHoldsKey(Object? value) => switch (value) {
-    String s => _keyValue.hasMatch(s),
+    String s => keyShape.hasMatch(s),
     Map<String, Object?> m => m.entries.any(
       (e) => _keyField.hasMatch(e.key) || _valueHoldsKey(e.value),
     ),
@@ -375,6 +410,15 @@ class Connection {
 
   /// The base URL as a [Uri], or null when it can't be read.
   Uri? get uri => Uri.tryParse(baseUrl.trim());
+
+  /// The server's scheme, host and port, such as `https://example.com:443`,
+  /// or empty when the address can't be read. A kept key belongs to one of
+  /// these and is never sent to another.
+  String get origin {
+    final u = uri;
+    if (u == null || !u.hasScheme || u.host.isEmpty) return '';
+    return '${u.scheme}://${u.host.toLowerCase()}:${u.port}';
+  }
 
   /// Null when the base URL may be used, else a code and a sentence. The
   /// sentence never repeats the address, which might hold a password.

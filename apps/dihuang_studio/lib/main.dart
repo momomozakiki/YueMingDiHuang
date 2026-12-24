@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:ui' show AppExitResponse, AppExitType;
 
 import 'package:dihuang_core/dihuang_core.dart';
@@ -9,6 +10,7 @@ import 'package:yueming_dihuang/yueming_dihuang.dart';
 
 import 'connections_page.dart';
 import 'demo.dart';
+import 'key_store.dart';
 import 'mcp_server.dart';
 import 'presets.dart';
 import 'settings_page.dart';
@@ -17,7 +19,7 @@ import 'studio_menu.dart';
 import 'storage.dart';
 
 void main() {
-  runApp(DihuangStudio(storage: DiskStorage()));
+  runApp(DihuangStudio(storage: DiskStorage(), vault: const SystemKeyVault()));
 }
 
 /// The studio app: the canvas with the node library, graph files (New,
@@ -29,8 +31,9 @@ class DihuangStudio extends StatefulWidget {
     super.key,
     this.storage,
     this.picker = const SystemFilePicker(),
-    this.lister = defaultLister,
-    this.chat = streamChat,
+    this.vault,
+    this.tester,
+    this.chat,
     this.readEnvironment,
     this.mcpPort,
     this.onQuit,
@@ -40,11 +43,15 @@ class DihuangStudio extends StatefulWidget {
   final StudioStorage? storage;
   final FilePicker picker;
 
-  /// Lists a connection's models (Test on the Connections page).
-  final ModelLister lister;
+  /// Where the keys pasted on the Connections page are kept; null keeps
+  /// them in memory.
+  final KeyVault? vault;
 
-  /// Makes a run's chat calls; tests put in a fake.
-  final ChatCall chat;
+  /// Tests a connection (Test on the Connections page); null tests for real.
+  final ConnectionTester? tester;
+
+  /// Makes a run's chat calls; null makes them for real. Tests put in a fake.
+  final ChatCall? chat;
 
   /// Reads environment variables (API keys) at run time; null reads the
   /// real ones.
@@ -67,8 +74,17 @@ class DihuangStudioState extends State<DihuangStudio> {
   final types = _studioTypes();
   final connections = ConnectionLibrary();
 
+  /// The keys pasted on the Connections page.
+  late final keys = KeyStore(widget.vault ?? MemoryKeyVault());
+
   /// The bundled connection presets, offered by Add on the Connections page.
   List<Connection> presets = const [];
+
+  /// What the app knows of each kind of server.
+  Map<String, EngineProfile> profiles = const {};
+
+  /// The last test of each connection while the app is open.
+  final reports = <String, ConnectionReport>{};
 
   /// The canvas as a whole: the graph open now, runs, builds, subgraphs
   /// and the Dashboard. The studio adds files, pages and MCP around it.
@@ -78,8 +94,9 @@ class DihuangStudioState extends State<DihuangStudio> {
       connections: connections,
       approve: _approve,
       askAgentRun: _askAgentRun,
-      chat: widget.chat,
+      chat: widget.chat ?? _chat,
       readEnvironment: widget.readEnvironment,
+      keyCheck: keys.problem,
     ),
     types: types,
     graph: GraphEditor(
@@ -138,6 +155,10 @@ class DihuangStudioState extends State<DihuangStudio> {
       try {
         _loadingConnections = true;
         _connectionProblems = connections.loadJson(jsonDecode(saved));
+        // A file with a key in it isn't copied: that would keep the key.
+        if (!_connectionProblems.any((p) => p.code == 'key_in_file')) {
+          _connectionsBefore = saved;
+        }
       } on FormatException {
         _connectionProblems = const [
           GraphProblem('bad_format', 'The connections file is not JSON.'),
@@ -145,6 +166,7 @@ class DihuangStudioState extends State<DihuangStudio> {
       } finally {
         _loadingConnections = false;
       }
+      await keys.load(connections.all);
       // The starter graph was made before the connections were read: pick
       // the first one in it, if it is still untouched.
       final first = connections.all.firstOrNull;
@@ -176,6 +198,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     // Last, as reading app assets takes a moment.
     final (bundled, _) = await loadConnectionPresets(rootBundle);
     presets = bundled;
+    profiles = await loadEngineProfiles(rootBundle);
   }
 
   @override
@@ -188,6 +211,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     unawaited(mcp.stop());
     workspace.removeListener(_workspaceChanged);
     workspace.dispose();
+    keys.dispose();
     super.dispose();
   }
 
@@ -288,12 +312,77 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   bool _loadingConnections = false;
 
+  /// The connections file as it was at start, copied once before this
+  /// version first changes it, so an older version can still use it.
+  String? _connectionsBefore;
+
+  /// A run's chat call: the kept key is read now, for exactly the address
+  /// the call goes to. Runs started by an outside agent come here too.
+  Future<ChatResult> _chat(
+    Connection c,
+    ChatRequest request, {
+    ChatLimits limits = const ChatLimits(),
+    ReadEnvironment? readEnvironment,
+    void Function(ChatPiece piece)? onPiece,
+    StopSignal? stop,
+  }) => streamChat(
+    c,
+    request,
+    limits: limits,
+    readEnvironment: readEnvironment,
+    onPiece: onPiece,
+    stop: stop,
+    storedKey: keys.keyFor,
+  );
+
+  Future<ConnectionReport> _test(Connection c, ConnectionLimits limits) =>
+      testConnection(
+        c,
+        limits: limits,
+        readEnvironment: widget.readEnvironment,
+        storedKey: keys.keyFor,
+        profile: profiles[c.engine],
+      );
+
+  /// Why the key of [c] can't be used now, or null when it can or when it
+  /// has none.
+  String? _keyProblem(Connection c) {
+    final ref = c.credentialRef;
+    if (ref != null) {
+      final read =
+          widget.readEnvironment ?? (name) => Platform.environment[name];
+      return (read(ref) ?? '').trim().isEmpty ? noKeyMessage(c) : null;
+    }
+    return c.keyStored ? keys.problem(c) : null;
+  }
+
+  /// What uses connection [id]: the graph open now, with how many of its
+  /// Connection nodes pick it, inside Subgraphs too.
+  List<String> _usedBy(String id) {
+    int count(Graph g) => [
+      for (final n in g.nodes.values)
+        if (n.typeId == connectionNodeTypeId && n.settings['connection'] == id)
+          1
+        else if (n.typeId == subgraphNodeTypeId)
+          count(innerGraph(n, types)),
+    ].fold(0, (a, b) => a + b);
+    final n = count(doc.editor.graph);
+    return [
+      if (n > 0) '${doc.name} on the canvas ($n node${n == 1 ? '' : 's'})',
+    ];
+  }
+
   /// Problems found when the connections file was read at start.
   List<GraphProblem> _connectionProblems = const [];
   List<GraphProblem> get connectionProblems => _connectionProblems;
 
   void _connectionsChanged() {
     if (_loadingConnections) return;
+    final before = _connectionsBefore;
+    if (before != null) {
+      _connectionsBefore = null;
+      unawaited(storage.keepOldConnections(before));
+    }
     storage.writeConnections(
       const JsonEncoder.withIndent('  ').convert(connections.toJson()),
     );
@@ -305,7 +394,11 @@ class DihuangStudioState extends State<DihuangStudio> {
         library: connections,
         presets: presets,
         settings: settings,
-        lister: widget.lister,
+        keys: keys,
+        reports: reports,
+        tester: widget.tester ?? _test,
+        keyProblem: _keyProblem,
+        usedBy: _usedBy,
       ),
     ),
   );

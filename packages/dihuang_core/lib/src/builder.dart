@@ -8,6 +8,7 @@ import 'connection.dart';
 import 'editor.dart';
 import 'graph.dart';
 import 'graph_file.dart';
+import 'key.dart';
 import 'model_list.dart' show ReadEnvironment;
 import 'node_type.dart';
 import 'problem.dart';
@@ -247,6 +248,7 @@ Future<BuildResult> runBuild({
   required Approve approve,
   RunRequest? run,
   ReadEnvironment? readEnvironment,
+  StoredKeyCheck? keyCheck,
   StopSignal? stop,
   RetryWait wait = realRetryWait,
   ChatCall chat = streamChat,
@@ -300,6 +302,7 @@ Future<BuildResult> runBuild({
       (id) => connections().where((x) => x.id == id).firstOrNull,
       limits: limits,
       readEnvironment: readEnvironment,
+      keyCheck: keyCheck,
     );
     c = found;
     problems.addAll(more);
@@ -341,6 +344,7 @@ Future<BuildResult> runBuild({
     connections: connections,
     run: caps.mayRun ? run : null,
     readEnvironment: readEnvironment,
+    keyCheck: keyCheck,
   );
   final specs = tools.specs();
   final chatTools = [

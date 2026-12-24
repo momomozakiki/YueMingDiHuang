@@ -1,0 +1,8 @@
+{
+  "engine": "ollama",
+  "about": {
+    "path": "/api/show",
+    "model": "model",
+    "abilities": "capabilities"
+  }
+}

@@ -4,7 +4,8 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'connection.dart';
-import 'model_list.dart' show ReadEnvironment;
+import 'key.dart';
+import 'model_list.dart' show ReadEnvironment, offMessage, keyRefused;
 
 String? _platformEnvironment(String name) => Platform.environment[name];
 
@@ -200,8 +201,8 @@ const _maxLineChars = 1 << 20;
 /// Sends [request] to the server behind [c] in the OpenAI chat style and
 /// streams the reply: [onPiece] gets each new piece of text as it arrives.
 ///
-/// The same rules as the model list test apply: the key is read by name at
-/// call time and never kept, it is sent only over https or to this machine,
+/// The same rules as the model list test apply: the key is read from the
+/// environment or through [storedKey] at call time and never kept, it is sent only over https or to this machine,
 /// no redirect is followed, and no message holds the key. The whole call is
 /// bounded by [limits]'s seconds. [stop] ends the call early.
 Future<ChatResult> streamChat(
@@ -211,7 +212,9 @@ Future<ChatResult> streamChat(
   ReadEnvironment? readEnvironment,
   void Function(ChatPiece piece)? onPiece,
   StopSignal? stop,
+  ReadStoredKey? storedKey,
 }) async {
+  if (!c.enabled) return ChatResult.failed('off', offMessage(c));
   final problems = c.check(localAnyHost: limits.localAnyHost);
   if (problems.isNotEmpty) {
     return ChatResult.failed(problems.first.code, problems.first.message);
@@ -226,25 +229,15 @@ Future<ChatResult> streamChat(
   final where =
       '${base.scheme}://${base.host}${base.hasPort ? ':${base.port}' : ''}';
 
-  String? key;
-  final ref = c.credentialRef;
-  if (ref != null) {
-    key = (readEnvironment ?? _platformEnvironment)(ref);
-    if (key == null || key.trim().isEmpty) {
-      return ChatResult.failed(
-        'key_missing',
-        'No key found for ${c.name}. Set the environment variable $ref to '
-            'your key, then restart the app.',
-      );
-    }
-    key = key.trim();
-    if (base.scheme != 'https' && !Connection.isThisMachine(base.host)) {
-      return const ChatResult.failed(
-        'key_not_safe',
-        'The key is only sent over https:// or to this machine.',
-      );
-    }
+  final found = await findKey(
+    c,
+    readEnvironment: readEnvironment ?? _platformEnvironment,
+    storedKey: storedKey,
+  );
+  if (found.code != null) {
+    return ChatResult.failed(found.code, found.message);
   }
+  final key = found.key;
 
   final client = HttpClient()
     ..connectionTimeout = Duration(seconds: limits.seconds)
@@ -435,13 +428,7 @@ ChatResult _statusProblem(int status, String said, Connection c, String w) {
     );
   }
   if (status == 401 || status == 403) {
-    return ChatResult.failed(
-      'key_refused',
-      c.credentialRef == null
-          ? '$w needs a key. Give the name of the environment variable that '
-                'holds it.'
-          : '$w refused the key in ${c.credentialRef}. Check the key.',
-    );
+    return ChatResult.failed('key_refused', keyRefused(c, w));
   }
   if (status == 402) {
     return ChatResult.failed(

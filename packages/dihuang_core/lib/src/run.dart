@@ -6,7 +6,8 @@ import 'chat.dart';
 import 'connection.dart';
 import 'graph.dart';
 import 'host_node.dart';
-import 'model_list.dart' show ReadEnvironment;
+import 'key.dart';
+import 'model_list.dart' show ReadEnvironment, offMessage;
 import 'node_type.dart';
 import 'problem.dart';
 import 'settings.dart';
@@ -343,6 +344,7 @@ Future<RunResult> runGraph({
   RunLimits limits = const RunLimits(),
   void Function(String nodeId, NodeRunState state)? onNode,
   ReadEnvironment? readEnvironment,
+  StoredKeyCheck? keyCheck,
   StopSignal? stop,
   RetryWait wait = realRetryWait,
   ChatCall chat = streamChat,
@@ -354,6 +356,7 @@ Future<RunResult> runGraph({
     connectionById,
     limits: limits,
     readEnvironment: readEnvironment,
+    keyCheck: keyCheck,
     hostTypes: hostNodes.keys.toSet(),
   );
   if (plan.problems.isNotEmpty) {
@@ -793,6 +796,7 @@ RunPlan planRun(
   Connection? Function(String id) connectionById, {
   RunLimits limits = const RunLimits(),
   ReadEnvironment? readEnvironment,
+  StoredKeyCheck? keyCheck,
   Set<String> hostTypes = const {},
 }) {
   final env = readEnvironment ?? (String name) => Platform.environment[name];
@@ -904,6 +908,7 @@ RunPlan planRun(
           connectionById,
           limits: limits,
           readEnvironment: env,
+          keyCheck: keyCheck,
         );
         problems.addAll(found);
         if (c == null) continue;
@@ -914,8 +919,9 @@ RunPlan planRun(
 }
 
 /// Checks the connection [cid] picked on Connection node [nodeId]: that one
-/// is picked, that it is in the library, that its address and model are set
-/// and that its key's environment variable holds a key. Gives the
+/// is picked, that it is in the library and switched on, that its address and
+/// model are set and that its key is there (in the environment, or by
+/// [keyCheck] in the app's own key store). Gives the
 /// connection (null when it can't be used at all) and every problem found.
 (Connection?, List<GraphProblem>) checkConnectionNode(
   String nodeId,
@@ -923,6 +929,7 @@ RunPlan planRun(
   Connection? Function(String id) connectionById, {
   RunLimits limits = const RunLimits(),
   ReadEnvironment? readEnvironment,
+  StoredKeyCheck? keyCheck,
 }) {
   final env = readEnvironment ?? (String name) => Platform.environment[name];
   final problems = <GraphProblem>[];
@@ -946,6 +953,10 @@ RunPlan planRun(
     );
     return (null, problems);
   }
+  if (!c.enabled) {
+    p('off', offMessage(c), [nodeId, cid]);
+    return (c, problems);
+  }
   for (final f in c.check(localAnyHost: limits.localAnyHost)) {
     p(f.code, '${c.name}: ${f.message}', [nodeId, cid]);
   }
@@ -960,13 +971,11 @@ RunPlan planRun(
   if (ref != null) {
     final key = env(ref);
     if (key == null || key.trim().isEmpty) {
-      p(
-        'key_missing',
-        'No key found for ${c.name}. Set the environment variable $ref '
-            'to your key, then restart the app.',
-        [nodeId, cid],
-      );
+      p('key_missing', noKeyMessage(c), [nodeId, cid]);
     }
+  } else if (c.keyStored) {
+    final why = keyCheck == null ? noKeyMessage(c) : keyCheck(c);
+    if (why != null) p('key_missing', why, [nodeId, cid]);
   }
   return (c, problems);
 }

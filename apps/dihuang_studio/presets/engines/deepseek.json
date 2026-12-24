@@ -1,0 +1,10 @@
+{
+  "engine": "deepseek",
+  "balance": {
+    "path": "/user/balance",
+    "list": "balance_infos",
+    "currency": "currency",
+    "amount": "total_balance",
+    "available": "is_available"
+  }
+}

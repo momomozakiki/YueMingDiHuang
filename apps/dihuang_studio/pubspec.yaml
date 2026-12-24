@@ -17,6 +17,7 @@ dependencies:
     path: ../../packages/yueming_dihuang
   file_selector: ^1.1.0
   mcp_dart: 2.4.5
+  flutter_secure_storage: ^11.2.0
 
 dev_dependencies:
   flutter_test:
@@ -29,3 +30,5 @@ flutter:
     - presets/connections/deepseek.json
     - presets/connections/ollama.json
     - presets/connections/sglang.json
+    - presets/engines/deepseek.json
+    - presets/engines/ollama.json

@@ -55,6 +55,7 @@ a connection is its own node; a light process.
 | 8 | Plug into YuemingSGLang | done |
 | 9 | Multi-agent runs | queued |
 | Chat 1 | Canvas borders that can be dragged | built, waits for the owner's yes |
+| Chat 2a | Connections page, kept keys and Test | built, waits for the owner's yes |
 
 ### Stage 0: Repository skeleton
 
@@ -1046,3 +1047,36 @@ Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
   short one, and no border for a hidden panel.
 - `packages/dihuang_core/test/settings_test.dart`: the three sizes and their limits.
 - Not proven: the feel of the drag and the pointer's shape on a real Windows PC.
+
+### Chat 2a: Connections page, kept keys and Test
+
+Goal: everything about a model server on one page, and a key pasted once.
+
+- [x] A list of connections with how each one is, and one page for the picked one: name, address,
+      key, model, Test, privacy, what uses it, delete, and Advanced.
+- [x] A pasted key is kept by the system's key store, tied to the scheme, host and port it was
+      given for, read back after saving, and deleted before its connection.
+- [x] A key never appears in a file, a log, a message or a request to another address.
+- [x] Test reaches the server, has the key accepted, lists the models with their sizes and
+      thinking levels, and reads the balance and what a local model can do. It sends no prompt.
+- [x] A connection can be switched off: nothing is sent to it, not even a test.
+- [x] Any service in the OpenAI style can be added by the address its guide gives.
+- [x] A connections file from before opens and is written back unchanged, and is copied to
+      `connections.old.json` before the first change.
+- [x] Runs that Claude Code starts through MCP find the kept key.
+
+What each engine needs beyond a connection is data in `apps/dihuang_studio/presets/engines/`, so
+the packages still name no engine. The new package is `flutter_secure_storage`, in the studio only.
+
+Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
+
+- `packages/dihuang_core/test/connection_report_test.dart`: Test against pretend servers that
+  work, refuse the key, are stopped, never answer or have no balance; the kept key and its address;
+  off; the old file.
+- `apps/dihuang_studio/test/connections_test.dart`: the page itself, with a key store that works,
+  fails and is slow.
+- `apps/dihuang_studio/test/saved_key_run_test.dart`: real sockets on this machine. A test, the
+  owner's run and an agent's run carry the key to its own address; after the address changes
+  nothing is sent at all; no file or log holds the key.
+- Not proven: the key store on a real Windows PC, the Windows build with the new package, and a
+  test against the real DeepSeek. No paid message was sent.

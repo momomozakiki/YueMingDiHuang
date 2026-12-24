@@ -65,7 +65,10 @@ studio does for its recovery copy.
 
 API keys never go into any of these. A connection names an environment
 variable, such as `DEEPSEEK_API_KEY`, and the key is read when a call is
-made.
+made. A host that keeps keys itself sets `keyStored` on the connection,
+says in `DihuangHost.keyCheck` why a key can't be used, and gives the key
+to its own `chat` call (or to `streamChat` through `storedKey`), after
+checking that it was given for `Connection.origin`.
 
 ## 3. Use YuemingSGLang's own engine call
 

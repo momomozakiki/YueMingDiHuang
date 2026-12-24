@@ -12,7 +12,8 @@ Stages 1 to 8 are done: you can build a graph of nodes and links in the studio a
 open it again and change every setting on the Settings page (Tools > Settings, or Ctrl+,), where a
 side menu lists the sections and a search box finds any setting. File, Edit, View, Run, Tools and
 Help menus at the top hold every action with its shortcut. On the Connections page you add
-DeepSeek, Ollama or SGLang from a preset, press Test to list the models and pick one; a Connection
+DeepSeek, Ollama, SGLang or any other service in the OpenAI style, paste its key once if it needs
+one, press Test connection and pick a model; a Connection
 node on the canvas picks a connection, and one click swaps it.
 
 A new graph is a Prompt and a Connection linked into an Agent, and the Agent into an Output.
@@ -80,7 +81,8 @@ installs it on a Windows machine, opens the studio and uninstalls it again befor
 
 ## Run from source
 
-Needs Flutter 3.47 or newer (tested with 3.50.3).
+Needs Flutter 3.47 or newer (tested with 3.50.3). On Windows the studio also needs "C++ ATL" from
+the Visual Studio Installer (Individual components), for the package that keeps the keys.
 
 ```
 cd packages/dihuang_core && dart test
@@ -91,10 +93,14 @@ cd apps/example_host && flutter run -d windows
 
 ## Keys
 
-API keys never go in this repository, in graph files or in the connections file. A connection
-holds only the name of the environment variable with its key; DeepSeek's preset uses
-`DEEPSEEK_API_KEY` (set it as a Windows user environment variable, then restart the app). The key
-is read at the moment of a call, sent only over https or to this PC, and never shown.
+API keys never go in this repository, in graph files or in the connections file. Paste a key once
+on the Connections page: it is kept encrypted for your Windows user, in
+`%APPDATA%\com.momomozakiki\YueMingDiHuang Studio`, and is tied to the address it was given for. It
+is read at the moment of a call, sent only over https or to this PC, and never shown again. If you
+change the address, the page asks for the key again. Deleting a connection deletes its key.
+
+A key in an environment variable still works: open Advanced on the connection and give the
+variable's name, such as `DEEPSEEK_API_KEY`.
 
 ## Licence
 
