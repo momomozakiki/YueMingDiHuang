@@ -33,7 +33,22 @@ final paidService = Connection(
   models: _list,
   model: 'm1',
   credentialRef: 'PAID_API_KEY',
+  ownPrices: const PriceList(
+    asOf: '2026-12-24',
+    models: {
+      'm1': ModelPrice(input: 1000000, cached: 1000000, output: 2000000),
+    },
+  ),
 );
+
+/// A usage record in which [paidService] has a limit of [dollars].
+String paidLimit([String dollars = '1']) =>
+    UsageLog.header +
+    UsageLog.limitLine(
+      DateTime.utc(2026, 12, 24),
+      SpendGuard.serviceOf(paidService, null),
+      readAmount(dollars)!,
+    );
 
 /// A made-up key, built at run time so the secret scan never sees one.
 final fakeKey = ['sk', 'fakeRUN0123456789abcdef'].join('-');
@@ -180,6 +195,7 @@ void main() {
   testWidgets('a paid service asks first; Cancel sends nothing', (
     tester,
   ) async {
+    disk.usageText = paidLimit();
     await studio(tester, library: [paidService]);
     await tester.tap(find.byKey(const ValueKey('studio-run')));
     await tester.pumpAndSettle();
@@ -189,6 +205,7 @@ void main() {
         find.descendant(of: dialog, matching: find.textContaining(t));
     expect(inDialog('Paid service at https://api.example.com'), findsOneWidget);
     expect(inDialog('may cost money'), findsOneWidget);
+    expect(inDialog('US\$0.00 of your US\$1.00 limit'), findsOneWidget);
     expect(inDialog('leave this PC'), findsOneWidget);
     // The key is never shown.
     expect(find.textContaining(fakeKey), findsNothing);

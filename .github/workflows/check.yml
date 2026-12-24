@@ -11,7 +11,7 @@ permissions:
 
 env:
   # The Flutter version stage 0 was built and tested with. Raise it on purpose.
-  FLUTTER_VERSION: "3.50.3"
+  FLUTTER_VERSION: "3.50.4"
 
 jobs:
   test:

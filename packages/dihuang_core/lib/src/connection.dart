@@ -1,8 +1,14 @@
 import 'dart:io' show InternetAddress;
 
+import 'address.dart';
+import 'file_keys.dart' show isKeyField;
 import 'graph.dart';
+import 'key.dart' show KeyUser, originOf;
+import 'key_shape.dart';
 import 'node_type.dart';
+import 'price.dart';
 import 'problem.dart';
+import 'saved_list.dart';
 
 /// How private the data sent over a connection may be, lowest first. Same
 /// names and order as the host app's (Yueming) `DataLabel`.
@@ -58,12 +64,41 @@ class ModelListSpec {
   }
 }
 
+/// True when [json], read from a file, has a field or a value that looks like
+/// a key. The name of an environment variable (`credential_ref`) is none, and
+/// nor are the models in `own_prices`: a model may be called `Keye-VL-8B`, so
+/// their names are only checked for the shape of a key.
+bool fileHoldsKey(Map<String, Object?> json) {
+  bool inside(Object? value, {bool namesAreFields = true}) => switch (value) {
+    String s => valueHoldsKey(s),
+    Map<String, Object?> m => m.entries.any(
+      (e) =>
+          (namesAreFields ? isKeyField(e.key) : holdsKey(e.key)) ||
+          inside(e.value),
+    ),
+    List<Object?> l => l.any(inside),
+    _ => false,
+  };
+  return json.entries.any(
+    (e) => switch (e) {
+      MapEntry(key: 'credential_ref', :final value) => inside(value),
+      MapEntry(key: 'own_prices', value: final Map<String, Object?> prices) =>
+        prices.entries.any(
+          (p) => p.key == 'models'
+              ? inside(p.value, namesAreFields: false)
+              : inside({p.key: p.value}),
+        ),
+      _ => inside({e.key: e.value}),
+    },
+  );
+}
+
 /// A saved way to reach one model server. Its fields follow the host app's (Yueming)
 /// `Binding`: [id] is the `endpointRef`, [credentialRef] the name of the
 /// environment variable that holds the key. Without one, [keyStored] says
 /// that the app keeps the key in the system's own key store. The key itself
 /// is never part of a connection; it is read only when a call is made.
-class Connection {
+class Connection implements KeyUser {
   Connection({
     required this.id,
     required this.name,
@@ -80,17 +115,43 @@ class Connection {
     this.enabled = true,
     this.keyStored = false,
     this.modelSettings = const {},
-  }) : maxLabel = maxLabel ?? (hosted ? DataLabel.public : DataLabel.secret);
+    this.ownPrices,
+  }) : maxLabel = _labelFor(hosted, baseUrl, maxLabel);
 
   /// Lower case letters, digits, `_` and `-`, starting with a letter.
+  @override
   final String id;
+  @override
   final String name;
   final String engine;
 
-  /// True for a service on the internet, false for an engine on this machine.
+  /// True when it was added as a service on the internet, false for an engine
+  /// of one's own. Such an engine can still be given a public address, so
+  /// anything about cost or privacy asks [onInternet] instead.
   final bool hosted;
+
+  /// True when calls go to a service on the internet, whatever it was added
+  /// as: they may cost money, and the text leaves the person's own network.
+  /// The one place that decides this.
+  bool get onInternet => _isOnInternet(hosted, baseUrl);
+
+  static bool _isOnInternet(bool hosted, String baseUrl) =>
+      hosted || isPublicHost(Uri.tryParse(baseUrl.trim())?.host ?? '');
+
+  /// "Secret" on a local engine only means that nothing leaves the PC. It was
+  /// never a yes to a public address, so there it falls back to what a service
+  /// gets, also for a connection saved before. Only one added as a service can
+  /// be given secret text.
+  static DataLabel _labelFor(bool hosted, String baseUrl, DataLabel? label) =>
+      !hosted &&
+          (label ?? DataLabel.secret) == DataLabel.secret &&
+          _isOnInternet(hosted, baseUrl)
+      ? DataLabel.public
+      : label ?? (hosted ? DataLabel.public : DataLabel.secret);
+
   final String baseUrl;
   final String model;
+  @override
   final String? credentialRef;
   final DataLabel maxLabel;
   final OnExceed onExceed;
@@ -116,6 +177,7 @@ class Connection {
 
   /// True when the app keeps this connection's key itself, tied to its
   /// [origin]. An environment variable in [credentialRef] goes before it.
+  @override
   final bool keyStored;
 
   /// What the person set for its models, such as the longest reply, by the
@@ -123,6 +185,10 @@ class Connection {
   /// range and where it goes in a request is in the engine's profile. A
   /// setting that isn't here is left to the server.
   final Map<String, Object> modelSettings;
+
+  /// Prices the person typed, by model. They go before the ones the app
+  /// knows; a service the app has no prices for needs them.
+  final PriceList? ownPrices;
 
   /// True when the key comes from the app's own key store.
   bool get usesStoredKey => credentialRef == null && keyStored;
@@ -150,21 +216,8 @@ class Connection {
     'enabled',
     'credential_stored',
     'model_settings',
+    'own_prices',
   };
-
-  /// Field names that suggest someone put a key in the file.
-  static final _keyField = RegExp(
-    r'key|token|secret|password|passwd|authori[sz]ation|bearer',
-    caseSensitive: false,
-  );
-
-  /// Values shaped like a key (the same shapes the repository's secret scan
-  /// looks for), or a value carrying an Authorization header.
-  static final keyShape = RegExp(
-    r'sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|'
-    r'AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{10,}|^\s*bearer\s+\S',
-    caseSensitive: false,
-  );
 
   Connection copyWith({
     String? id,
@@ -182,6 +235,7 @@ class Connection {
     bool? enabled,
     bool? keyStored,
     Map<String, Object>? modelSettings,
+    PriceList? Function()? ownPrices,
   }) => Connection(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -198,6 +252,7 @@ class Connection {
     enabled: enabled ?? this.enabled,
     keyStored: keyStored ?? this.keyStored,
     modelSettings: modelSettings ?? this.modelSettings,
+    ownPrices: ownPrices == null ? this.ownPrices : ownPrices(),
   );
 
   Map<String, Object?> toJson() => {
@@ -218,6 +273,7 @@ class Connection {
     if (!enabled) 'enabled': false,
     if (keyStored) 'credential_stored': true,
     if (modelSettings.isNotEmpty) 'model_settings': modelSettings,
+    'own_prices': ?ownPrices?.toJson(),
   };
 
   /// Reads one connection. Returns null with the problems when it can't be
@@ -239,7 +295,7 @@ class Connection {
     final id = json['id'] is String ? json['id'] as String : '';
     final ids = idPattern.hasMatch(id) ? [id] : const <String>[];
 
-    if (_holdsKey(json)) {
+    if (fileHoldsKey(json)) {
       p(
         'key_in_file',
         'This connection holds what looks like a key. Keys are never kept in '
@@ -342,6 +398,10 @@ class Connection {
         ids,
       );
     }
+    final ownPrices = PriceList.fromJson(json['own_prices']);
+    if (json['own_prices'] != null && ownPrices == null) {
+      p('bad_connection', '"own_prices" has a wrong part.', ids);
+    }
     if (problems.isNotEmpty ||
         name == null ||
         engine == null ||
@@ -366,6 +426,7 @@ class Connection {
       enabled: enabled,
       keyStored: keyStored,
       modelSettings: settings ?? const {},
+      ownPrices: ownPrices,
     );
     // The host rule depends on a setting that may change, so loading checks
     // the shape only; a call checks the host again.
@@ -399,23 +460,6 @@ class Connection {
     }
     return out;
   }
-
-  static bool _holdsKey(Map<String, Object?> json) {
-    for (final MapEntry(:key, :value) in json.entries) {
-      if (key != 'credential_ref' && _keyField.hasMatch(key)) return true;
-      if (_valueHoldsKey(value)) return true;
-    }
-    return false;
-  }
-
-  static bool _valueHoldsKey(Object? value) => switch (value) {
-    String s => keyShape.hasMatch(s),
-    Map<String, Object?> m => m.entries.any(
-      (e) => _keyField.hasMatch(e.key) || _valueHoldsKey(e.value),
-    ),
-    List<Object?> l => l.any(_valueHoldsKey),
-    _ => false,
-  };
 
   /// The problems that stop this connection from being used, each in one
   /// plain sentence. [localAnyHost] is the safety setting
@@ -456,16 +500,17 @@ class Connection {
   }
 
   /// The base URL as a [Uri], or null when it can't be read.
+  @override
   Uri? get uri => Uri.tryParse(baseUrl.trim());
 
   /// The server's scheme, host and port, such as `https://example.com:443`,
   /// or empty when the address can't be read. A kept key belongs to one of
   /// these and is never sent to another.
-  String get origin {
-    final u = uri;
-    if (u == null || !u.hasScheme || u.host.isEmpty) return '';
-    return '${u.scheme}://${u.host.toLowerCase()}:${u.port}';
-  }
+  @override
+  String get origin => originOf(uri);
+
+  @override
+  String get kindName => 'connection';
 
   /// Null when the base URL may be used, else a code and a sentence. The
   /// sentence never repeats the address, which might hold a password.
@@ -533,136 +578,28 @@ class Connection {
 
 /// The connections a person has made, kept in the app's data folder and never
 /// in a graph file. A graph refers to a connection by its id only.
-class ConnectionLibrary {
-  final _items = <String, Connection>{};
-  final _listeners = <void Function()>[];
+class ConnectionLibrary extends SavedList<Connection> {
+  ConnectionLibrary()
+    : super(
+        formatName: ConnectionLibrary.formatName,
+        formatVersion: ConnectionLibrary.formatVersion,
+        listName: 'connections',
+        one: 'connection',
+      );
 
   static const formatName = 'yueming_dihuang.connections';
   static const formatVersion = 1;
 
-  void addListener(void Function() listener) => _listeners.add(listener);
-  void removeListener(void Function() listener) => _listeners.remove(listener);
-  void _notify() {
-    for (final l in List.of(_listeners)) {
-      l();
-    }
-  }
-
-  List<Connection> get all => List.unmodifiable(_items.values);
-  Connection? byId(String id) => _items[id];
-  bool get isEmpty => _items.isEmpty;
-
-  /// Adds [c]. Nothing changes when there are problems.
-  List<GraphProblem> add(Connection c, {required bool localAnyHost}) {
-    if (_items.containsKey(c.id)) {
-      return [
-        GraphProblem(
-          'id_taken',
-          'Another connection already uses this id.',
-          ids: [c.id],
-        ),
-      ];
-    }
-    final problems = c.check(localAnyHost: localAnyHost);
-    if (problems.isNotEmpty) return problems;
-    _items[c.id] = c;
-    _notify();
-    return const [];
-  }
-
-  /// Replaces the connection with the same id. Nothing changes when there
-  /// are problems.
-  List<GraphProblem> change(Connection c, {required bool localAnyHost}) {
-    if (!_items.containsKey(c.id)) {
-      return [
-        GraphProblem(
-          'no_connection',
-          'There is no such connection.',
-          ids: [c.id],
-        ),
-      ];
-    }
-    final problems = c.check(localAnyHost: localAnyHost);
-    if (problems.isNotEmpty) return problems;
-    _items[c.id] = c;
-    _notify();
-    return const [];
-  }
-
-  /// False when there was no such connection.
-  bool remove(String id) {
-    if (_items.remove(id) == null) return false;
-    _notify();
-    return true;
-  }
-
-  /// An unused id made from [from]: `local`, then `local-2`, `local-3`...
-  String freeId(String from) {
-    var base = from.toLowerCase().replaceAll(RegExp(r'[^a-z0-9_-]+'), '-');
-    base = base.replaceAll(RegExp(r'^[^a-z]+'), '');
-    if (base.isEmpty) base = 'connection';
-    if (base.length > 56) base = base.substring(0, 56);
-    if (!_items.containsKey(base)) return base;
-    for (var n = 2; ; n++) {
-      final id = '$base-$n';
-      if (!_items.containsKey(id)) return id;
-    }
-  }
-
-  Map<String, Object?> toJson() => {
-    'format': formatName,
-    'version': formatVersion,
-    'connections': [for (final c in _items.values) c.toJson()],
-  };
-
-  /// Replaces the library with [json]. A connection that can't be used is
-  /// left out and its problems listed; a file that isn't a library loads
-  /// nothing and changes nothing.
-  List<GraphProblem> loadJson(Object? json) {
-    if (json is! Map<String, Object?> || json['format'] != formatName) {
-      return const [
-        GraphProblem('bad_format', 'This is not a connections file.'),
-      ];
-    }
-    final version = json['version'];
-    if (version is! int || version > formatVersion) {
-      return const [
-        GraphProblem(
-          'newer_format',
-          'This connections file is from a newer version of the app.',
-        ),
-      ];
-    }
-    final list = json['connections'];
-    if (list is! List<Object?>) {
-      return const [
-        GraphProblem('bad_format', 'The connections file has no list.'),
-      ];
-    }
-    final problems = <GraphProblem>[];
-    final loaded = <String, Connection>{};
-    for (final item in list) {
-      final (c, found) = Connection.fromJson(item);
-      problems.addAll(found);
-      if (c == null) continue;
-      if (loaded.containsKey(c.id)) {
-        problems.add(
-          GraphProblem(
-            'id_taken',
-            'Two connections use the same id; the second was left out.',
-            ids: [c.id],
-          ),
-        );
-        continue;
-      }
-      loaded[c.id] = c;
-    }
-    _items
-      ..clear()
-      ..addAll(loaded);
-    _notify();
-    return problems;
-  }
+  @override
+  String idOf(Connection item) => item.id;
+  @override
+  Map<String, Object?> write(Connection item) => item.toJson();
+  @override
+  (Connection?, List<GraphProblem>) read(Object? json) =>
+      Connection.fromJson(json);
+  @override
+  List<GraphProblem> check(Connection item, {required bool localAnyHost}) =>
+      item.check(localAnyHost: localAnyHost);
 }
 
 /// The type id of the Connection node.

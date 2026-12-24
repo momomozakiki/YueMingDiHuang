@@ -1,0 +1,22 @@
+{
+  "about": "Reads your repositories, issues and pull requests, from GitHub's own server.",
+  "credential_help": "On GitHub, make a fine-grained token under Settings, Developer settings. Pick only the repositories an agent may see, and give it read-only access to Contents, Issues and Pull requests.",
+  "read_only_headers": { "X-MCP-Readonly": "true" },
+  "start_tools": [
+    "list_pull_requests",
+    "pull_request_read",
+    "list_issues",
+    "issue_read",
+    "get_file_contents",
+    "list_commits"
+  ],
+  "server": {
+    "id": "github",
+    "name": "GitHub",
+    "kind": "github",
+    "address": "https://api.githubcopilot.com/mcp/",
+    "credential": "required",
+    "read_only": true,
+    "label": "private"
+  }
+}

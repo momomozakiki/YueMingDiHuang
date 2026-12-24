@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'author.dart';
 import 'chat.dart';
 import 'connection.dart';
+import 'key_shape.dart';
 import 'settings.dart';
 
 /// The chat screen.
@@ -18,6 +19,16 @@ const chatSettings = [
         'About how many tokens of a chat go to the model with each message. '
         'A longer chat leaves out its oldest messages, and a line in the '
         'chat says so. A bigger number can cost more on a paid service.',
+  ),
+  SettingDef.choice(
+    'chat.cost_ask',
+    group: SettingGroup.safety,
+    defaultValue: 'every_message',
+    choices: ['every_message', 'first_message'],
+    description:
+        'When a chat asks before it uses a service that may cost money: every '
+        'message, or the first one of each chat while the app is open. The '
+        'spending limit holds either way.',
   ),
   SettingDef.toggle(
     'chat.open_first',
@@ -496,23 +507,6 @@ DateTime _time(Object? v, String what) =>
     ));
 
 // ---- keys -------------------------------------------------------------------
-
-/// Text shaped like a key: the same shapes the repository's secret scan looks
-/// for, and a long word after "Bearer". A `sk-` word needs a digit, so names
-/// such as `sk-chasing-dot-before` aren't taken for one.
-final _keyShape = RegExp(
-  r'\bsk-(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,}|'
-  r'\bgithub_pat_[A-Za-z0-9_]{20,}|\bAKIA[0-9A-Z]{16}|'
-  r'\bAIza[0-9A-Za-z_-]{30,}|\bxox[baprs]-[A-Za-z0-9-]{10,}|'
-  r'-----BEGIN [A-Z ]*PRIVATE KEY-----|'
-  r'\b[Bb]earer\s+(?=[A-Za-z._~+/=-]*\d)[A-Za-z0-9._~+/=-]{20,}',
-);
-
-/// True when [text] holds something shaped like a key.
-bool holdsKey(String text) => _keyShape.hasMatch(text);
-
-/// [text] with everything shaped like a key taken out.
-String withoutKeys(String text) => text.replaceAll(_keyShape, '•••');
 
 /// Field names that suggest someone put a key in the file.
 final _keyField = RegExp(

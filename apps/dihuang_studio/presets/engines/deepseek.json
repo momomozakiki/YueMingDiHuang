@@ -8,6 +8,55 @@
     "amount": "total_balance",
     "available": "is_available"
   },
+  "start_limit": "0.50",
+  "prices": {
+    "as_of": "2026-12-24",
+    "host": "api.deepseek.com",
+    "source": "https://api-docs.deepseek.com/quick_start/pricing",
+    "models": {
+      "deepseek-flash": {
+        "input": "0.30",
+        "cached": "0.006",
+        "output": "1.20"
+      },
+      "deepseek-v4-pro": {
+        "input": "1.32",
+        "cached": "0.044",
+        "output": "3.96"
+      }
+    },
+    "off_peak": {
+      "models": {
+        "deepseek-flash": {
+          "input": "0.15",
+          "cached": "0.003",
+          "output": "0.60"
+        },
+        "deepseek-v4-pro": {
+          "input": "0.66",
+          "cached": "0.022",
+          "output": "1.98"
+        }
+      },
+      "peak_hours_utc": [
+        [
+          "01:00",
+          "04:00"
+        ],
+        [
+          "06:00",
+          "10:00"
+        ]
+      ],
+      "peak_weekdays": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    }
+  },
   "settings": [
     {
       "id": "thinking",

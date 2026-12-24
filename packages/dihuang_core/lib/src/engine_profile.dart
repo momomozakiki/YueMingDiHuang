@@ -1,5 +1,6 @@
 import 'connection.dart';
 import 'model_setting.dart';
+import 'price.dart';
 
 /// What the app knows about one kind of server beyond the connection: where
 /// to ask for the account balance and what a model can do, how to chat with
@@ -15,6 +16,8 @@ class EngineProfile {
     this.settings = const [],
     this.noEffect = const [],
     this.note = '',
+    this.prices,
+    this.startLimit,
   });
 
   /// The [Connection.engine] this belongs to.
@@ -32,6 +35,12 @@ class EngineProfile {
 
   /// A line for a person about what can't be set here.
   final String note;
+
+  /// What its models cost, for a service that charges and says so.
+  final PriceList? prices;
+
+  /// The spending limit until the person sets one, in nano.
+  final int? startLimit;
 
   /// What a new connection starts with.
   Map<String, Object> get starts => {for (final s in settings) s.id: ?s.start};
@@ -112,7 +121,14 @@ class EngineProfile {
 
     final settings = all('settings', ModelSetting.fromJson);
     final noEffect = all('no_effect', NoEffectRule.fromJson);
+    final prices = PriceList.fromJson(json['prices']);
+    final startLimit = switch (json['start_limit']) {
+      final String s => readAmount(s),
+      _ => null,
+    };
     if ((json['balance'] != null && b == null) ||
+        (json['prices'] != null && prices == null) ||
+        (json['start_limit'] != null && startLimit == null) ||
         (json['about'] != null && a == null) ||
         (json['chat'] != null && l == null) ||
         settings == null ||
@@ -143,6 +159,8 @@ class EngineProfile {
         settings: settings,
         noEffect: noEffect,
         note: json['note'] is String ? json['note'] as String : '',
+        prices: prices,
+        startLimit: startLimit,
       ),
       null,
     );
