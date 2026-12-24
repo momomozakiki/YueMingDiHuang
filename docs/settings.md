@@ -33,7 +33,7 @@ tuned once measured. The stage that builds each feature implements its settings.
 | Retries after a failed call (`runs.retries`): only when the server is busy or fails before any reply arrives; waits 1 s, 2 s, 4 s and so on, up to 30 s | Ordinary | 2 | 0 to 10 | 3a |
 | Test connection time limit (`connections.test_seconds`) | Ordinary | 10 s | 1 to 120 s | 2a |
 | Largest model list answer (`connections.answer_kb`) | Ordinary | 1,024 KB | 16 KB to 16 MB | 2a |
-| Local engine on another computer (`connections.local_any_host`) | Safety | Off: a local connection only talks to this machine | On | 2a |
+| Local engine on another computer (`connections.local_any_host`) | Safety | Off: a local connection only talks to this machine | On; one at a public address then counts as a service on the internet (price, spending limit, cost question, no secret text) | 2a |
 | Recent changes the Dashboard lists, with who made each (`dashboard.changes_kept`) | Ordinary | 50 | 5 to 1,000 | 7 |
 | Dashboard beside the canvas (`dashboard.show`) | Ordinary | Hidden (the Dashboard button shows it) | Shown | 7 |
 | Width of the Dashboard (`dashboard.width`): drag its edge, double-click for the default | Ordinary | 260 | 200 to 600; the canvas keeps at least 400 | Chat 1 |
@@ -72,7 +72,8 @@ no redirect is followed; a yes to a run is kept only while the app is open and i
 connection at one address; the MCP server
 listens only on this PC (127.0.0.1, other Host names refused) and always needs its token; the
 token is kept in the studio's own folder, never in a graph, and New token replaces it; a run an
-agent asks for always asks the owner in the studio first; no agent can approve its own proposed
+agent asks for always asks the owner in the studio first, and private text it wrote goes to an
+outside agent only after a second yes, secret text never; no agent can approve its own proposed
 change; a builder edits a copy of the graph, so nothing changes until its plan is applied, and
 a plan is never applied to a graph that changed after it was made; builders get no settings
 tools; a Subgraph holds a copy of its inside, never a reference, so a graph can't hold itself.

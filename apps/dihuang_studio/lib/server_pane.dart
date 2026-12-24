@@ -260,13 +260,16 @@ class _ServerPaneState extends State<ServerPane> {
         if (s.isProgram) ...[
           PartSection('Folders it may see', _folders()),
           PartSection('Program', _program(preset)),
-        ] else
+        ] else if (s.isBuiltIn)
+          PartSection('Search', _search())
+        else
           PartSection('Server', _server(preset)),
-        PartSection('What it may do', _access()),
+        // The app's own tools only read.
+        if (!s.isBuiltIn) PartSection('What it may do', _access()),
         PartSection('Test', _testPart()),
         PartSection('Privacy and limit', _privacy()),
         PartSection('Used by', _users()),
-        if (!s.isProgram) _advanced(),
+        if (!s.isProgram && !s.isBuiltIn) _advanced(),
       ],
     );
   }
@@ -326,6 +329,27 @@ class _ServerPaneState extends State<ServerPane> {
     Text(
       'It can open everything inside these folders, and nothing else on this '
       'PC. Leave out folders that hold passwords.',
+      style: mutedOf(context),
+    ),
+  ];
+
+  List<Widget> _search() => [
+    _box(
+      'address',
+      'Address of your SearXNG',
+      _s.address,
+      help: 'Such as http://localhost:8888. Leave empty to only open pages.',
+      problem: (t) =>
+          t.trim().isEmpty ? null : ToolServer.addressProblem(t.trim()),
+      onSave: (t) => _change(
+        _now.copyWith(address: t.trim(), tools: const []),
+        retest: true,
+      ),
+    ),
+    const SizedBox(height: 8),
+    Text(
+      'Its settings.yml needs json under "formats" in the "search" part. '
+      'docs/searxng.md in this app\'s repository has the few steps.',
       style: mutedOf(context),
     ),
   ];
@@ -699,7 +723,12 @@ List<(bool?, String)> serverLines(ToolServer s, ServerReport r) {
   final n = r.tools.length;
   final u = s.uri;
   return [
-    if (s.isProgram || u == null)
+    if (s.isBuiltIn) ...[
+      (true, 'Web pages can be opened'),
+      u == null
+          ? (null, 'Search is off until you add your SearXNG')
+          : (true, 'SearXNG answers, so search works'),
+    ] else if (s.isProgram || u == null)
       (true, 'The program starts and answers')
     else ...[
       (true, '${u.hasPort ? '${u.host}:${u.port}' : u.host} answers'),

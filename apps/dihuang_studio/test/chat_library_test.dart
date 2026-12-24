@@ -61,6 +61,7 @@ void main() {
     now = now.add(const Duration(minutes: 1));
     again.put(say(again.byId(a.id)!, 'More'));
     expect(again.all.first.name, 'A');
+    await again.flush();
   });
 
   test('an empty chat is not written, and there is only one', () async {
@@ -156,6 +157,68 @@ void main() {
     expect(disk.chats[a.id], contains('Two'));
   });
 
+  test(
+    'a save that worked doesn\'t hide another chat\'s that didn\'t',
+    () async {
+      final disk = _FullDisk();
+      final l = await open(disk);
+      final a = l.create();
+      disk.stuck.add(a.id);
+      l.put(say(a, 'One').copyWith(name: 'Trip'));
+      now = now.add(const Duration(minutes: 1));
+      final b = l.create();
+      l.put(say(b, 'Two').copyWith(name: 'Other'));
+      await l.flush();
+      expect(disk.chats.keys, [b.id]);
+      expect(l.saveProblem, contains('"Trip" couldn\'t be saved'));
+      expect(l.unsaved, ['Trip']);
+
+      // The next save of any chat tries it again.
+      disk.stuck.clear();
+      l.put(say(l.byId(b.id)!, 'Three'));
+      await l.flush();
+      expect(disk.chats[a.id], contains('One'));
+      expect(l.saveProblem, isNull);
+      expect(l.unsaved, isEmpty);
+    },
+  );
+
+  test('flush tries a failed save again', () async {
+    final disk = _FullDisk();
+    final l = await open(disk);
+    final a = l.create();
+    disk.failures = 1;
+    l.put(say(a, 'Last words'));
+    await l.flush();
+    expect(disk.chats[a.id], contains('Last words'));
+    expect(l.saveProblem, isNull);
+  });
+
+  test('flush gives up after a few tries', () async {
+    final disk = _FullDisk()..full = true;
+    final l = await open(disk);
+    l.put(say(l.create(), 'One'));
+    await l.flush().timeout(const Duration(seconds: 5));
+    expect(disk.tries, inInclusiveRange(2, 5));
+    expect(l.unsaved, hasLength(1));
+  });
+
+  test('a deleted chat that couldn\'t be saved is not tried again', () async {
+    final disk = _FullDisk()..full = true;
+    final l = await open(disk);
+    final a = l.create();
+    l.put(say(a, 'One').copyWith(name: 'Trip'));
+    await Future<void>.delayed(Duration.zero);
+    expect(l.saveProblem, contains('Trip'));
+    l.remove(a.id);
+    disk.full = false;
+    l.put(say(l.create(), 'Two'));
+    await l.flush();
+    expect(disk.chats.keys, isNot(contains(a.id)));
+    expect(l.saveProblem, isNull);
+    expect(l.unsaved, isEmpty);
+  });
+
   test('many changes at once end with the last one', () async {
     final l = await open();
     final a = l.create();
@@ -171,8 +234,16 @@ void main() {
 class _FullDisk extends MemoryStorage {
   bool full = false;
 
+  /// The chats that can't be written, and how many of the next writes fail.
+  final stuck = <String>{};
+  int failures = 0;
+  int tries = 0;
+
   @override
-  Future<void> writeChat(String id, String text) => full
-      ? Future.error(const FileSystemException('No space left'))
-      : super.writeChat(id, text);
+  Future<void> writeChat(String id, String text) {
+    tries++;
+    return full || stuck.contains(id) || failures-- > 0
+        ? Future.error(const FileSystemException('No space left'))
+        : super.writeChat(id, text);
+  }
 }

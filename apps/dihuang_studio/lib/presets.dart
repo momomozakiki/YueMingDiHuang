@@ -46,6 +46,7 @@ const serverPresetFiles = [
   'presets/servers/context7.json',
   'presets/servers/github.json',
   'presets/servers/files.json',
+  'presets/servers/web.json',
   'presets/servers/other.json',
 ];
 

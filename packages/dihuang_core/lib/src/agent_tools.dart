@@ -1,4 +1,5 @@
 import 'author.dart';
+import 'connection.dart' show DataLabel;
 
 /// One tool: what an agent sees in a tool list.
 class ToolSpec {
@@ -22,12 +23,19 @@ class ToolSpec {
 /// What a tool call gave back: [data] on success, or a [code] and one plain
 /// sentence on failure. A failed call changed nothing.
 class ToolResult {
-  const ToolResult.ok(this.data) : code = null, message = null;
-  const ToolResult.error(String this.code, String this.message, {this.data});
+  const ToolResult.ok(this.data, {this.label = DataLabel.public})
+    : code = null,
+      message = null;
+  const ToolResult.error(String this.code, String this.message, {this.data})
+    : label = DataLabel.public;
 
   final Map<String, Object?>? data;
   final String? code;
   final String? message;
+
+  /// How private [data] is, for a Builder inside the app: its model only gets
+  /// what its connection may have. It isn't part of [toJson].
+  final DataLabel label;
 
   bool get ok => code == null;
 
