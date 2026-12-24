@@ -34,6 +34,17 @@ class FakeHost {
   bool agentAnswer = true;
   DataLabel? notesLabel;
 
+  /// The answer about private text for an agent; null when the host has no
+  /// way to ask.
+  bool? outputAnswer;
+  final outputAsks = <(Author, List<String>)>[];
+
+  /// What the engine answers; null breaks with the text it was sent.
+  late ChatResult? reply = ChatResult.ok(
+    content: 'Answer to: my notes',
+    outputTokens: 7,
+  );
+
   Future<ChatResult> chat(
     Connection c,
     ChatRequest request, {
@@ -43,10 +54,12 @@ class FakeHost {
     StopSignal? stop,
   }) async {
     sent.add(request);
-    return ChatResult.ok(
-      content: 'Answer to: ${request.messages.last.content}',
-      outputTokens: 7,
-    );
+    final text = request.messages.last.content;
+    final r = reply;
+    if (r == null) throw StateError('Broke at $text');
+    return r.ok
+        ? ChatResult.ok(content: 'Answer to: $text', outputTokens: 7)
+        : r;
   }
 
   DihuangHost host({bool agentRuns = true}) => DihuangHost(
@@ -62,6 +75,12 @@ class FakeHost {
             return agentAnswer;
           }
         : null,
+    askAgentOutput: outputAnswer == null
+        ? null
+        : (author, nodeIds) async {
+            outputAsks.add((author, nodeIds));
+            return outputAnswer!;
+          },
     chat: chat,
     readEnvironment: (_) => null,
     nodes: [
@@ -157,7 +176,7 @@ void main() {
     await tester.pumpAndSettle();
     // The host was asked first (cost and data), then the label check
     // stopped the private notes before anything was sent.
-    expect(fake.asked.single.single.connection.id, 'c');
+    expect(fake.asked.single.single.connection!.id, 'c');
     expect(fake.sent, isEmpty);
     expect(w.lastRun!.outcome, RunOutcome.failed);
     expect(w.allRunStates['n3']!.message, contains('marked private'));
@@ -190,15 +209,85 @@ void main() {
     final fake = FakeHost()..agentAnswer = false;
     final w = await pump(tester, fake);
     final no = await w.runForAgent(const Author.mcp('helper'));
-    expect(no['outcome'], 'declined');
+    expect(no.data!['outcome'], 'declined');
     expect(fake.agentAsks.single.name, 'helper');
     expect(fake.sent, isEmpty);
 
     fake.agentAnswer = true;
     final yes = await w.runForAgent(const Author.mcp('helper'));
     await tester.pump();
-    expect(yes['outcome'], 'done');
-    expect(yes['outputs'], {'n4': 'Answer to: my notes'});
+    expect(yes.data!['outcome'], 'done');
+    // The notes carry no label, so they count as private; with no way to ask
+    // about that, the agent only learns that there is text.
+    expect(yes.data!['outputs'], {'n4': '[redacted: private]'});
+  });
+
+  testWidgets('an outside agent gets public text as it is, private text after '
+      'a yes and secret text never', (tester) async {
+    for (final (label, answer, gets, asks) in [
+      (DataLabel.public, false, 'Answer to: my notes', 0),
+      (DataLabel.private, false, '[redacted: private]', 1),
+      (DataLabel.private, true, 'Answer to: my notes', 1),
+      (DataLabel.secret, true, '[redacted: secret]', 0),
+    ]) {
+      final fake = FakeHost()
+        ..notesLabel = label
+        ..outputAnswer = answer;
+      final w = await pump(tester, fake);
+      final r = await w.runForAgent(const Author.mcp('helper'));
+      await tester.pump();
+      expect(r.data!['outputs'], {'n4': gets}, reason: '$label $answer');
+      expect(r.label, DataLabel.public);
+      expect(fake.outputAsks, hasLength(asks));
+      if (asks > 0) {
+        expect(fake.outputAsks.single.$1.name, 'helper');
+        expect(fake.outputAsks.single.$2, ['n4']);
+      }
+    }
+  });
+
+  testWidgets('a Builder gets the text with its label, and nobody is asked '
+      'again', (tester) async {
+    for (final label in DataLabel.values) {
+      final fake = FakeHost()..notesLabel = label;
+      final w = await pump(tester, fake);
+      final r = await w.runForAgent(const Author.builder('n9'));
+      await tester.pump();
+      expect(r.data!['outputs'], {'n4': 'Answer to: my notes'});
+      expect(r.label, label);
+      expect(fake.outputAsks, isEmpty);
+    }
+  });
+
+  testWidgets('a run that failed gives an agent no private text, not in half a '
+      'reply, a message or the Dashboard', (tester) async {
+    final fake = FakeHost()
+      ..notesLabel = DataLabel.secret
+      ..outputAnswer = true
+      ..reply = const ChatResult.failed(
+        'server_error',
+        'It said: bad text "my notes"',
+        content: 'Half of my notes',
+      );
+    final w = await pump(tester, fake);
+    final tools = w.tools();
+    const agent = Author.mcp('helper');
+    final r = await tools.call('run_graph', {}, author: agent);
+    await tester.pump();
+    expect(r.data!['outcome'], 'failed');
+    expect(r.data!['outputs'], {'n4': '[redacted: secret]'});
+    final board = await tools.call('get_dashboard', {}, author: agent);
+    for (final given in [r, board]) {
+      expect('${given.toJson()}', isNot(contains('my notes')));
+    }
+    expect('${board.toJson()}', contains('[redacted: secret]'));
+
+    // An error of the app's own can repeat text too.
+    fake.reply = null;
+    final broken = await tools.call('run_graph', {}, author: agent);
+    await tester.pump();
+    expect(w.lastRun!.message, contains('my notes'));
+    expect(broken.data!['message'], 'The run broke.');
   });
 
   testWidgets('with no way to ask, an agent may not run the graph', (
@@ -207,7 +296,7 @@ void main() {
     final fake = FakeHost();
     final w = await pump(tester, fake, agentRuns: false);
     final r = await w.runForAgent(const Author.mcp('helper'));
-    expect(r['outcome'], 'declined');
+    expect(r.data!['outcome'], 'declined');
     expect(fake.sent, isEmpty);
   });
 

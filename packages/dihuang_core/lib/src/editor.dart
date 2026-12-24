@@ -4,6 +4,7 @@ import 'author.dart';
 import 'commands.dart';
 import 'graph.dart';
 import 'graph_file.dart';
+import 'mcp_box.dart' show tickedTools;
 import 'node_type.dart';
 import 'problem.dart';
 import 'subgraph.dart';
@@ -147,9 +148,40 @@ class GraphEditor {
     String? label,
   }) {
     if (commands.isEmpty) return const EditResult._([], [], null);
+    final ticked = author.isAgent ? tickedTools(graph, types) : null;
+    final counters = (
+      graph.nextNodeNumber,
+      graph.nextLinkNumber,
+      graph.nextGroupNumber,
+    );
     final run = _run(commands);
     if (run.problems.isNotEmpty) {
       return EditResult._(run.problems, const [], null);
+    }
+    // Which tools an agent may use is the owner's to say, so an agent's edit
+    // that ticks one is taken back, however it was wrapped.
+    if (ticked != null && !ticked.containsAll(tickedTools(graph, types))) {
+      final back = _run(run.inverse);
+      if (back.problems.isNotEmpty) {
+        throw StateError('rollback failed: ${back.problems.join('; ')}');
+      }
+      graph.rewindCounters(
+        node: counters.$1,
+        link: counters.$2,
+        group: counters.$3,
+      );
+      return const EditResult._(
+        [
+          GraphProblem(
+            'owner_only',
+            'Only the owner can tick the tools of an MCP server, or move '
+                'ticked tools to another server. Leave "tools" out and ask '
+                'the owner to tick them.',
+          ),
+        ],
+        [],
+        null,
+      );
     }
     _undo.add(_Step(label ?? _labelFor(commands), author, run.inverse, _where));
     _redo.clear();

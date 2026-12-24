@@ -15,5 +15,6 @@ export 'src/node_library.dart';
 export 'src/node_search.dart';
 export 'src/node_view.dart';
 export 'src/nodes_painter.dart';
+export 'src/panel_edge.dart';
 export 'src/workspace.dart';
 export 'src/workspace_view.dart';

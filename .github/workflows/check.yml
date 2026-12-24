@@ -1,17 +1,17 @@
-# Checks every pull request and every push to main. No secrets are used.
+# Runs only when the owner starts it by hand (Actions > Check > Run workflow),
+# so no push or pull request uses GitHub minutes. The same checks run on a PC
+# with: bash tool/check.sh. No secrets are used.
 name: Check
 
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 env:
   # The Flutter version stage 0 was built and tested with. Raise it on purpose.
-  FLUTTER_VERSION: "3.50.3"
+  FLUTTER_VERSION: "3.50.4"
 
 jobs:
   test:

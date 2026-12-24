@@ -8,6 +8,13 @@ import 'canvas_controller.dart';
 /// Asks the owner before an agent runs the graph; true means run.
 typedef AskAgentRun = Future<bool> Function(Author agent);
 
+/// Asks the owner before the text of the Output nodes [nodeIds], which is
+/// marked private, goes to [agent] and so to the model it uses; true sends it.
+typedef AskAgentOutput = Future<bool> Function(
+  Author agent,
+  List<String> nodeIds,
+);
+
 /// What the host app gives the canvas: its settings, its connections, how
 /// to ask the owner, its engine call and its own node types. The canvas
 /// keeps nothing on disk: the host saves the graph, the settings and the
@@ -18,8 +25,11 @@ class DihuangHost {
     required this.connections,
     required this.approve,
     this.askAgentRun,
+    this.askAgentOutput,
     this.chat = streamChat,
     this.readEnvironment,
+    this.keyCheck,
+    this.servers,
     this.nodes = const [],
     this.coreNodes = true,
   });
@@ -38,12 +48,25 @@ class DihuangHost {
   /// null says no to every such run.
   final AskAgentRun? askAgentRun;
 
+  /// Asks the owner before an outside agent gets private text of a run it
+  /// asked for; null keeps all such text back.
+  final AskAgentOutput? askAgentOutput;
+
   /// Makes a run's chat calls: the host's own engine call, or [streamChat].
   final ChatCall chat;
 
   /// Reads environment variables (API keys) at call time; null reads the
   /// real ones.
   final ReadEnvironment? readEnvironment;
+
+  /// Says why a key the host keeps itself ([Connection.keyStored]) can't be
+  /// used, or null when it can; asked before a run. A host that keeps keys
+  /// also gives them to its [chat] call.
+  final StoredKeyCheck? keyCheck;
+
+  /// The MCP servers a box on the canvas can use and how to reach them;
+  /// null keeps the MCP server node out of the list to add.
+  final ServerAccess? servers;
 
   /// The host's own node types, such as its tools, and the code that runs
   /// them.
@@ -54,9 +77,12 @@ class DihuangHost {
 }
 
 /// Every node type of the canvas, without the host's.
-NodeTypeRegistry coreNodeTypes() {
+///
+/// Without [servers] the MCP server node can't be added, but a file that has
+/// one still opens.
+NodeTypeRegistry coreNodeTypes({bool servers = true}) {
   final types = NodeTypeRegistry()..register(connectionNodeType());
-  for (final t in agentNodeTypes()) {
+  for (final t in agentNodeTypes(servers: servers)) {
     types.register(t);
   }
   types.register(builderNodeType());
@@ -71,7 +97,11 @@ NodeTypeRegistry coreNodeTypes() {
 /// shows it; the host app adds its own buttons, pages and files around it.
 class WorkspaceController extends ChangeNotifier {
   WorkspaceController(this.host, {NodeTypeRegistry? types, GraphEditor? graph})
-    : types = types ?? (host.coreNodes ? coreNodeTypes() : NodeTypeRegistry()) {
+    : types =
+          types ??
+          (host.coreNodes
+              ? coreNodeTypes(servers: host.servers != null)
+              : NodeTypeRegistry()) {
     for (final n in host.nodes) {
       if (this.types[n.type.typeId] != null) {
         throw ArgumentError(
@@ -92,6 +122,8 @@ class WorkspaceController extends ChangeNotifier {
     settings.addListener(_settingsChanged);
     host.connections.addListener(_showConnections);
     _showConnections();
+    host.servers?.library.addListener(showServers);
+    showServers();
   }
 
   final DihuangHost host;
@@ -157,9 +189,35 @@ class WorkspaceController extends ChangeNotifier {
           c.id,
           c.name,
           detail: [
+            if (!c.enabled) 'Off',
             c.model.isEmpty ? 'no model picked' : c.model,
             c.baseUrl,
           ].join(' · '),
+        ),
+    ];
+  }
+
+  /// Lists the MCP servers for the boxes again, as after a change of
+  /// [ServerAccess.starts]. A change to the servers does this by itself.
+  void showServers() {
+    final access = host.servers;
+    canvas.serverOptions = [
+      for (final s in access?.library.all ?? const <ToolServer>[])
+        ServerOption(
+          s.id,
+          s.name,
+          detail: [if (!s.enabled) 'Off', s.place].join(' · '),
+          tools: [
+            for (final t in s.tools)
+              ToolOption(
+                t.name,
+                digest: t.digest,
+                about: t.about.isEmpty ? t.title : t.about,
+                reads: t.readOnly,
+                allowed: t.readOnly || !s.readOnly,
+              ),
+          ],
+          start: access!.startPicks(s),
         ),
     ];
   }
@@ -174,6 +232,7 @@ class WorkspaceController extends ChangeNotifier {
     _inside?.close();
     settings.removeListener(_settingsChanged);
     connections.removeListener(_showConnections);
+    host.servers?.library.removeListener(showServers);
     unawaited(_changes.close());
     canvas.dispose();
     dashboardTick.dispose();
@@ -237,6 +296,8 @@ class WorkspaceController extends ChangeNotifier {
     settings: settings,
     run: runForAgent,
     readEnvironment: host.readEnvironment,
+    keyCheck: host.keyCheck,
+    servers: host.servers,
     dashboard: dashboardSummary,
     clock: clock,
   );
@@ -404,6 +465,10 @@ class WorkspaceController extends ChangeNotifier {
   /// How the last run ended; null before the first run or once closed.
   RunResult? lastRun;
 
+  /// The run that ended in an error of the app's own. Its message may repeat
+  /// text of the run, so no agent gets it.
+  RunResult? _broken;
+
   /// Changes when the graph is swapped, so an old run's news is dropped.
   int _runGeneration = 0;
 
@@ -441,8 +506,11 @@ class WorkspaceController extends ChangeNotifier {
         approve: host.approve,
         limits: RunLimits.of(settings),
         readEnvironment: host.readEnvironment,
+        keyCheck: host.keyCheck,
         stop: stop,
         chat: host.chat,
+        servers: host.servers,
+        toolLimits: ToolLimits.of(settings),
         hostNodes: {for (final n in host.nodes) n.type.typeId: n.run},
         onNode: (id, state) {
           if (!_disposed && generation == _runGeneration) {
@@ -451,7 +519,7 @@ class WorkspaceController extends ChangeNotifier {
         },
       );
     } on Object catch (e) {
-      r = RunResult(RunOutcome.failed, message: 'The run broke: $e');
+      _broken = r = RunResult(RunOutcome.failed, message: 'The run broke: $e');
     }
     if (_disposed || generation != _runGeneration) return r;
     _stop = null;
@@ -470,33 +538,78 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   /// An agent asks to run the graph: only the owner's yes starts it, and
-  /// the usual cost and data questions still follow.
-  Future<Map<String, Object?>> runForAgent(Author author) async {
-    if (running) {
-      return {'outcome': 'busy', 'message': 'A run is going already.'};
-    }
+  /// the usual cost and data questions still follow. A Builder gets every
+  /// output with the highest label of them, which decides what its model may
+  /// see; an agent outside the app gets what [_forOutside] lets through.
+  Future<ToolResult> runForAgent(Author author) async {
+    const busy = ToolResult.ok({
+      'outcome': 'busy',
+      'message': 'A run is going already.',
+    });
+    if (running) return busy;
     final ask = host.askAgentRun;
     if (ask == null || !await ask(author)) {
-      return {
+      return const ToolResult.ok({
         'outcome': 'declined',
         'message': 'The owner said no to this run.',
-      };
+      });
     }
     final r = await run();
-    if (r == null) {
-      return {'outcome': 'busy', 'message': 'A run is going already.'};
-    }
-    return {
-      'outcome': r.outcome.name,
-      if (r.message.isNotEmpty) 'message': r.message,
-      if (r.problems.isNotEmpty)
-        'problems': [for (final p in r.problems) p.toJson()],
-      'outputs': {
+    if (r == null) return busy;
+    // Taken now, before any question: the graph and its states can change
+    // while the owner thinks. When another graph was opened during the run,
+    // the states are no longer this run's.
+    final outputs = <String, NodeRunState>{
+      if (identical(r, lastRun))
         for (final n in doc.editor.graph.nodesInOrder)
           if (n.typeId == outputNodeTypeId)
-            n.id: allRunStates[n.id]?.text ?? '',
+            n.id:
+                allRunStates[n.id] ?? const NodeRunState(NodeRunStatus.skipped),
+    };
+    final inside = author.kind == AuthorKind.builder;
+    final texts = inside
+        ? {for (final e in outputs.entries) e.key: e.value.text}
+        : await _forOutside(author, outputs);
+    return ToolResult.ok(
+      {
+        'outcome': r.outcome.name,
+        if (r.message.isNotEmpty)
+          'message': identical(r, _broken) ? 'The run broke.' : r.message,
+        if (r.problems.isNotEmpty)
+          'problems': [for (final p in r.problems) p.toJson()],
+        'outputs': texts,
+        'output_tokens': ?r.outputTokens,
       },
-      'output_tokens': ?r.outputTokens,
+      label: inside
+          ? outputs.values.map(_outputLabel).fold(DataLabel.public, higherLabel)
+          : DataLabel.public,
+    );
+  }
+
+  /// How private an output is. Text that nothing vouches for is private.
+  static DataLabel _outputLabel(NodeRunState s) =>
+      s.text.isEmpty ? DataLabel.public : s.label ?? DataLabel.private;
+
+  /// The texts of [outputs] that [agent] may have. It passes them on to a
+  /// model of its own that the app knows nothing of, so private text needs
+  /// the owner's yes each time, and secret text never goes.
+  Future<Map<String, String>> _forOutside(
+    Author agent,
+    Map<String, NodeRunState> outputs,
+  ) async {
+    final private = [
+      for (final MapEntry(:key, :value) in outputs.entries)
+        if (_outputLabel(value) == DataLabel.private) key,
+    ];
+    final ask = host.askAgentOutput;
+    final yes = private.isNotEmpty && ask != null && await ask(agent, private);
+    return {
+      for (final MapEntry(:key, :value) in outputs.entries)
+        key: switch (_outputLabel(value)) {
+          DataLabel.public => value.text,
+          DataLabel.private when yes => value.text,
+          final label => redactionMarker(label),
+        },
     };
   }
 
@@ -563,6 +676,8 @@ class WorkspaceController extends ChangeNotifier {
         approve: host.approve,
         run: runForAgent,
         readEnvironment: host.readEnvironment,
+        keyCheck: host.keyCheck,
+        servers: host.servers,
         stop: stop,
         chat: host.chat,
         onState: (state) {
@@ -572,7 +687,11 @@ class WorkspaceController extends ChangeNotifier {
         },
       );
     } on Object catch (e) {
-      r = BuildResult(BuildOutcome.failed, message: 'The build broke: $e');
+      r = BuildResult(
+        BuildOutcome.failed,
+        message: 'The build broke: $e',
+        label: DataLabel.private,
+      );
     }
     if (_disposed || generation != _buildGeneration) return r;
     final ok = switch (r.outcome) {
@@ -592,6 +711,7 @@ class WorkspaceController extends ChangeNotifier {
         text: r.report,
         message: r.message,
         outputTokens: r.outputTokens,
+        label: r.label,
       ),
     );
     _buildStop = null;

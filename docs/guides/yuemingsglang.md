@@ -23,8 +23,9 @@ dependencies:
 
 `dihuang_core` comes with it from the same tag. Pin a tag, not `main`, so
 the canvas only changes when you move the tag. The packages need Flutter
-3.47.0 or newer, which YuemingSGLang already asks for; CI tests them on
-3.47.0 and on the newest stable Flutter.
+3.47.0 or newer, which YuemingSGLang already asks for; the Check
+workflow, started by hand, tests them on 3.47.0 and on the newest stable
+Flutter.
 
 The canvas uses only Flutter's widgets library, never `flutter/material` or
 `material_ui`. So it sits inside YuemingSGLang's `MaterialApp` as it is, and
@@ -64,7 +65,10 @@ studio does for its recovery copy.
 
 API keys never go into any of these. A connection names an environment
 variable, such as `DEEPSEEK_API_KEY`, and the key is read when a call is
-made.
+made. A host that keeps keys itself sets `keyStored` on the connection,
+says in `DihuangHost.keyCheck` why a key can't be used, and gives the key
+to its own `chat` call (or to `streamChat` through `storedKey`), after
+checking that it was given for `Connection.origin`.
 
 ## 3. Use YuemingSGLang's own engine call
 
@@ -179,7 +183,11 @@ instead, and call `workspace.run()` and `workspace.stopRun()` from it.
 `workspace.tools()` gives the same canvas tools the studio's MCP server
 serves (add, connect, run, read the Dashboard and so on). Serve them from
 YuemingSGLang's own agent loop or its own MCP server. An agent run of the
-graph always asks the owner through `askAgentRun` first.
+graph always asks the owner through `askAgentRun` first. An outside agent
+gets public outputs as they are. Before private ones go to it, the owner is
+asked through `askAgentOutput`; without that callback, or after a no, the
+agent gets `[redacted: private]`. Secret text is never given. A `RunRequest`
+of your own returns a `ToolResult` whose `label` says how private its text is.
 
 ## Check it works
 

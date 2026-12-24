@@ -6,10 +6,13 @@ YueMingDiHuang Studio, the node canvas as a Windows app.
 flutter run -d windows
 ```
 
+The studio has one window for each signed-in user, so close an installed one before `flutter run`:
+otherwise that one comes to the front and the new one ends.
+
 ## Installer
 
 `installer/studio.iss` is an [Inno Setup 6](https://jrsoftware.org/isinfo.php) script. The
-Release workflow (`.github/workflows/release.yml`) runs it after a release build; on your own
+Release workflow (`.github/workflows/release.yml`), started by hand, runs it after a release build; on your own
 Windows PC with Inno Setup installed:
 
 ```

@@ -1,7 +1,9 @@
 import 'author.dart';
 import 'builder.dart' show builderSettings;
 import 'dashboard.dart' show dashboardSettings;
+import 'mcp_box.dart' show toolSettings;
 import 'run.dart' show runSettings;
+import 'saved_chat.dart' show chatSettings;
 import 'tools.dart' show mcpSettings;
 import 'subgraph.dart' show subgraphSettings;
 
@@ -499,6 +501,8 @@ const coreSettings = [
   ...fileSettings,
   ...connectionSettings,
   ...runSettings,
+  ...toolSettings,
+  ...chatSettings,
   ...mcpSettings,
   ...builderSettings,
   ...dashboardSettings,
@@ -530,7 +534,8 @@ const connectionSettings = [
     description:
         'Let a local engine connection reach another computer. Local engines '
         'have no password, so this is off: a local connection only talks to '
-        'this machine.',
+        'this machine. One at a public address counts as a service on the '
+        'internet: it needs a price and a spending limit.',
   ),
 ];
 
@@ -565,6 +570,27 @@ const fileSettings = [
 
 /// The canvas view settings (stage 1b). Read them with `CanvasPrefs`.
 const canvasSettings = [
+  SettingDef.number(
+    'canvas.nodes_width',
+    group: SettingGroup.ordinary,
+    defaultValue: 240,
+    min: 160,
+    max: 600,
+    description:
+        'Width of the Nodes list beside the canvas. Drag its edge to change '
+        'it; double-click the edge for the normal width.',
+  ),
+  SettingDef.number(
+    'canvas.plan_height',
+    group: SettingGroup.ordinary,
+    defaultValue: 180,
+    min: 60,
+    max: 800,
+    description:
+        'Most height a Builder\'s plan may take above the canvas. Drag its '
+        'lower edge to change it; double-click the edge for the normal '
+        'height.',
+  ),
   SettingDef.number(
     'canvas.zoom_min',
     group: SettingGroup.ordinary,

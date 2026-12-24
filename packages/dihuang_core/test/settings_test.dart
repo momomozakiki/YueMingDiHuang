@@ -44,6 +44,25 @@ void main() {
     );
   });
 
+  test('the panel sizes have the limits their borders stop at', () {
+    for (final (key, normal, min, max) in [
+      ('canvas.nodes_width', 240, 160, 600),
+      ('dashboard.width', 260, 200, 600),
+      ('canvas.plan_height', 180, 60, 800),
+    ]) {
+      final d = s.def(key)!;
+      expect(
+        [d.group, d.defaultValue, d.min, d.max],
+        [SettingGroup.ordinary, normal, min, max],
+        reason: key,
+      );
+      expect(s.change(key, min, author: Author.owner).done, isTrue);
+      expect(s.change(key, max, author: Author.owner).done, isTrue);
+      expect(s.change(key, min - 1, author: Author.owner).status, 'bad_value');
+      expect(s.change(key, max + 1, author: Author.owner).status, 'bad_value');
+    }
+  });
+
   test('values outside the limits are refused', () {
     expect(
       s.change('editor.undo_steps', 19, author: Author.owner).status,

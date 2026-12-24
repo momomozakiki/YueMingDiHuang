@@ -5,6 +5,7 @@ import 'canvas_theme.dart';
 import 'dashboard_panel.dart';
 import 'node_canvas.dart';
 import 'node_library.dart';
+import 'panel_edge.dart';
 import 'workspace.dart';
 
 /// The whole canvas for any app: the node library, the canvas with the
@@ -13,12 +14,13 @@ import 'workspace.dart';
 ///
 /// With [runButtons] it shows its own Run, Stop and Build buttons; an app
 /// with a toolbar of its own leaves them out and calls the controller.
-class DihuangWorkspace extends StatelessWidget {
+class DihuangWorkspace extends StatefulWidget {
   const DihuangWorkspace({
     super.key,
     required this.controller,
     this.runButtons = true,
     this.onManageConnections,
+    this.onManageServers,
     this.theme = const CanvasTheme(),
     this.autofocus = true,
   });
@@ -28,100 +30,282 @@ class DihuangWorkspace extends StatelessWidget {
 
   /// Opens the host's connections page from a Connection node.
   final VoidCallback? onManageConnections;
+
+  /// The same for its list of MCP servers.
+  final VoidCallback? onManageServers;
   final CanvasTheme theme;
   final bool autofocus;
 
+  /// The canvas is never made narrower or lower than this by a panel, as
+  /// long as the panels can still give way.
+  static const canvasMinWidth = 400.0;
+  static const canvasMinHeight = 200.0;
+
+  @override
+  State<DihuangWorkspace> createState() => _DihuangWorkspaceState();
+}
+
+/// The panels whose border can be dragged, each with its size's setting.
+enum _Panel {
+  nodes('canvas.nodes_width'),
+  dashboard('dashboard.width'),
+  plan('canvas.plan_height');
+
+  const _Panel(this.setting);
+  final String setting;
+}
+
+class _DihuangWorkspaceState extends State<DihuangWorkspace> {
+  WorkspaceController get _c => widget.controller;
+  CanvasTheme get _theme => widget.theme;
+
+  /// The panel being dragged, its size at the start and its size now. The
+  /// setting is saved once, when the drag ends.
+  _Panel? _dragged;
+  double _from = 0, _now = 0;
+
+  final _planScroll = ScrollController();
+
+  @override
+  void dispose() {
+    _planScroll.dispose();
+    super.dispose();
+  }
+
+  double _saved(_Panel p) => (_c.settings.value(p.setting) as num).toDouble();
+  double _wanted(_Panel p) => _dragged == p ? _now : _saved(p);
+  double _min(_Panel p) => _c.settings.def(p.setting)!.min!.toDouble();
+  double _max(_Panel p) => _c.settings.def(p.setting)!.max!.toDouble();
+
+  void _keep(_Panel p) {
+    final size = _now.round();
+    setState(() => _dragged = null);
+    // Unchanged writes nothing, so the change log gets no empty line.
+    if (size == _saved(p).round()) return;
+    _c.settings.change(p.setting, size, author: Author.owner);
+  }
+
+  void _reset(_Panel p) {
+    if (_c.settings.isDefault(p.setting)) return;
+    _c.settings.reset(p.setting, author: Author.owner);
+  }
+
+  /// The border that sizes [p], shown at [size] now and at most [most]. A
+  /// panel after its border ([grows] -1) grows when dragged back.
+  Widget _edge(
+    _Panel p, {
+    required String key,
+    required String label,
+    required double Function() size,
+    required double most,
+    int grows = 1,
+    bool vertical = true,
+    VoidCallback? onEnd,
+  }) => PanelEdge(
+    key: ValueKey(key),
+    label: label,
+    vertical: vertical,
+    theme: _theme,
+    onStart: () => setState(() {
+      _dragged = p;
+      _from = _now = size();
+    }),
+    onDrag: (moved) => setState(() {
+      final top = most < _min(p) ? _min(p) : most;
+      _now = (_from + moved * grows).clamp(_min(p), top);
+    }),
+    onEnd: onEnd ?? () => _keep(p),
+    onCancel: () => setState(() => _dragged = null),
+    onReset: () => _reset(p),
+  );
+
   @override
   Widget build(BuildContext context) => DefaultTextStyle(
-    style: TextStyle(color: theme.controlText, fontSize: 13),
+    style: TextStyle(color: _theme.controlText, fontSize: 13),
     child: ListenableBuilder(
-      listenable: controller,
-      builder: (context, _) {
-        final c = controller;
-        return Column(
-          children: [
-            if (runButtons) _RunButtons(controller: c, theme: theme),
-            if (c.running || c.lastRun != null)
-              _RunLine(controller: c, theme: theme),
-            if (c.building != null || c.lastBuild != null)
-              _BuildLine(controller: c, theme: theme),
-            Expanded(child: _work(c)),
-          ],
-        );
-      },
+      listenable: _c,
+      builder: (context, _) => LayoutBuilder(
+        builder: (context, box) {
+          final c = _c;
+          return Column(
+            children: [
+              if (widget.runButtons) _RunButtons(controller: c, theme: _theme),
+              if (c.running || c.lastRun != null)
+                _RunLine(controller: c, theme: _theme),
+              if (c.building != null || c.lastBuild != null)
+                _BuildLine(
+                  controller: c,
+                  theme: _theme,
+                  scroll: _planScroll,
+                  planHeight: _planHeight(box.maxHeight),
+                  edge: _planEdge(box.maxHeight),
+                ),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, box) => _work(c, box.maxWidth),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
     ),
   );
 
-  Widget _work(WorkspaceController c) => Row(
-    children: [
-      if (c.library)
-        NodeLibrary(
-          // Hidden types stay registered, so older files still open, but
-          // are not offered.
-          types: c.types.all.where((t) => t.category != 'Demo' && !t.hidden),
-          onPick: c.canvas.addNodeInView,
-          theme: theme,
-        ),
-      Expanded(
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: NodeCanvas(
-                controller: c.canvas,
-                theme: theme,
-                autofocus: autofocus,
-                onManageConnections: onManageConnections,
-                onOpenSubgraph: c.openSubgraph,
-                onLeave: c.path.isEmpty ? null : c.leaveSubgraph,
+  // ---- the plan's height ----------------------------------------------------
+
+  /// The lines above the canvas, without the plan, take about this much.
+  static const _linesHeight = 120.0;
+
+  double _planMost(double height) =>
+      (height - DihuangWorkspace.canvasMinHeight - _linesHeight).clamp(
+        _min(_Panel.plan),
+        _max(_Panel.plan),
+      );
+
+  double _planHeight(double height) =>
+      _wanted(_Panel.plan).clamp(_min(_Panel.plan), _planMost(height));
+
+  Widget _planEdge(double height) {
+    // The plan's list: how high it is now, and how high all its lines are.
+    double shown() => _planScroll.position.viewportDimension;
+    double whole() => shown() + _planScroll.position.maxScrollExtent;
+    return _edge(
+      _Panel.plan,
+      key: 'dihuang-plan-edge',
+      label: 'Height of the plan',
+      vertical: false,
+      size: shown,
+      most: _planMost(height),
+      onEnd: () {
+        // A short plan shows whole below the height kept, so dragging past
+        // its end must not lower that height for the next, longer plan.
+        if (_now >= whole() && _now < _saved(_Panel.plan)) {
+          setState(() => _dragged = null);
+        } else {
+          _keep(_Panel.plan);
+        }
+      },
+    );
+  }
+
+  // ---- the panels beside the canvas ------------------------------------------
+
+  Widget _work(WorkspaceController c, double width) {
+    const edge = PanelEdge.thickness;
+    final nodesShown = c.library, dashboardShown = c.showDashboard;
+    var nodes = nodesShown ? _wanted(_Panel.nodes) : 0.0;
+    var dashboard = dashboardShown ? _wanted(_Panel.dashboard) : 0.0;
+    final room =
+        width -
+        DihuangWorkspace.canvasMinWidth -
+        (nodesShown ? edge : 0) -
+        (dashboardShown ? edge : 0);
+    // In a small window the panels give way, down to their smallest, and
+    // come back when there is room: the kept sizes don't change.
+    double shrink(_Panel p, double size, double other) {
+      final fits = room - other;
+      return size <= fits ? size : fits.clamp(_min(p), size);
+    }
+
+    if (dashboardShown) dashboard = shrink(_Panel.dashboard, dashboard, nodes);
+    if (nodesShown) nodes = shrink(_Panel.nodes, nodes, dashboard);
+    double most(_Panel p, double other) {
+      final fits = room - other, max = _max(p);
+      return fits < max ? fits : max;
+    }
+
+    return Row(
+      children: [
+        if (nodesShown) ...[
+          NodeLibrary(
+            // Hidden types stay registered, so older files still open, but
+            // are not offered.
+            types: c.types.all.where((t) => t.category != 'Demo' && !t.hidden),
+            onPick: c.canvas.addNodeInView,
+            theme: _theme,
+            width: nodes,
+          ),
+          _edge(
+            _Panel.nodes,
+            key: 'dihuang-library-edge',
+            label: 'Width of the Nodes list',
+            size: () => nodes,
+            most: most(_Panel.nodes, dashboard),
+          ),
+        ],
+        Expanded(
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: NodeCanvas(
+                  controller: c.canvas,
+                  theme: _theme,
+                  autofocus: widget.autofocus,
+                  onManageConnections: widget.onManageConnections,
+                  onManageServers: widget.onManageServers,
+                  onOpenSubgraph: c.openSubgraph,
+                  onLeave: c.path.isEmpty ? null : c.leaveSubgraph,
+                ),
               ),
-            ),
-            if (c.path.isNotEmpty)
+              if (c.path.isNotEmpty)
+                Positioned(
+                  left: 12,
+                  top: 12,
+                  child: _PathBar(controller: c, theme: _theme),
+                ),
               Positioned(
                 left: 12,
-                top: 12,
-                child: _PathBar(controller: c, theme: theme),
-              ),
-            Positioned(
-              left: 12,
-              bottom: 12,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  WorkspaceButton(
-                    key: const ValueKey('dihuang-library-toggle'),
-                    label: c.library ? 'Hide nodes' : 'Nodes',
-                    onTap: c.toggleLibrary,
-                    theme: theme,
-                  ),
-                  // Once shown, the Dashboard has its own Hide, and the
-                  // canvas keeps the room for its zoom buttons.
-                  if (!c.showDashboard) ...[
-                    const SizedBox(width: 8),
+                bottom: 12,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                     WorkspaceButton(
-                      key: const ValueKey('dihuang-dashboard-toggle'),
-                      label: 'Dashboard',
-                      onTap: c.toggleDashboard,
-                      theme: theme,
+                      key: const ValueKey('dihuang-library-toggle'),
+                      label: c.library ? 'Hide nodes' : 'Nodes',
+                      onTap: c.toggleLibrary,
+                      theme: _theme,
                     ),
+                    // Once shown, the Dashboard has its own Hide, and the
+                    // canvas keeps the room for its zoom buttons.
+                    if (!c.showDashboard) ...[
+                      const SizedBox(width: 8),
+                      WorkspaceButton(
+                        key: const ValueKey('dihuang-dashboard-toggle'),
+                        label: 'Dashboard',
+                        onTap: c.toggleDashboard,
+                        theme: _theme,
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
-          ],
-        ),
-      ),
-      if (c.showDashboard)
-        ValueListenableBuilder<int>(
-          valueListenable: c.dashboardTick,
-          builder: (context, _, _) => DashboardPanel(
-            summary: c.dashboardSummary(),
-            onPick: c.point,
-            onHide: c.toggleDashboard,
-            theme: theme,
+            ],
           ),
         ),
-    ],
-  );
+        if (dashboardShown) ...[
+          _edge(
+            _Panel.dashboard,
+            key: 'dihuang-dashboard-edge',
+            label: 'Width of the Dashboard',
+            size: () => dashboard,
+            most: most(_Panel.dashboard, nodes),
+            grows: -1,
+          ),
+          ValueListenableBuilder<int>(
+            valueListenable: c.dashboardTick,
+            builder: (context, _, _) => DashboardPanel(
+              summary: c.dashboardSummary(),
+              onPick: c.point,
+              onHide: c.toggleDashboard,
+              theme: _theme,
+              width: dashboard,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
 }
 
 /// A small text button in the canvas's colours, made of plain widgets.
@@ -357,9 +541,20 @@ class _RunLine extends StatelessWidget {
 }
 
 class _BuildLine extends StatelessWidget {
-  const _BuildLine({required this.controller, required this.theme});
+  const _BuildLine({
+    required this.controller,
+    required this.theme,
+    required this.scroll,
+    required this.planHeight,
+    required this.edge,
+  });
   final WorkspaceController controller;
   final CanvasTheme theme;
+
+  /// The plan's scrolling, its most height, and the border that sizes it.
+  final ScrollController scroll;
+  final double planHeight;
+  final Widget edge;
 
   @override
   Widget build(BuildContext context) {
@@ -421,28 +616,36 @@ class _BuildLine extends StatelessWidget {
           ),
       ],
       below: pending
-          ? ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 180),
-              child: ListView(
-                key: const ValueKey('dihuang-build-plan'),
-                shrinkWrap: true,
-                children: [
-                  for (final (i, line) in plan.lines.indexed)
-                    Text(
-                      line.startsWith(' ') ? '    ${line.trim()}' : line,
-                      key: ValueKey('dihuang-build-line-$i'),
-                      style: TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12,
-                        color:
-                            line.startsWith('Remove') ||
-                                line.startsWith('Unlink')
-                            ? const Color(0xFFE8A0A0)
-                            : null,
-                      ),
-                    ),
-                ],
-              ),
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: planHeight),
+                  child: ListView(
+                    key: const ValueKey('dihuang-build-plan'),
+                    controller: scroll,
+                    shrinkWrap: true,
+                    children: [
+                      for (final (i, line) in plan.lines.indexed)
+                        Text(
+                          line.startsWith(' ') ? '    ${line.trim()}' : line,
+                          key: ValueKey('dihuang-build-line-$i'),
+                          style: TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                            color:
+                                line.startsWith('Remove') ||
+                                    line.startsWith('Unlink')
+                                ? const Color(0xFFE8A0A0)
+                                : null,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                edge,
+              ],
             )
           : null,
     );

@@ -12,8 +12,54 @@ Stages 1 to 8 are done: you can build a graph of nodes and links in the studio a
 open it again and change every setting on the Settings page (Tools > Settings, or Ctrl+,), where a
 side menu lists the sections and a search box finds any setting. File, Edit, View, Run, Tools and
 Help menus at the top hold every action with its shortcut. On the Connections page you add
-DeepSeek, Ollama or SGLang from a preset, press Test to list the models and pick one; a Connection
+DeepSeek, Ollama, SGLang or any other service in the OpenAI style, paste its key once if it needs
+one, press Test connection, pick a model and set how it answers (thinking, longest reply,
+randomness and more); a Connection
 node on the canvas picks a connection, and one click swaps it.
+
+Chat is the second screen: press Chat at the top. Your chats are on the left, the open one is in the
+middle, and its model, tokens and settings are on the right. Every message sends the chat so far,
+so follow-up questions work, and each chat is kept in a file of its own on this PC. Replies stream
+in, Stop keeps what has arrived, and two chats can answer at the same time. Before a paid message
+the studio asks, as it does for a run.
+
+A paid service has a spending limit (US$0.50 for DeepSeek until you set your own). Before a message,
+a run or a build is sent, the most it could cost is set aside, and nothing is sent that could pass
+the limit. The right side of a chat shows what it cost, and "Usage and limit" on the Connections page
+shows every paid call by day, chat or model, with a CSV file for a spreadsheet. The count uses
+the listed peak price, so the bill can be lower. A model on your own PC costs nothing.
+
+![The chat screen](docs/images/chat/1-chat.png)
+
+The Connections page also takes MCP servers, which give agents tools. Press Add connection, pick
+Context7 (current docs for coding libraries, no key needed), GitHub, Files, Web or "Other MCP server", and press
+"Test and list tools": it shows what the server offers and runs none of it.
+
+![An MCP server on the Connections page](docs/images/mcp/1-context7.png)
+
+To let an agent use the tools, add an **MCP server** node to the canvas, pick the server on it, tick
+the tools and link it into an agent's `tools` (an agent takes two). Only you can tick tools. A tool
+that isn't marked as only reading asks you each time and shows exactly what it would send, and so
+does any tool on the internet once the agent has read private text. The box shows each use, and Stop
+ends one in the middle. An **MCP tool** node runs one ticked tool with no AI: text in, text out.
+
+![An agent with an MCP server box](docs/images/mcp/2-mcp-box.png)
+
+**GitHub** is ready to pick too. It uses GitHub's own server with its read-only switch on, and needs
+a fine-grained token: on GitHub, open Settings, Developer settings, pick only the repositories an
+agent may see, and give read-only access to Contents, Issues and Pull requests. What it reads counts
+as private, so it goes to a model on your own PC unless you change that.
+
+**Files** lets an agent read the folders you pick, and nothing outside them. It runs the official MCP
+file server on your PC, which needs Node.js 24 or later. Press Download once: the app gets version
+2.5.0 from npm into its own folder, always the same files. It starts for a test or a run and ends
+right after. It reads only, until you choose "Read and change" and tick a saving tool on a box; each
+save then asks you first. It can't delete anything.
+
+**Web** opens web pages as plain text, with no key and no paid service. It never opens this PC, your
+home network or a sign-in page as you, since it has none of your browser's sign-ins. To search as
+well, run SearXNG, a free search program, on your PC and give Web its address: [the
+steps](docs/searxng.md). A page that is drawn by scripts gives no text.
 
 A new graph is a Prompt and a Connection linked into an Agent, and the Agent into an Output.
 Press Run (or Ctrl+Enter) and the reply streams into the Output node, with the model's thinking
@@ -21,10 +67,15 @@ shown apart. Before a run that may cost money or sends your text off this PC, th
 once; Cancel sends nothing.
 
 Agents on this PC, such as Claude Code, can build on the open canvas through MCP. Turn on
-"MCP server" under Agent access (MCP) in Settings, press MCP in the top bar and copy the command it shows
+"Enabled" under Agent access (MCP) in Settings, press MCP in the top bar and copy the command it shows
 (`claude mcp add --transport http dihuang http://127.0.0.1:47821/mcp --header "Authorization:
 Bearer <token>"`). Each change an agent makes shows on the canvas at once as its own undo step,
-and a run it asks for waits for your yes.
+and a run it asks for waits for your yes. If the run wrote private text, such as from a private
+MCP server, the studio asks again before the agent gets it; secret text never goes.
+
+The same agents can tidy up your chats once you turn on "Agent access" under Chat in Settings. They
+get two tools: one lists your chats by title and date, never their messages, and one renames a
+chat. The chat's box then says which agent renamed it, with Undo.
 
 A Builder node does the same from inside a graph. Add one from the node list, link a Connection
 into it, type what you want in Request ("add an agent that checks the reply") and press Build.
@@ -75,12 +126,18 @@ Each release on the [Releases](https://github.com/momomozakiki/YueMingDiHuang/re
 Windows user only, with no administrator, and adds a Start menu shortcut. The installer is not
 signed, so SmartScreen may say "Windows protected your PC": choose More info, then Run anyway.
 Uninstall it from Settings > Apps; your graphs, settings and connections stay in
-`%LOCALAPPDATA%\YueMingDiHuang`. The [Release workflow](.github/workflows/release.yml) builds it,
+`%LOCALAPPDATA%\YueMingDiHuang`. The [Release workflow](.github/workflows/release.yml), started by hand, builds it,
 installs it on a Windows machine, opens the studio and uninstalls it again before keeping it.
+
+The studio has one window: opening it again brings that window to the front. If one of its own files
+is damaged or can't be read, the studio says which one and, before it writes over it, keeps a copy
+next to it, such as `servers.old.json`, then `servers.old-2.json`, up to 10. Anything in such
+a file that may be a key is left out of the copy.
 
 ## Run from source
 
-Needs Flutter 3.47 or newer (tested with 3.50.3).
+Needs Flutter 3.47 or newer (tested with 3.50.4). On Windows the studio also needs "C++ ATL" from
+the Visual Studio Installer (Individual components), for the package that keeps the keys.
 
 ```
 cd packages/dihuang_core && dart test
@@ -91,10 +148,14 @@ cd apps/example_host && flutter run -d windows
 
 ## Keys
 
-API keys never go in this repository, in graph files or in the connections file. A connection
-holds only the name of the environment variable with its key; DeepSeek's preset uses
-`DEEPSEEK_API_KEY` (set it as a Windows user environment variable, then restart the app). The key
-is read at the moment of a call, sent only over https or to this PC, and never shown.
+API keys never go in this repository, in graph files or in the connections file. Paste a key once
+on the Connections page: it is kept encrypted for your Windows user, in
+`%APPDATA%\com.momomozakiki\YueMingDiHuang Studio`, and is tied to the address it was given for. It
+is read at the moment of a call, sent only over https or to this PC, and never shown again. If you
+change the address, the page asks for the key again. Deleting a connection deletes its key.
+
+A key in an environment variable still works: open Advanced on the connection and give the
+variable's name, such as `DEEPSEEK_API_KEY`.
 
 ## Licence
 

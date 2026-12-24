@@ -1,7 +1,9 @@
 import 'author.dart';
 import 'builder.dart';
+import 'connection.dart' show DataLabel;
 import 'editor.dart';
 import 'graph.dart';
+import 'host_node.dart' show redactionMarker;
 import 'node_type.dart';
 import 'run.dart';
 import 'settings.dart';
@@ -28,6 +30,16 @@ const dashboardSettings = [
         'how far a run or build got, and who changed what. The Dashboard '
         'button under the canvas turns it on and off too.',
   ),
+  SettingDef.number(
+    'dashboard.width',
+    group: SettingGroup.ordinary,
+    defaultValue: 260,
+    min: 200,
+    max: 600,
+    description:
+        'Width of the Dashboard beside the canvas. Drag its edge to change '
+        'it; double-click the edge for the normal width.',
+  ),
 ];
 
 /// Changes kept when no setting says otherwise.
@@ -47,6 +59,7 @@ class DashboardAgent {
     this.outputTokens,
     this.took,
     this.message = '',
+    this.label,
   });
 
   /// Its id in the whole file: "n3" at the top, "n5/n2" for n2 inside
@@ -63,6 +76,10 @@ class DashboardAgent {
   /// How long it worked, once it stopped working.
   final Duration? took;
   final String message;
+
+  /// How private [message] is, or null when the app wrote it before any text
+  /// was sent.
+  final DataLabel? label;
 
   /// The Subgraph node ids it is inside, from the top.
   List<String> get path {
@@ -81,7 +98,14 @@ class DashboardAgent {
     'status': status?.name ?? 'not_run',
     if (outputTokens != null) 'output_tokens': outputTokens,
     if (took != null) 'seconds': took!.inMilliseconds / 1000,
-    if (message.isNotEmpty) 'message': message,
+    // This goes to agents. While a node works or when it failed, its message
+    // can hold a server's own words, which may repeat the text it was sent.
+    if (message.isNotEmpty)
+      'message': switch (label) {
+        final l? when l != DataLabel.public && status != NodeRunStatus.done =>
+          redactionMarker(l),
+        _ => message,
+      },
   };
 }
 
@@ -322,6 +346,7 @@ class DashboardTracker {
           outputTokens: _states[id]?.outputTokens,
           took: _timing[id]?.took,
           message: _states[id]?.message ?? '',
+          label: _states[id]?.label,
         ),
     ];
     final counts = <NodeRunStatus, int>{};
