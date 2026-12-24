@@ -1,4 +1,5 @@
 import 'connection.dart';
+import 'key_shape.dart';
 import 'model_list.dart' show ReadEnvironment;
 
 /// Something with an address that may need a key: a model connection or a
@@ -121,7 +122,7 @@ String? keyTextProblem(String text) {
 /// 24 characters with letters and digits.
 bool looksLikeKey(String text) {
   final t = text.trim();
-  if (Connection.keyShape.hasMatch(t) || t.toLowerCase().startsWith('sk-')) {
+  if (valueHoldsKey(t) || t.toLowerCase().startsWith('sk-')) {
     return true;
   }
   return t.length >= 24 &&

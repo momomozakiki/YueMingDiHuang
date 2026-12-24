@@ -87,7 +87,8 @@ ToolResult _problems(List<GraphProblem> problems) => ToolResult.error(
 
 /// Asks the owner, in the app, whether an agent may start a run. Only a
 /// yes lets it go on; the run's own cost and data questions still follow.
-typedef RunRequest = Future<Map<String, Object?>> Function(Author author);
+/// The result's label says how private the text in it is.
+typedef RunRequest = Future<ToolResult> Function(Author author);
 
 /// The canvas's editing actions as tools, for an agent outside the app
 /// (through MCP) or a builder node inside it. Every edit goes through the
@@ -196,7 +197,7 @@ class CanvasTools extends AgentTools {
               {
                 'id': c.id,
                 'name': c.name,
-                'hosted': c.hosted,
+                'hosted': c.onInternet,
                 'model': c.model,
               },
           ],
@@ -316,7 +317,7 @@ class CanvasTools extends AgentTools {
         }
         return _edit(e, author, commands, 'Unpack subgraph');
       case 'run_graph':
-        return ToolResult.ok(await run!(author));
+        return run!(author);
       case 'get_settings':
         final s = settings!;
         return ToolResult.ok({
@@ -854,7 +855,8 @@ final _specs = <ToolSpec>[
     description:
         'Asks the owner in the studio to run the graph. Nothing runs '
         'without their yes. Returns how the run ended and what each Output '
-        'node shows.',
+        'node shows. Private text is only given with a second yes; else a '
+        'marker such as [redacted: private] stands in its place.',
     inputSchema: _object({}),
   ),
   ToolSpec(

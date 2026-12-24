@@ -105,6 +105,20 @@ void main() {
     expect((saved()['tools']! as List).length, 2);
   });
 
+  testWidgets('tools that could not be read back are not saved, and the owner '
+      'is told', (tester) async {
+    await studio(tester);
+    await addFromPreset(tester, 'server-context7');
+    await tapKey(tester, 'test-context7');
+    final before = disk.servers;
+    found = ServerReport.ok(tools: [tool('sk-${'a1b2c3d4' * 3}')]);
+    await tapKey(tester, 'test-context7');
+    expect(find.textContaining('Not saved: "tools"'), findsOneWidget);
+    expect(disk.servers, before);
+    final again = await studio(tester);
+    expect(again.servers.all.single.tools, hasLength(2));
+  });
+
   testWidgets('changing tools are left out until the owner says so', (
     tester,
   ) async {

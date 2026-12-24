@@ -5,6 +5,7 @@ import 'agent_tools.dart';
 import 'chat.dart';
 import 'connection.dart';
 import 'graph.dart';
+import 'key_shape.dart';
 import 'node_type.dart';
 import 'run.dart' show NodeRunState, NodeRunStatus;
 import 'settings.dart';
@@ -498,7 +499,7 @@ class ToolBelt {
   ) async {
     final (box, session, tool) = found;
     final s = box.server, t = tool.known;
-    if (Connection.keyShape.hasMatch(jsonEncode(args))) {
+    if (jsonHoldsKey(args)) {
       return ToolUse.no(
         'holds_key',
         'The arguments hold what looks like a key, so nothing was sent.',
