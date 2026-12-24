@@ -70,7 +70,8 @@ Agents on this PC, such as Claude Code, can build on the open canvas through MCP
 "Enabled" under Agent access (MCP) in Settings, press MCP in the top bar and copy the command it shows
 (`claude mcp add --transport http dihuang http://127.0.0.1:47821/mcp --header "Authorization:
 Bearer <token>"`). Each change an agent makes shows on the canvas at once as its own undo step,
-and a run it asks for waits for your yes.
+and a run it asks for waits for your yes. If the run wrote private text, such as from a private
+MCP server, the studio asks again before the agent gets it; secret text never goes.
 
 The same agents can tidy up your chats once you turn on "Agent access" under Chat in Settings. They
 get two tools: one lists your chats by title and date, never their messages, and one renames a

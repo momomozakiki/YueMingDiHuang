@@ -1,5 +1,6 @@
 import 'connection.dart';
 import 'key.dart';
+import 'key_shape.dart';
 import 'problem.dart';
 import 'saved_list.dart';
 
@@ -57,7 +58,8 @@ class KnownTool {
         .replaceAll(RegExp(r'[\s\x00-\x1f\x7f\u2028\u2029]+'), ' ')
         .replaceAll(RegExp(r'[\u200b-\u200f\u202a-\u202e\u2066-\u2069]'), '')
         .trim();
-    if (Connection.keyShape.hasMatch(t)) return '';
+    // The same check as at loading, or one line would lose the whole server.
+    if (valueHoldsKey(t)) return '';
     final runes = t.runes;
     return runes.length <= max
         ? t

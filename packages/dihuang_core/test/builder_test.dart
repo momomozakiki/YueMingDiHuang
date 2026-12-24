@@ -499,7 +499,8 @@ void main() {
   });
 
   test('run_graph is offered only when the owner turns it on', () async {
-    Future<Map<String, Object?>> run(Author a) async => {'outcome': 'declined'};
+    Future<ToolResult> run(Author a) async =>
+        const ToolResult.ok({'outcome': 'declined'});
     final turns = [_say('Nothing to do.')];
     var script = _Script(turns);
     await build(script, run: run);
@@ -508,6 +509,35 @@ void main() {
     script = _Script(turns);
     await build(script, run: run);
     expect(script.tools.single, contains('run_graph'));
+  });
+
+  test('private text of a run only reaches a model that may have it', () async {
+    set('builder.may_run', true);
+    for (final (most, exceed, gets) in [
+      (DataLabel.public, OnExceed.block, null),
+      (DataLabel.public, OnExceed.redact, '[redacted: private]'),
+      (DataLabel.private, OnExceed.block, contains('my notes')),
+    ]) {
+      connections = [_local().copyWith(maxLabel: most, onExceed: exceed)];
+      final script = _Script([
+        _calls([('run_graph', {})]),
+        _say('Done.'),
+      ]);
+      final r = await build(
+        script,
+        run: (_) async => const ToolResult.ok({
+          'outputs': {'n9': 'my notes'},
+        }, label: DataLabel.private),
+      );
+      if (gets == null) {
+        expect(r.outcome, BuildOutcome.failed);
+        expect(r.message, contains('marked private'));
+        expect(script.sent, hasLength(1));
+      } else {
+        expect(r.outcome, BuildOutcome.nothingToDo, reason: r.message);
+        expect(script.sent.last.last.content, gets);
+      }
+    }
   });
 
   test('nothing to do, and a failed call', () async {

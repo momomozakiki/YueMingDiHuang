@@ -134,6 +134,26 @@ void main() {
     }
   });
 
+  test('ordinary words in tools are kept, and a key is refused before it is '
+      'saved', () {
+    const about = 'Opens task-management-app-v2 or flask-sqlalchemy-extension.';
+    expect(KnownTool.line(about), about);
+    expect(KnownTool.line('Bearer abc'), '', reason: 'as the file check says');
+    KnownTool named(String name) =>
+        KnownTool(name: name, about: about, readOnly: true, digest: digest);
+    final l = ServerLibrary();
+    expect(l.add(server(tools: [named('task-management-app-v2')])), isEmpty);
+    final again = ServerLibrary();
+    expect(again.loadJson(jsonDecode(jsonEncode(l.toJson()))), isEmpty);
+    expect(again.all.single, l.all.single);
+
+    final before = l.all.single;
+    final no = l.change(before.copyWith(tools: [named(fakeKey)])).single;
+    expect(no.code, 'key_in_file');
+    expect(no.message, allOf(contains('"tools"'), isNot(contains(fakeKey))));
+    expect(l.all.single, before);
+  });
+
   test('wrong parts are refused, a damaged tool only left out', () {
     for (final wrong in <Map<String, Object?>>[
       {'id': 'Not An Id'},

@@ -3,6 +3,7 @@
 /// can use it too.
 library;
 
+export 'src/address.dart';
 export 'src/agent_tools.dart';
 export 'src/author.dart';
 export 'src/builder.dart';
@@ -21,6 +22,7 @@ export 'src/graph_file.dart';
 export 'src/graph_format.dart';
 export 'src/host_node.dart';
 export 'src/key.dart';
+export 'src/key_shape.dart';
 export 'src/link_geometry.dart';
 export 'src/mcp_box.dart';
 export 'src/model_list.dart';

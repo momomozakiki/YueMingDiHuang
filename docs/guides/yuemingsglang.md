@@ -183,7 +183,11 @@ instead, and call `workspace.run()` and `workspace.stopRun()` from it.
 `workspace.tools()` gives the same canvas tools the studio's MCP server
 serves (add, connect, run, read the Dashboard and so on). Serve them from
 YuemingSGLang's own agent loop or its own MCP server. An agent run of the
-graph always asks the owner through `askAgentRun` first.
+graph always asks the owner through `askAgentRun` first. An outside agent
+gets public outputs as they are. Before private ones go to it, the owner is
+asked through `askAgentOutput`; without that callback, or after a no, the
+agent gets `[redacted: private]`. Secret text is never given. A `RunRequest`
+of your own returns a `ToolResult` whose `label` says how private its text is.
 
 ## Check it works
 

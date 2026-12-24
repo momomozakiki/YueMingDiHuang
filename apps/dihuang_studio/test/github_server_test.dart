@@ -192,7 +192,7 @@ void main() {
   });
 
   test('its token is known as a key everywhere', () {
-    expect(Connection.keyShape.hasMatch(token), isTrue);
+    expect(holdsKey(token), isTrue);
     expect(KnownTool.line('Use $token'), isEmpty);
     expect(
       fileHoldsKey({'name': token}),

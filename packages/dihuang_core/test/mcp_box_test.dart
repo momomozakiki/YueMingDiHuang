@@ -645,6 +645,11 @@ void main() {
           uses('look', '{"q":'),
           uses('look', '[1]'),
           uses('look', {'q': key}),
+          // Written as JSON, the line break would end in a letter.
+          uses('look', {
+            'q': ['Use this:\n$key'],
+          }),
+          uses('look', {key: 1}),
           says('ok'),
         ];
       await w.run();
@@ -657,7 +662,19 @@ void main() {
         contains('not a JSON object'),
         contains('not a JSON object'),
         contains('looks like a key'),
+        contains('looks like a key'),
+        contains('looks like a key'),
       ]);
+    });
+
+    test('an ordinary name with "sk-" in it is sent', () async {
+      final w = World()
+        ..replies = [
+          uses('look', {'q': 'task-management-app-v2'}),
+          says('ok'),
+        ];
+      await w.run();
+      expect(w.session.calls, hasLength(1));
     });
 
     test('a tool that fails tells the model, and the run goes on', () async {

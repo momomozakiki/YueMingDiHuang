@@ -157,6 +157,7 @@ class DihuangStudioState extends State<DihuangStudio> {
       connections: connections,
       approve: _approve,
       askAgentRun: _askAgentRun,
+      askAgentOutput: _askAgentOutput,
       chat: spend.guard(widget.chat ?? _chat, () => const UsagePlace.canvas()),
       readEnvironment: widget.readEnvironment,
       keyCheck: keys.problem,
@@ -441,6 +442,44 @@ class DihuangStudioState extends State<DihuangStudio> {
             key: const ValueKey('mcp-run-yes'),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Run'),
+          ),
+        ],
+      ),
+    );
+    return yes == true;
+  }
+
+  /// An outside agent would get private text of the run it asked for: only
+  /// the owner's yes here sends it.
+  Future<bool> _askAgentOutput(Author author, List<String> nodeIds) async {
+    if (!mounted) return false;
+    final name = author.name.isEmpty ? 'an agent' : author.name;
+    final yes = await showDialog<bool>(
+      context: _dialogs,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        key: const ValueKey('mcp-output-dialog'),
+        title: Text('Give private text to $name?'),
+        content: SizedBox(
+          width: 440,
+          child: Text(
+            'The run is over. The text in Output ${nodeIds.join(', ')} is '
+            'private. If you say yes, it goes to $name and to the AI model it '
+            'uses, which may be on the internet.',
+          ),
+        ),
+        actions: [
+          // Enter must not send by itself, so No has the focus.
+          TextButton(
+            key: const ValueKey('mcp-output-no'),
+            autofocus: true,
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text("Don't send"),
+          ),
+          FilledButton(
+            key: const ValueKey('mcp-output-yes'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Send once'),
           ),
         ],
       ),

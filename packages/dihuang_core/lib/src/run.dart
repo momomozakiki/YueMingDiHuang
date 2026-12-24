@@ -222,12 +222,12 @@ class RunApprovals {
   final _costs = <String>{};
   final _data = <String>{};
 
-  /// A hosted service may charge, so it counts as costing money.
-  static bool costsMoney(Connection c) => c.hosted;
+  /// A service on the internet may charge, so it counts as costing money.
+  static bool costsMoney(Connection c) => c.onInternet;
 
   /// Text sent to a hosted service or another computer leaves this PC.
   static bool leavesPc(Connection c) =>
-      c.hosted || !Connection.isThisMachine(c.uri?.host ?? '');
+      c.onInternet || !Connection.isThisMachine(c.uri?.host ?? '');
 
   /// A yes is for this connection at this address; a changed address asks
   /// again.
@@ -305,8 +305,8 @@ class NodeRunState {
   /// Tokens an agent wrote, once it is done and its server said.
   final int? outputTokens;
 
-  /// How private the node's text is, once it is done: the highest data
-  /// label of what went into it.
+  /// How private the node's text and message are: the highest data label of
+  /// what went into them. Null when nothing said so, as before it starts.
   final DataLabel? label;
 
   /// A plain sentence: a problem, a retry, or a note such as "stopped at the
@@ -688,6 +688,8 @@ Future<RunResult> runGraph({
             byStop ? NodeRunStatus.stopped : NodeRunStatus.failed,
             text: text,
             thinking: r.thinking,
+            // Half a reply is as private as a whole one.
+            label: r.sent,
             message: byStop
                 ? 'Stopped.'
                 : r.outcome == ToolLoopOutcome.roundsUsed

@@ -121,6 +121,61 @@ void main() {
       }
     });
 
+    test('a key is found wherever it stands in a value', () {
+      for (final text in [
+        '"$fakeKey"',
+        '{"a":"$fakeKey"}',
+        '{"a":"one\\n$fakeKey"}',
+        'https://example.com/v1/$fakeKey/chat',
+        'https://example.com/?q=$fakeKey',
+        'https://example.com/?q=a%3D$fakeKey',
+        'my-$fakeKey',
+        'KEY_$fakeKey',
+        'Bearer abc',
+        ' bearer abc ',
+      ]) {
+        expect(fileHoldsKey({'name': text}), isTrue, reason: text);
+      }
+      expect(fileHoldsKey({'name': 'Bearer of good news'}), isFalse);
+    });
+
+    test('ordinary names are no keys, and are saved and read again', () {
+      final lib = ConnectionLibrary();
+      final c = local('http://127.0.0.1:1').copyWith(
+        name: 'task-management-app-v2',
+        model: 'Kwai-Keye/Keye-VL-8B-Preview',
+        ownPrices: () => const PriceList(
+          asOf: '2026-12-24',
+          models: {
+            'Kwai-Keye/Keye-VL-8B-Preview': ModelPrice(
+              input: 1,
+              cached: 1,
+              output: 1,
+            ),
+          },
+        ),
+      );
+      expect(lib.add(c, localAnyHost: false), isEmpty);
+      final again = ConnectionLibrary();
+      expect(again.loadJson(jsonDecode(jsonEncode(lib.toJson()))), isEmpty);
+      expect(again.all.single, c);
+      // What stands beside those names is still checked.
+      for (final models in [
+        {
+          'Keye': {'input': fakeKey, 'output': '1'},
+        },
+        {
+          'Keye': {'input': '1', 'output': '1', 'api_key': 'x'},
+        },
+        {
+          fakeKey: {'input': '1', 'output': '1'},
+        },
+      ]) {
+        final json = {'as_of': '2026-12-24', 'models': models};
+        expect(fileHoldsKey({'own_prices': json}), isTrue, reason: '$models');
+      }
+    });
+
     test('the key name must be a name, and its problem never repeats it', () {
       final (c, problems) = Connection.fromJson(
         json(extra: {'credential_ref': 'my key here'}),
@@ -210,7 +265,96 @@ void main() {
     });
   });
 
+  group('on the internet', () {
+    test('a public address counts, whatever it was added as', () {
+      for (final host in [
+        'api.example.com',
+        'api.example.com.',
+        '8.8.8.8',
+        '172.32.0.1',
+        '[2606:4700::1111]',
+        '127.0.0.1.example.com',
+        'mylan',
+      ]) {
+        final public = host != 'mylan';
+        expect(local('https://$host').onInternet, public, reason: host);
+      }
+      for (final host in [
+        'localhost',
+        '127.0.0.1',
+        '[::1]',
+        '10.0.0.5',
+        '172.16.0.1',
+        '192.168.1.20',
+        '169.254.1.1',
+        '[fe80::1]',
+        '[fd12::1]',
+        '[::ffff:192.168.1.20]',
+        'nas',
+        'nas.local',
+        'NAS.LAN',
+        'nas.home.arpa',
+        'gpu.corp.internal',
+      ]) {
+        final c = local('http://$host:8000');
+        expect(c.onInternet, isFalse, reason: host);
+        expect(c.maxLabel, DataLabel.secret, reason: host);
+      }
+      final (cloud, _) = Connection.fromJson(json());
+      expect(cloud!.onInternet, isTrue);
+    });
+
+    test('a local engine at a public address gets no secret text, also when '
+        'it was saved so', () {
+      final c = local('https://api.example.com');
+      expect(c.maxLabel, DataLabel.public);
+      final moved = local('http://127.0.0.1:1')
+          .copyWith(baseUrl: 'https://api.example.com');
+      expect(moved.maxLabel, DataLabel.public);
+      final (saved, problems) = Connection.fromJson({
+        ...c.toJson(),
+        'max_label': 'secret',
+      });
+      expect(problems, isEmpty);
+      expect(saved!.maxLabel, DataLabel.public);
+      // The owner can still raise it, or add it as a service.
+      expect(
+        c.copyWith(maxLabel: DataLabel.private).maxLabel,
+        DataLabel.private,
+      );
+      expect(
+        c.copyWith(hosted: true, maxLabel: DataLabel.secret).maxLabel,
+        DataLabel.secret,
+      );
+    });
+  });
+
   group('ConnectionLibrary', () {
+    test('what could not be read back is refused, and the old one stays', () {
+      final lib = ConnectionLibrary()
+        ..add(local('http://127.0.0.1:1'), localAnyHost: false);
+      final now = lib.all.single;
+      final held = lib
+          .change(now.copyWith(model: fakeKey), localAnyHost: false)
+          .single;
+      expect(held.code, 'key_in_file');
+      expect(held.message, startsWith('Not saved: "model"'));
+      expect(held.message, isNot(contains(fakeKey)));
+      final long = lib.change(
+        now.copyWith(modelSettings: {'thinking': 'x' * 65}),
+        localAnyHost: false,
+      );
+      expect(long.single.code, 'bad_connection');
+      expect(lib.all.single, now);
+      expect(
+        lib
+            .add(now.copyWith(id: 'b', name: fakeKey), localAnyHost: false)
+            .single
+            .code,
+        'key_in_file',
+      );
+    });
+
     test('add, change, remove, with listeners told', () {
       final lib = ConnectionLibrary();
       var told = 0;

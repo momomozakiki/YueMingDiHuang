@@ -1,7 +1,9 @@
 import 'dart:io' show InternetAddress;
 
+import 'address.dart';
 import 'graph.dart';
 import 'key.dart' show KeyUser, originOf;
+import 'key_shape.dart';
 import 'node_type.dart';
 import 'price.dart';
 import 'problem.dart';
@@ -68,20 +70,31 @@ final _keyField = RegExp(
 );
 
 /// True when [json], read from a file, has a field or a value that looks like
-/// a key. The name of an environment variable (`credential_ref`) is none.
+/// a key. The name of an environment variable (`credential_ref`) is none, and
+/// nor are the models in `own_prices`: a model may be called `Keye-VL-8B`, so
+/// their names are only checked for the shape of a key.
 bool fileHoldsKey(Map<String, Object?> json) {
-  bool inside(Object? value) => switch (value) {
-    String s => Connection.keyShape.hasMatch(s),
+  bool inside(Object? value, {bool namesAreFields = true}) => switch (value) {
+    String s => valueHoldsKey(s),
     Map<String, Object?> m => m.entries.any(
-      (e) => _keyField.hasMatch(e.key) || inside(e.value),
+      (e) =>
+          (namesAreFields ? _keyField.hasMatch(e.key) : holdsKey(e.key)) ||
+          inside(e.value),
     ),
     List<Object?> l => l.any(inside),
     _ => false,
   };
   return json.entries.any(
-    (e) =>
-        (e.key != 'credential_ref' && _keyField.hasMatch(e.key)) ||
-        inside(e.value),
+    (e) => switch (e) {
+      MapEntry(key: 'credential_ref', :final value) => inside(value),
+      MapEntry(key: 'own_prices', value: final Map<String, Object?> prices) =>
+        prices.entries.any(
+          (p) => p.key == 'models'
+              ? inside(p.value, namesAreFields: false)
+              : inside({p.key: p.value}),
+        ),
+      _ => inside({e.key: e.value}),
+    },
   );
 }
 
@@ -108,7 +121,7 @@ class Connection implements KeyUser {
     this.keyStored = false,
     this.modelSettings = const {},
     this.ownPrices,
-  }) : maxLabel = maxLabel ?? (hosted ? DataLabel.public : DataLabel.secret);
+  }) : maxLabel = _labelFor(hosted, baseUrl, maxLabel);
 
   /// Lower case letters, digits, `_` and `-`, starting with a letter.
   @override
@@ -117,8 +130,30 @@ class Connection implements KeyUser {
   final String name;
   final String engine;
 
-  /// True for a service on the internet, false for an engine on this machine.
+  /// True when it was added as a service on the internet, false for an engine
+  /// of one's own. Such an engine can still be given a public address, so
+  /// anything about cost or privacy asks [onInternet] instead.
   final bool hosted;
+
+  /// True when calls go to a service on the internet, whatever it was added
+  /// as: they may cost money, and the text leaves the person's own network.
+  /// The one place that decides this.
+  bool get onInternet => _isOnInternet(hosted, baseUrl);
+
+  static bool _isOnInternet(bool hosted, String baseUrl) =>
+      hosted || isPublicHost(Uri.tryParse(baseUrl.trim())?.host ?? '');
+
+  /// "Secret" on a local engine only means that nothing leaves the PC. It was
+  /// never a yes to a public address, so there it falls back to what a service
+  /// gets, also for a connection saved before. Only one added as a service can
+  /// be given secret text.
+  static DataLabel _labelFor(bool hosted, String baseUrl, DataLabel? label) =>
+      !hosted &&
+          (label ?? DataLabel.secret) == DataLabel.secret &&
+          _isOnInternet(hosted, baseUrl)
+      ? DataLabel.public
+      : label ?? (hosted ? DataLabel.public : DataLabel.secret);
+
   final String baseUrl;
   final String model;
   @override
@@ -188,15 +223,6 @@ class Connection implements KeyUser {
     'model_settings',
     'own_prices',
   };
-
-  /// Values shaped like a key (the same shapes the repository's secret scan
-  /// looks for), or a value carrying an Authorization header.
-  static final keyShape = RegExp(
-    r'sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|'
-    r'github_pat_[A-Za-z0-9_]{20,}|tvly-[A-Za-z0-9-]{16,}|AKIA[0-9A-Z]{16}|'
-    r'AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{10,}|^\s*bearer\s+\S',
-    caseSensitive: false,
-  );
 
   Connection copyWith({
     String? id,

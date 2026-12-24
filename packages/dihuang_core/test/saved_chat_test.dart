@@ -206,6 +206,7 @@ void main() {
       'AKIA${'A1' * 8}',
       'Bearer ${'ab1' * 10}',
       ['-----BEGIN RSA PRIVATE', 'KEY-----'].join(' '),
+      ['tvly', 'dev', 'a1B2' * 5].join('-'),
     ]) {
       expect(holdsKey('Here: $key.'), isTrue, reason: key);
       expect(withoutKeys('Here: $key'), 'Here: •••', reason: key);
@@ -215,6 +216,10 @@ void main() {
       'Bearer authentication is described in the standard document.',
       'class="sk-chasing-dot-before"',
       'a task-list-with-many-words-in-2026',
+      'task-management-app-v2',
+      'flask-sqlalchemy-extension',
+      r'C:\dev\task-management-app-v2',
+      'https://example.com/disk-usage-report-2026-12',
       'How many tokens is a key?',
     ]) {
       expect(holdsKey(fine), isFalse, reason: fine);
