@@ -32,8 +32,8 @@ String claudeCodeCommand(int port, String token) =>
     'claude mcp add --transport http dihuang http://127.0.0.1:$port/mcp '
     '--header "Authorization: Bearer $token"';
 
-/// The studio's MCP server: the canvas tools for agents outside the app,
-/// such as Claude Code. It listens on this PC only (127.0.0.1) and every
+/// The studio's MCP server: the canvas and chat tools for agents outside the
+/// app, such as Claude Code. It listens on this PC only (127.0.0.1) and every
 /// request needs the token. Edits land in the open graph as the agent's own
 /// undo steps, so they show on the canvas at once and the owner can undo
 /// them.
@@ -48,7 +48,7 @@ class StudioMcpServer {
   }) : _clock = clock ?? DateTime.now,
        eventStore = eventStore ?? BoundedEventStore();
 
-  final CanvasTools tools;
+  final AgentTools tools;
 
   /// The MCP settings now; read on every call, so a change applies at once.
   final McpLimits Function() limits;
@@ -163,7 +163,8 @@ class StudioMcpServer {
         instructions:
             'Tools for the YueMingDiHuang canvas open in the studio. Call '
             'list_node_types and get_graph first. Every edit is one undo '
-            'step the owner can see and undo. run_graph asks the owner first.',
+            'step the owner can see and undo. run_graph asks the owner first. '
+            'list_chats and rename_chat are for the owner\'s chats.',
       ),
     );
     // Newer clients name themselves on every request, older ones once when

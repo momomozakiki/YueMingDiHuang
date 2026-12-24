@@ -110,7 +110,9 @@ const settingsSections = [
     Icons.chat_outlined,
     group: 'Workspace',
     prefixes: ['chat'],
-    about: 'The chat screen, and how much of a long chat is sent.',
+    about:
+        'The chat screen, how much of a long chat is sent, and what agents '
+        'may do.',
   ),
   SettingsSection(
     'connections',
@@ -139,12 +141,24 @@ const settingsSections = [
     about: 'What a Builder node may plan and change.',
   ),
   SettingsSection(
+    'tools',
+    'Tools',
+    Icons.handyman_outlined,
+    group: 'Agents',
+    prefixes: ['tools'],
+    about:
+        'How much an agent may do with the tools of an MCP server box. Your '
+        'servers are on the Connections page.',
+  ),
+  SettingsSection(
     'mcp',
     'Agent access (MCP)',
     Icons.hub_outlined,
     group: 'Agents',
     prefixes: ['mcp'],
-    about: 'The server that lets agents on this PC use the canvas.',
+    about:
+        'The server that lets agents on this PC use the canvas, and your '
+        'chats if you switch that on under Chat.',
   ),
   approvalsSection,
   logSection,

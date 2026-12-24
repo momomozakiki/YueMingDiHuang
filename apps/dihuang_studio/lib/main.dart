@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform;
+import 'dart:io' show Directory, Platform;
 import 'dart:ui' show AppExitResponse, AppExitType;
 
 import 'package:dihuang_core/dihuang_core.dart';
@@ -15,7 +15,13 @@ import 'connections_page.dart';
 import 'demo.dart';
 import 'key_store.dart';
 import 'mcp_server.dart';
+import 'own_files.dart';
 import 'presets.dart';
+import 'program_shelf.dart';
+import 'server_client.dart';
+import 'server_pane.dart';
+import 'tool_ask_dialog.dart';
+import 'web_tools.dart';
 import 'settings_page.dart';
 import 'starter.dart';
 import 'studio_menu.dart';
@@ -36,6 +42,9 @@ class DihuangStudio extends StatefulWidget {
     this.picker = const SystemFilePicker(),
     this.vault,
     this.tester,
+    this.serverTester,
+    this.serverOpener,
+    this.shelf,
     this.chat,
     this.readEnvironment,
     this.mcpPort,
@@ -54,6 +63,16 @@ class DihuangStudio extends StatefulWidget {
 
   /// Tests a connection (Test on the Connections page); null tests for real.
   final ConnectionTester? tester;
+
+  /// Asks an MCP server for its tools; null asks for real.
+  final ServerTester? serverTester;
+
+  /// Opens a line to an MCP server for a run; null opens a real one.
+  final OpenServer? serverOpener;
+
+  /// The programs that serve tools on this PC; null keeps them next to the
+  /// app's own files.
+  final ProgramShelf? shelf;
 
   /// Makes a run's chat calls; null makes them for real. Tests put in a fake.
   final ChatCall? chat;
@@ -85,11 +104,17 @@ class DihuangStudioState extends State<DihuangStudio> {
   final types = _studioTypes();
   final connections = ConnectionLibrary();
 
+  /// The MCP servers whose tools agents may be given.
+  final servers = ServerLibrary();
+
   /// The keys pasted on the Connections page.
   late final keys = KeyStore(widget.vault ?? MemoryKeyVault());
 
   /// The bundled connection presets, offered by Add on the Connections page.
   List<Connection> presets = const [];
+
+  /// What the app knows of each kind of MCP server.
+  Map<String, ServerPreset> serverPresets = const {};
 
   /// What the app knows of each kind of server.
   Map<String, EngineProfile> profiles = const {};
@@ -103,6 +128,27 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   /// The last test of each connection while the app is open.
   final reports = <String, ConnectionReport>{};
+  final serverReports = <String, ServerReport>{};
+
+  /// What paid calls cost, kept under a limit for each service. Every one
+  /// goes through here: a chat's, a run's and a builder's.
+  late final spend = SpendGuard(
+    file: storage.usage,
+    profileOf: (c) async {
+      await _profilesReady;
+      return profiles[c.engine];
+    },
+    clock: widget.clock,
+  );
+
+  /// How runs reach the MCP servers, and ask before using a tool.
+  late final serverAccess = ServerAccess(
+    library: servers,
+    open: _openServer,
+    ask: _askTool,
+    problem: _serverProblem,
+    clock: widget.clock,
+  );
 
   /// The canvas as a whole: the graph open now, runs, builds, subgraphs
   /// and the Dashboard. The studio adds files, pages and MCP around it.
@@ -112,9 +158,11 @@ class DihuangStudioState extends State<DihuangStudio> {
       connections: connections,
       approve: _approve,
       askAgentRun: _askAgentRun,
-      chat: widget.chat ?? _chat,
+      askAgentOutput: _askAgentOutput,
+      chat: spend.guard(widget.chat ?? _chat, () => const UsagePlace.canvas()),
       readEnvironment: widget.readEnvironment,
       keyCheck: keys.problem,
+      servers: serverAccess,
     ),
     types: types,
     graph: GraphEditor(
@@ -160,6 +208,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     readEnvironment: widget.readEnvironment,
     keyProblem: _keyProblem,
     contextOf: (c) => reports[c.id]?.models.facts[c.model]?.context,
+    spend: spend,
     wait: widget.retryWait,
   );
   final _chatScreen = GlobalKey<ChatScreenState>();
@@ -207,79 +256,67 @@ class DihuangStudioState extends State<DihuangStudio> {
     _edits = workspace.changes.listen((_) => _scheduleAutosave());
     settings.addListener(_settingsChanged);
     connections.addListener(_connectionsChanged);
+    servers.addListener(_serversChanged);
     _life = AppLifecycleListener(onExitRequested: _exitRequested);
     _start();
   }
 
   Future<void> _start() async {
-    final saved = await storage.readConnections();
-    if (saved != null) {
-      try {
-        _loadingConnections = true;
-        _connectionProblems = connections.loadJson(jsonDecode(saved));
-        // A file with a key in it isn't copied: that would keep the key.
-        if (!_connectionProblems.any((p) => p.code == 'key_in_file')) {
-          _connectionsBefore = saved;
-        }
-      } on FormatException {
-        _connectionProblems = const [
-          GraphProblem('bad_format', 'The connections file is not JSON.'),
-        ];
-      } finally {
-        _loadingConnections = false;
-      }
-      await keys.load(connections.all);
-      // The starter graph was made before the connections were read: pick
-      // the first one in it, if it is still untouched.
-      final first = connections.all.firstOrNull;
-      if (first != null && _untouchedStarter) {
-        _use(GraphDocument(_starter(first.id)));
-      }
-    }
-    final text = await storage.readSettings();
-    if (text != null) {
-      try {
-        settings.loadState((jsonDecode(text) as Map).cast());
-      } on Object {
-        // A broken settings file: keep the defaults; it is rewritten on
-        // the next change.
-      }
-    }
+    await _loadConnections();
+    await _loadServers();
+    await keys.load([...connections.all, ...servers.all]);
+    await _loadSettings();
     await chats.load();
+    await spend.load();
     if (mounted && settings.value('chat.open_first') == true) showChat();
-    mcpToken = await storage.readMcpToken() ?? '';
+    await _loadToken();
     _settingsLoaded = true;
     await syncMcp();
-    final r = readRecovery(await storage.readRecovery(), types);
-    if (mounted && r != null) setState(() => recovery = r);
-    if (mounted && _connectionProblems.isNotEmpty) {
-      unawaited(
-        _tell('Some of your connections could not be read', [
-          for (final p in _connectionProblems) p.message,
-        ]),
-      );
-    }
-    if (mounted && chats.problems.isNotEmpty) {
-      unawaited(
-        _tell('Some of your chats could not be opened', [
+    await _loadRecovery();
+    for (final (title, lines) in [
+      (
+        'Some of your connections could not be read',
+        [for (final p in _connectionProblems) p.message],
+      ),
+      (
+        'Some of your MCP servers could not be read',
+        [for (final p in _serverProblems) p.message],
+      ),
+      ('Some of your settings could not be read', _settingProblems),
+      ('Some of the app\'s own files could not be read', _otherProblems),
+      (
+        'Some of your chats could not be opened',
+        [
           ...chats.problems,
-          'These files are left where they are. Your other chats are fine.',
-        ]),
-      );
+          if (chats.problems.isNotEmpty)
+            'These files are left where they are. Your other chats are fine.',
+        ],
+      ),
+    ]) {
+      if (mounted && lines.isNotEmpty) unawaited(_tell(title, lines));
     }
     // Last, as reading app assets takes a moment.
     final (bundled, _) = await loadConnectionPresets(rootBundle);
     presets = bundled;
+    serverPresets = await loadServerPresets(rootBundle);
+    if (!mounted) return;
+    serverAccess.starts = {
+      for (final MapEntry(:key, :value) in serverPresets.entries)
+        if (value.startTools.isNotEmpty) key: value.startTools,
+    };
+    workspace.showServers();
     await _profilesReady;
   }
 
   @override
   void dispose() {
+    unawaited(ServerSession.closePrograms());
     _life.dispose();
     _edits?.cancel();
     _autosave?.cancel();
     settings.removeListener(_settingsChanged);
     connections.removeListener(_connectionsChanged);
+    servers.removeListener(_serversChanged);
     unawaited(mcp.stop());
     workspace.removeListener(_workspaceChanged);
     workspace.dispose();
@@ -294,12 +331,120 @@ class DihuangStudioState extends State<DihuangStudio> {
   }
 
   void _settingsChanged() {
-    storage.writeSettings(
-      const JsonEncoder.withIndent('  ').convert(settings.stateToJson()),
-    );
+    files.save(OwnFile.settings);
     if (settings.value('files.autosave') != true) _autosave?.cancel();
     if (mounted) setState(() {});
     unawaited(syncMcp());
+  }
+
+  // ---- the studio's own files ----------------------------------------------
+
+  late final files = OwnFiles(storage, write: _writeOwn, failed: _notSaved);
+
+  Future<void> _writeOwn(OwnFile file) {
+    String text(Object? json) =>
+        const JsonEncoder.withIndent('  ').convert(json);
+    return switch (file) {
+      OwnFile.settings => storage.writeSettings(text(settings.stateToJson())),
+      OwnFile.connections => storage.writeConnections(
+        text(connections.toJson()),
+      ),
+      OwnFile.servers => storage.writeServers(text(servers.toJson())),
+      OwnFile.recovery => storage.writeRecovery(
+        recoveryText(doc, DateTime.now()),
+      ),
+    };
+  }
+
+  static String _whyNotSaved(Object error) => error is NotKeptException
+      ? error.message
+      : 'The file couldn\'t be written. Check that the disk isn\'t full and '
+            'that no other program has the file open.';
+
+  void _notSaved(OwnFile file, Object error) {
+    if (!mounted) return;
+    unawaited(
+      _tell('${file.fileName} couldn\'t be saved', [
+        _whyNotSaved(error),
+        'Your changes are still here while the app is open. The next change '
+            'tries again.',
+      ]),
+    );
+  }
+
+  /// What to say of a file that can't be read at all.
+  static String _unreadable(OwnFile file) =>
+      '${file.fileName} can\'t be read: it is damaged, or another program has '
+      'it open. Before the app writes over it, it keeps a copy next to it.';
+
+  /// What to do with a list file that is JSON, or not.
+  List<GraphProblem> _loadList(SavedList<Object> list, String text) {
+    // What was added before the file was read stays, after what is in it.
+    final early = list.all;
+    final Object? json;
+    try {
+      json = jsonDecode(text);
+    } on FormatException {
+      return [
+        GraphProblem('bad_format', 'The ${list.listName} file is not JSON.'),
+      ];
+    }
+    final problems = list.loadJson(json);
+    for (final item in early) {
+      if (list.byId(list.idOf(item)) == null) {
+        list.add(item, localAnyHost: true); // It was checked when added.
+      }
+    }
+    return problems;
+  }
+
+  List<String> _settingProblems = const [];
+
+  /// Of the files that have no page of their own.
+  final _otherProblems = <String>[];
+
+  Future<void> _loadSettings() async {
+    final read = await files.load(OwnFile.settings, storage.readSettings, (
+      text,
+    ) {
+      // A setting changed before the file was read keeps its new value.
+      final early = settings.toJson();
+      try {
+        _settingProblems = settings.loadState((jsonDecode(text) as Map).cast());
+      } on Object {
+        _settingProblems = const ['The settings file is damaged.'];
+      }
+      if (early.isNotEmpty) settings.loadJson(early);
+      return _settingProblems.isEmpty;
+    });
+    if (!read) _settingProblems = [_unreadable(OwnFile.settings)];
+  }
+
+  Future<void> _loadRecovery() async {
+    final read = await files.load(OwnFile.recovery, storage.readRecovery, (
+      text,
+    ) {
+      final r = readRecovery(text, types);
+      if (mounted && r != null) setState(() => recovery = r);
+      if (r == null) {
+        _otherProblems.add(
+          'recovery.json, the copy of unsaved work, is damaged. Before the app '
+          'writes over it, it keeps a copy next to it.',
+        );
+      }
+      return r != null;
+    });
+    if (!read) _otherProblems.add(_unreadable(OwnFile.recovery));
+  }
+
+  /// Deletes the recovery copy, but not one that nobody has seen yet.
+  Future<void> _deleteRecovery() async {
+    if (!files.isReady(OwnFile.recovery)) return;
+    try {
+      await storage.deleteRecovery();
+    } on Exception {
+      // It is offered again at the next start, which loses nothing.
+    }
   }
 
   // ---- MCP ------------------------------------------------------------------
@@ -310,7 +455,7 @@ class DihuangStudioState extends State<DihuangStudio> {
   Future<void> _mcpSync = Future.value();
 
   late final mcp = StudioMcpServer(
-    tools: workspace.tools(),
+    tools: ToolGroup([workspace.tools(), desk.tools]),
     limits: () => McpLimits.of(settings),
     token: () => mcpToken,
     onChange: () {
@@ -337,14 +482,43 @@ class DihuangStudioState extends State<DihuangStudio> {
     if (mounted) setState(() {});
   });
 
-  Future<void> _newToken() async {
+  /// The token file is there but can't be read: only the owner's New token
+  /// writes over it, as agents may still hold the token in it.
+  bool _tokenUnread = false;
+
+  Future<void> _loadToken() async {
+    try {
+      mcpToken = await storage.readMcpToken() ?? '';
+    } on Object {
+      _tokenUnread = true;
+      _otherProblems.add(
+        'mcp_token.txt, the token agents need, can\'t be read, so agents that '
+        'were set up before can\'t connect now. Open the app again, or make a '
+        'new token under MCP in Settings.',
+      );
+    }
+  }
+
+  Future<void> _newToken({bool asked = false}) async {
     mcpToken = newMcpToken();
-    await storage.writeMcpToken(mcpToken);
+    if (_tokenUnread && !asked) return;
+    try {
+      await storage.writeMcpToken(mcpToken);
+      _tokenUnread = false;
+    } on Exception {
+      if (!mounted) return;
+      unawaited(
+        _tell('The new token couldn\'t be saved', const [
+          'It works until the app closes. Agents set up with it can\'t connect '
+              'after that.',
+        ]),
+      );
+    }
   }
 
   /// A new token: agents set up with the old one can no longer connect.
   Future<void> newMcpTokenNow() async {
-    await _newToken();
+    await _newToken(asked: true);
     if (mounted) setState(() {});
   }
 
@@ -382,13 +556,45 @@ class DihuangStudioState extends State<DihuangStudio> {
     return yes == true;
   }
 
+  /// An outside agent would get private text of the run it asked for: only
+  /// the owner's yes here sends it.
+  Future<bool> _askAgentOutput(Author author, List<String> nodeIds) async {
+    if (!mounted) return false;
+    final name = author.name.isEmpty ? 'an agent' : author.name;
+    final yes = await showDialog<bool>(
+      context: _dialogs,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        key: const ValueKey('mcp-output-dialog'),
+        title: Text('Give private text to $name?'),
+        content: SizedBox(
+          width: 440,
+          child: Text(
+            'The run is over. The text in Output ${nodeIds.join(', ')} is '
+            'private. If you say yes, it goes to $name and to the AI model it '
+            'uses, which may be on the internet.',
+          ),
+        ),
+        actions: [
+          // Enter must not send by itself, so No has the focus.
+          TextButton(
+            key: const ValueKey('mcp-output-no'),
+            autofocus: true,
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text("Don't send"),
+          ),
+          FilledButton(
+            key: const ValueKey('mcp-output-yes'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Send once'),
+          ),
+        ],
+      ),
+    );
+    return yes == true;
+  }
+
   // ---- connections ------------------------------------------------------
-
-  bool _loadingConnections = false;
-
-  /// The connections file as it was at start, copied once before this
-  /// version first changes it, so an older version can still use it.
-  String? _connectionsBefore;
 
   /// A run's chat call: the kept key is read now, for exactly the address
   /// the call goes to. Runs started by an outside agent come here too.
@@ -424,7 +630,7 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   /// Why the key of [c] can't be used now, or null when it can or when it
   /// has none.
-  String? _keyProblem(Connection c) {
+  String? _keyProblem(KeyUser c) {
     final ref = c.credentialRef;
     if (ref != null) {
       final read =
@@ -434,37 +640,201 @@ class DihuangStudioState extends State<DihuangStudio> {
     return c.keyStored ? keys.problem(c) : null;
   }
 
-  /// What uses connection [id]: the graph open now, with how many of its
-  /// Connection nodes pick it, inside Subgraphs too.
-  List<String> _usedBy(String id) {
+  /// The graph open now, with how many of its nodes of [types] have [id] picked
+  /// as their [key], inside Subgraphs too.
+  List<String> _onCanvas(Set<String> types, String key, String id) {
     int count(Graph g) => [
       for (final n in g.nodes.values)
-        if (n.typeId == connectionNodeTypeId && n.settings['connection'] == id)
+        if (types.contains(n.typeId) && n.settings[key] == id)
           1
         else if (n.typeId == subgraphNodeTypeId)
-          count(innerGraph(n, types)),
+          count(innerGraph(n, this.types)),
     ].fold(0, (a, b) => a + b);
     final n = count(doc.editor.graph);
     return [
       if (n > 0) '${doc.name} on the canvas ($n node${n == 1 ? '' : 's'})',
+    ];
+  }
+
+  List<String> _serverUsedBy(String id) =>
+      _onCanvas(const {mcpBoxNodeTypeId, mcpToolNodeTypeId}, 'server', id);
+
+  /// What uses connection [id].
+  List<String> _usedBy(String id) {
+    return [
+      ..._onCanvas(const {connectionNodeTypeId}, 'connection', id),
       for (final c in chats.all)
         if (c.connection == id && !c.isEmpty) 'Chat: ${c.name}',
     ];
+  }
+
+  /// Saves the paid calls of [service] where the owner says, for a
+  /// spreadsheet. Gives back what to say, or null when they changed their mind.
+  Future<String?> _exportUsage(String service) async {
+    final t = widget.clock?.call() ?? DateTime.now();
+    String two(int n) => '$n'.padLeft(2, '0');
+    final path = await widget.picker.pickTable(
+      'usage-${t.year}-${two(t.month)}-${two(t.day)}.csv',
+    );
+    if (path == null) return null;
+    final text = usageCsv(
+      spend.callsOf(service),
+      chatName: (id) => chats.byId(id)?.name,
+    );
+    try {
+      // The mark at the start tells a spreadsheet that it is UTF-8.
+      await storage.writeFile(path, '\uFEFF$text');
+      return 'Saved.';
+    } on Exception {
+      return 'The file couldn\'t be saved there. Try another folder.';
+    }
   }
 
   /// Problems found when the connections file was read at start.
   List<GraphProblem> _connectionProblems = const [];
   List<GraphProblem> get connectionProblems => _connectionProblems;
 
-  void _connectionsChanged() {
-    if (_loadingConnections) return;
-    final before = _connectionsBefore;
-    if (before != null) {
-      _connectionsBefore = null;
-      unawaited(storage.keepOldConnections(before));
+  Future<void> _loadConnections() async {
+    final read = await files.load(
+      OwnFile.connections,
+      storage.readConnections,
+      (text) {
+        _connectionProblems = _loadList(connections, text);
+        if (_connectionProblems.isEmpty) {
+          // Copied once before this version first changes it, so an older
+          // version can still use it.
+          storage.keepBeforeWrite(OwnFile.connections, firstOnly: true);
+        }
+        return _connectionProblems.isEmpty;
+      },
+    );
+    if (!read) {
+      _connectionProblems = [
+        GraphProblem('unreadable', _unreadable(OwnFile.connections)),
+      ];
     }
-    storage.writeConnections(
-      const JsonEncoder.withIndent('  ').convert(connections.toJson()),
+    // The starter graph was made before the connections were read: pick
+    // the first one in it, if it is still untouched.
+    final first = connections.all.firstOrNull;
+    if (mounted && first != null && _untouchedStarter) {
+      _use(GraphDocument(_starter(first.id)));
+    }
+  }
+
+  void _connectionsChanged() => files.save(OwnFile.connections);
+
+  // ---- MCP servers --------------------------------------------------------
+
+  List<GraphProblem> _serverProblems = const [];
+  Future<void> _loadServers() async {
+    final read = await files.load(OwnFile.servers, storage.readServers, (text) {
+      _serverProblems = _loadList(servers, text);
+      return _serverProblems.isEmpty;
+    });
+    if (!read) {
+      _serverProblems = [
+        GraphProblem('unreadable', _unreadable(OwnFile.servers)),
+      ];
+    }
+  }
+
+  void _serversChanged() => files.save(OwnFile.servers);
+
+  late final ProgramShelf? shelf =
+      widget.shelf ??
+      switch (storage) {
+        final DiskStorage disk => ProgramShelf(
+          Directory('${disk.folder.path}${Platform.pathSeparator}programs'),
+        ),
+        _ => null,
+      };
+
+  /// Why [s] can't be used now, or null.
+  String? _serverProblem(ToolServer s) => s.isBuiltIn
+      ? s.builtIn == 'web'
+            ? null
+            : 'This app doesn\'t know the tools of ${s.name}.'
+      : s.isProgram
+      ? shelf == null
+            ? 'This app can\'t run ${s.name} here.'
+            : shelf!.problem(s, serverPresets[s.kind]?.program)
+      : _keyProblem(s);
+
+  Future<ProgramStart?> _programFor(ToolServer s) async => s.isProgram
+      ? await shelf?.startOf(s, serverPresets[s.kind]?.program)
+      : null;
+
+  Map<String, String> _headersFor(ToolServer s) =>
+      serverPresets[s.kind]?.headersFor(s) ?? const {};
+
+  /// Opens a line to [s] for a run. The tools it lists now are kept, so a box
+  /// shows which of its ticks no longer hold.
+  Future<ToolSession> _openServer(ToolServer s) async {
+    final open = widget.serverOpener;
+    final session = open != null
+        ? await open(s)
+        : s.isBuiltIn
+        ? WebSession(s)
+        : await ServerSession.open(
+            s,
+            limits: ConnectionLimits.of(settings),
+            readEnvironment: widget.readEnvironment,
+            storedKey: keys.keyFor,
+            headers: _headersFor(s),
+            program: await _programFor(s),
+          );
+    final now = [for (final t in session.offered) t.known];
+    final saved = servers.byId(s.id);
+    String look(List<KnownTool> l) =>
+        [for (final t in l) '${t.name} ${t.digest}'].join('\n');
+    if (mounted && saved != null && look(saved.tools) != look(now)) {
+      servers.change(
+        saved.copyWith(tools: now),
+        localAnyHost: settings.value('connections.local_any_host') == true,
+      );
+    }
+    return session;
+  }
+
+  /// Asks before a tool that may change something, or that private text could
+  /// go to. Shows exactly what would be sent.
+  Future<bool> _askTool(ToolAsk ask, StopSignal? stop) async {
+    if (!mounted || (stop?.stopped ?? false)) return false;
+    final yes = await showDialog<bool>(
+      context: _dialogs,
+      barrierDismissible: false,
+      builder: (_) => ToolAskDialog(ask: ask, stop: stop, onStop: stopRun),
+    );
+    return yes ?? false;
+  }
+
+  @visibleForTesting
+  Future<ServerReport> testServerNow(
+    ToolServer s,
+    ConnectionLimits limits,
+  ) async {
+    if (s.isBuiltIn) {
+      final web = WebSession(s);
+      try {
+        await web.check(Duration(seconds: limits.seconds));
+      } on ServerProblem catch (e) {
+        return ServerReport.failed(e.code, e.message);
+      }
+      return ServerReport.ok(tools: [for (final t in web.offered) t.known]);
+    }
+    final ProgramStart? program;
+    try {
+      program = await _programFor(s);
+    } on ServerProblem catch (e) {
+      return ServerReport.failed(e.code, e.message);
+    }
+    return testServer(
+      s,
+      limits: limits,
+      readEnvironment: widget.readEnvironment,
+      storedKey: keys.keyFor,
+      headers: _headersFor(s),
+      program: program,
     );
   }
 
@@ -481,6 +851,19 @@ class DihuangStudioState extends State<DihuangStudio> {
           tester: widget.tester ?? _test,
           keyProblem: _keyProblem,
           usedBy: _usedBy,
+          spend: spend,
+          chatName: (id) => chats.byId(id)?.name,
+          onExport: _exportUsage,
+          clock: widget.clock ?? DateTime.now,
+          servers: ServerDesk(
+            library: servers,
+            presets: serverPresets,
+            reports: serverReports,
+            tester: widget.serverTester ?? testServerNow,
+            usedBy: _serverUsedBy,
+            shelf: shelf,
+            pickFolder: widget.picker.pickFolder,
+          ),
         ),
       ),
     );
@@ -495,15 +878,13 @@ class DihuangStudioState extends State<DihuangStudio> {
     if (settings.value('files.autosave') != true || !doc.dirty) return;
     final seconds = (settings.value('files.autosave_seconds') as num).toInt();
     _autosave = Timer(Duration(seconds: seconds), () {
-      if (doc.dirty) {
-        storage.writeRecovery(recoveryText(doc, DateTime.now()));
-      }
+      if (doc.dirty) files.save(OwnFile.recovery);
     });
   }
 
   Future<void> _clearRecovery() async {
     _autosave?.cancel();
-    await storage.deleteRecovery();
+    await _deleteRecovery();
   }
 
   void bringBack() {
@@ -516,7 +897,7 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   Future<void> discardRecovery() async {
     setState(() => recovery = null);
-    await storage.deleteRecovery();
+    await _deleteRecovery();
   }
 
   // ---- files --------------------------------------------------------------
@@ -658,12 +1039,71 @@ class DihuangStudioState extends State<DihuangStudio> {
     ),
   );
 
+  /// Waits for the chats and the app's own files to be saved and, when some
+  /// can't be, asks what to do. False means that the app stays open.
+  Future<bool> _allOnDisk() async {
+    while (true) {
+      await Future.wait([desk.finish(), files.flush()])
+          .timeout(const Duration(seconds: 5), onTimeout: () => const []);
+      final names = chats.unsaved, own = files.unsaved;
+      if (names.isEmpty && own.isEmpty || !mounted) return true;
+      final lines = [
+        if (names.isNotEmpty)
+          'The last messages of these chats are lost: ${names.join(', ')}.',
+        for (final MapEntry(key: file, value: error) in own.entries) ...[
+          'Your last changes to ${switch (file) {
+            OwnFile.settings => 'the settings',
+            OwnFile.connections => 'your connections',
+            OwnFile.servers => 'your MCP servers',
+            OwnFile.recovery => 'the copy of unsaved work',
+          }} are lost.',
+          if (error != null) _whyNotSaved(error),
+        ],
+        if (names.isNotEmpty) 'Check that the disk isn\'t full.',
+      ];
+      final answer = await showDialog<String>(
+        context: _dialogs,
+        builder: (context) => AlertDialog(
+          key: const ValueKey('chats-unsaved'),
+          title: const Text('Some things couldn\'t be saved'),
+          content: SingleChildScrollView(
+            child: Text(['If you close the app now:', ...lines].join('\n\n')),
+          ),
+          actions: [
+            TextButton(
+              key: const ValueKey('chats-stay'),
+              onPressed: () => Navigator.pop(context, 'stay'),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              key: const ValueKey('chats-drop'),
+              onPressed: () => Navigator.pop(context, 'drop'),
+              child: const Text('Close anyway'),
+            ),
+            FilledButton(
+              key: const ValueKey('chats-again'),
+              onPressed: () => Navigator.pop(context, 'again'),
+              child: const Text('Try again'),
+            ),
+          ],
+        ),
+      );
+      if (answer == 'drop') return true;
+      if (answer != 'again') return false;
+    }
+  }
+
   Future<AppExitResponse> _exitRequested() async {
     if (!await _keepOrDrop()) return AppExitResponse.cancel;
-    await storage.deleteRecovery();
-    // What has arrived of a reply is kept, and every chat is on disk.
+    // What has arrived of a reply is kept, and everything is on disk.
     _chatScreen.currentState?.saveBoxes();
-    await desk.finish().timeout(const Duration(seconds: 5), onTimeout: () {});
+    if (!await _allOnDisk()) return AppExitResponse.cancel;
+    // Only now is it sure that the app closes.
+    await _deleteRecovery();
+    await ServerSession.closePrograms().timeout(
+      const Duration(seconds: 5),
+      onTimeout: () => const [],
+    );
     return AppExitResponse.exit;
   }
 
@@ -731,9 +1171,23 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   // ---- questions for the owner ----------------------------------------------
 
+  String _countedLine(Connection c) {
+    final s = spend.stateOf(c, profiles[c.engine]);
+    final limit = s.limit;
+    return limit == null
+        ? ''
+        : ' ${showMoney(s.counted)} of your ${showMoney(limit)} limit is '
+              'counted so far.';
+  }
+
   /// The one question before a run that may cost money or sends text off
   /// this PC. Only a yes here lets the run go on.
   Future<bool> _approve(List<ApprovalAsk> asks, {bool chat = false}) async {
+    final blocked = {
+      for (final a in asks)
+        if (a.connection case final c?)
+          c.id: ?spend.blocked(c, profiles[c.engine]),
+    };
     final yes = await showDialog<bool>(
       context: _dialogs,
       barrierDismissible: false,
@@ -747,17 +1201,30 @@ class DihuangStudioState extends State<DihuangStudio> {
             children: [
               for (final a in asks) ...[
                 Text(
-                  '${a.connection.name} at ${a.connection.baseUrl}',
+                  '${a.who.name} at ${a.address}',
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
                 if (a.reasons.contains(AskReason.costsMoney))
                   Text(
                     '• It is a paid service, so this '
-                    '${chat ? 'message' : 'run'} may cost money.',
+                    '${chat ? 'message' : 'run'} may cost money.'
+                    '${_countedLine(a.connection!)}',
+                  ),
+                if (blocked[a.connection?.id] case final why?)
+                  Text(
+                    '• $why',
+                    key: ValueKey('approve-blocked-${a.who.id}'),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
                   ),
                 if (a.reasons.contains(AskReason.leavesPc))
                   Text(
-                    chat
+                    a.connection == null
+                        ? '• What an agent asks its tools leaves this PC and '
+                              'goes to it. Private text is asked about each '
+                              'time.'
+                        : chat
                         ? '• This chat and its instructions leave this PC '
                               'and go to it.'
                         : '• Your prompt and instructions leave this PC and '
@@ -765,9 +1232,9 @@ class DihuangStudioState extends State<DihuangStudio> {
                   ),
                 const SizedBox(height: 8),
               ],
-              const Text(
+              Text(
                 'Cancel sends nothing. You can change when this is asked '
-                'under Runs in Settings.',
+                'under ${chat ? 'Chat and Runs' : 'Runs'} in Settings.',
               ),
             ],
           ),
@@ -780,7 +1247,9 @@ class DihuangStudioState extends State<DihuangStudio> {
           ),
           FilledButton(
             key: const ValueKey('approve-run'),
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: blocked.isEmpty
+                ? () => Navigator.pop(context, true)
+                : null,
             child: Text(chat ? 'Send' : 'Run'),
           ),
         ],
@@ -1029,7 +1498,9 @@ class DihuangStudioState extends State<DihuangStudio> {
                   const SizedBox(height: 8),
                   const Text(
                     'Keep the token to yourself: anyone with it can edit '
-                    'your graph. A new token locks out the old one.',
+                    'your graph, and rename your chats if "Agent access" is '
+                    'on under Chat in Settings. A new token locks out the '
+                    'old one.',
                   ),
                 ],
               ],

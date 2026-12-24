@@ -179,6 +179,8 @@ void main() {
       await mine.stop();
       await other.stop();
     });
+    // Flutter 3.47 looks at this before the tear-downs run.
+    debugPrint = print;
   });
 
   testWidgets('a run on the canvas sends the connection\'s model settings, to '

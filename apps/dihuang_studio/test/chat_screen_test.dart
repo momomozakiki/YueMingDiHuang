@@ -4,13 +4,15 @@ import 'package:dihuang_core/dihuang_core.dart';
 import 'package:dihuang_studio/chat_screen.dart';
 import 'package:dihuang_studio/main.dart';
 import 'package:dihuang_studio/storage.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yueming_dihuang/yueming_dihuang.dart';
 
 import 'menu.dart';
-import 'run_test.dart' show FakeChat, fakeKey, localEngine, paidService;
+import 'run_test.dart'
+    show FakeChat, fakeKey, localEngine, paidLimit, paidService;
 
 /// The chat screen in the whole studio, with a pretend model.
 
@@ -140,6 +142,62 @@ void main() {
     expect(s.doc.editor.graph.nodes, hasLength(4));
   });
 
+  testWidgets('the right side shows cache, thinking, context and speed when '
+      'the server says', (tester) async {
+    final engine = localEngine.copyWith(modelSettings: {contextSizeId: 4096});
+    final s = await studio(tester, library: [engine]);
+    expect(find.text('Nothing sent yet.'), findsOneWidget);
+    await say(tester, 'One');
+    chat.finish(
+      const ChatResult.ok(
+        content: 'First.',
+        counts: ReplyCounts(
+          input: 1000,
+          cached: 0,
+          output: 200,
+          thinking: 150,
+          firstWord: Duration(milliseconds: 1240),
+          took: Duration(milliseconds: 9960),
+          speed: 22.94,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(said(tester, 'chat-tokens-cached'), '0', reason: 'it said 0');
+    expect(said(tester, 'chat-tokens-thinking'), '150');
+    // The thinking isn't sent back, so it takes no room.
+    expect(said(tester, 'chat-context'), '1,050 of 4,096');
+    expect(byKey('chat-context-bar'), findsOneWidget);
+    expect(said(tester, 'chat-first-word'), '1.2 s');
+    expect(said(tester, 'chat-took'), '10.0 s');
+    expect(said(tester, 'chat-speed'), '23 tokens a second');
+
+    await say(tester, 'Two');
+    chat.finish(
+      const ChatResult.ok(
+        content: 'Second.',
+        counts: ReplyCounts(input: 1100, cached: 900, output: 40, speed: 4.26),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(said(tester, 'chat-tokens-sent'), '2,100');
+    expect(said(tester, 'chat-tokens-cached'), '900');
+    expect(said(tester, 'chat-tokens-thinking'), '150 or more');
+    expect(said(tester, 'chat-context'), '1,140 of 4,096');
+    expect(said(tester, 'chat-speed'), '4.3 tokens a second');
+    expect(said(tester, 'chat-first-word'), 'not reported');
+
+    // A failed reply that brought nothing isn't one that wasn't counted.
+    await say(tester, 'Three');
+    chat.finish(const ChatResult.failed('not_running', 'Nobody there.'));
+    await tester.pumpAndSettle();
+    expect(said(tester, 'chat-tokens-sent'), '2,100');
+    // The figures are still there after a restart.
+    s.desk.create();
+    await studio(tester, library: [engine]);
+    expect(said(tester, 'chat-tokens-cached'), '900');
+  });
+
   testWidgets('a message is sent with Enter, streams in and is kept', (
     tester,
   ) async {
@@ -174,6 +232,11 @@ void main() {
     expect(find.text('Let me see.'), findsOneWidget);
     expect(said(tester, 'chat-tokens-sent'), '1,061');
     expect(said(tester, 'chat-tokens-written'), '188');
+    // Nobody counted these, so they aren't shown as 0.
+    expect(said(tester, 'chat-tokens-cached'), 'not reported');
+    expect(said(tester, 'chat-tokens-thinking'), 'not reported');
+    expect(said(tester, 'chat-speed'), 'not reported');
+    expect(byKey('chat-context'), findsNothing);
     // The second reply has no counts, so the sums say they may be more.
     await say(tester, 'And REVOKE?');
     expect(chat.calls.last.$2.messages, hasLength(3));
@@ -274,6 +337,7 @@ void main() {
 
   testWidgets('a paid message asks first; Cancel sends nothing and keeps '
       'the text', (tester) async {
+    disk.usageText = paidLimit();
     await studio(tester, library: [paidService]);
     expect(said(tester, 'chat-where'), 'Data leaves this PC');
     await say(tester, 'Hello');
@@ -335,6 +399,190 @@ void main() {
     expect(s.desk.current.id, id);
     expect(byKey('chat-removed'), findsNothing);
     expect(disk.chats.keys, [id]);
+  });
+
+  testWidgets('a chat is renamed on its box: double-click, pencil or F2', (
+    tester,
+  ) async {
+    final s = await studio(tester);
+    await say(tester, 'Plan the trip to Penang');
+    await hear(tester, 'Take the train.');
+    final penang = s.desk.current.id;
+    now = now.add(const Duration(minutes: 1));
+    await tapKey(tester, 'chat-new');
+    final other = s.desk.current.id;
+    await tester.pump(const Duration(seconds: 1));
+    Finder box(String id) => byKey('chat-$id');
+
+    // The first click opens it at once; the second one renames it.
+    await tapKey(tester, 'chat-$penang');
+    expect(s.desk.current.id, penang);
+    expect(byKey('chat-rename'), findsNothing);
+    await tapKey(tester, 'chat-$penang');
+    expect(
+      find.descendant(of: box(penang), matching: byKey('chat-rename')),
+      findsOneWidget,
+    );
+    final field = tester.widget<TextField>(byKey('chat-rename')).controller!;
+    expect(field.text, 'Plan the trip to Penang');
+    expect(field.selection.textInside(field.text), field.text);
+    await tester.enterText(byKey('chat-rename'), '  Penang  ');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(byKey('chat-rename'), findsNothing);
+    expect(typed(tester, 'field-chat-name'), 'Penang');
+    expect(disk.chats[penang], contains('"name": "Penang"'));
+    // It doesn't count as using the chat, so the list stays as it is.
+    expect(listed(tester), ['New chat', 'Penang']);
+
+    // Two slow clicks are not a double-click.
+    await tester.pump(const Duration(seconds: 1));
+    await tapKey(tester, 'chat-$penang');
+    await tester.pump(const Duration(seconds: 1));
+    await tapKey(tester, 'chat-$penang');
+    expect(byKey('chat-rename'), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+
+    // F2, and Esc leaves the name.
+    await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+    await tester.pump();
+    await tester.enterText(byKey('chat-rename'), 'Something else');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(byKey('chat-rename'), findsNothing);
+    expect(listed(tester), ['New chat', 'Penang']);
+
+    // The pencil, there on the open chat and under the mouse. A name with a
+    // problem says so and stays open on Enter.
+    expect(byKey('chat-pencil-$other'), findsNothing);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(box(other)));
+    await tester.pump();
+    expect(byKey('chat-pencil-$other'), findsOneWidget);
+    await mouse.removePointer();
+    await tester.pump();
+    await tapKey(tester, 'chat-pencil-$penang');
+    for (final (text, why) in [
+      ('x' * 81, 'Use at most 80 characters.'),
+      ('Use $fakeKey', 'This looks like a key.'),
+    ]) {
+      await tester.enterText(byKey('chat-rename'), text);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(find.text(why), findsOneWidget);
+    }
+    // A click elsewhere saves; an empty name goes back to the first message.
+    await tester.enterText(byKey('chat-rename'), '');
+    await tester.tap(byKey('chat-message'));
+    await tester.pumpAndSettle();
+    expect(byKey('chat-rename'), findsNothing);
+    expect(listed(tester), ['New chat', 'Plan the trip to Penang']);
+    expect(disk.chats[penang], isNot(contains(fakeKey)));
+  });
+
+  testWidgets('what is typed on a box stays while the list moves', (
+    tester,
+  ) async {
+    final s = await studio(tester);
+    await say(tester, 'First');
+    await hear(tester, 'Yes.');
+    final first = s.desk.current.id;
+    now = now.add(const Duration(minutes: 1));
+    await tapKey(tester, 'chat-new');
+    await say(tester, 'Second');
+    await hear(tester, 'Yes.');
+    final second = s.desk.current.id;
+    now = now.add(const Duration(minutes: 1));
+    await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+    await tester.pump();
+    await tester.enterText(byKey('chat-rename'), 'Two');
+    // The other chat moves above it, and an agent renames this one.
+    await s.desk.send(first, 'More');
+    s.desk.rename(second, 'Theirs', by: const Author.mcp('claude-code'));
+    await tester.pump();
+    expect(listed(tester), ['First', 'Theirs']);
+    expect(typed(tester, 'chat-rename'), 'Two');
+    // Opening another chat saves what is typed.
+    await tapKey(tester, 'chat-$first');
+    expect(s.chats.byId(second)!.name, 'Two');
+    expect(s.chats.byId(second)!.agentRename, isNull);
+    await hear(tester, 'Done.');
+  });
+
+  testWidgets('a chat an agent renamed says who did, with Undo and Keep', (
+    tester,
+  ) async {
+    const agent = Author.mcp('claude-code');
+    final s = await studio(tester);
+    final ids = <String>[];
+    for (final t in ['One', 'Two', 'Three']) {
+      await say(tester, t);
+      await hear(tester, 'Yes.');
+      ids.add(s.desk.current.id);
+      now = now.add(const Duration(minutes: 1));
+      await tapKey(tester, 'chat-new');
+    }
+    s.desk.rename(ids[0], 'Uno', by: agent);
+    await tester.pump();
+    expect(said(tester, 'chat-renamed-${ids[0]}'), 'Renamed by claude-code');
+    expect(byKey('chat-renamed-many'), findsNothing);
+    // It is still there after a restart.
+    final again = await studio(tester);
+    expect(said(tester, 'chat-renamed-${ids[0]}'), 'Renamed by claude-code');
+    expect(find.byTooltip('Undo: back to "One"'), findsOneWidget);
+    await tapKey(tester, 'chat-rename-undo-${ids[0]}');
+    expect(again.chats.byId(ids[0])!.name, 'One');
+    expect(byKey('chat-renamed-${ids[0]}'), findsNothing);
+    // Undo doesn't open the chat it is on.
+    expect(again.desk.current.id, isNot(ids[0]));
+
+    void all(String name) {
+      for (final id in ids) {
+        again.desk.rename(id, '$name $id', by: agent);
+      }
+    }
+
+    all('A');
+    await tester.pump();
+    expect(find.text('3 chats renamed'), findsOneWidget);
+    await tapKey(tester, 'chat-undo-all');
+    expect(
+      [for (final id in ids) again.chats.byId(id)!.name],
+      ['One', 'Two', 'Three'],
+    );
+    all('B');
+    await tester.pump();
+    await tapKey(tester, 'chat-rename-keep-${ids[1]}');
+    expect(find.text('2 chats renamed'), findsOneWidget);
+    await tapKey(tester, 'chat-keep-all');
+    expect(byKey('chat-renamed-many'), findsNothing);
+    expect(again.chats.byId(ids[2])!.name, 'B ${ids[2]}');
+    await tester.pumpAndSettle();
+    expect(disk.chats[ids[2]], isNot(contains('renamed')));
+  });
+
+  testWidgets('a name being typed in the heading isn\'t lost to an agent', (
+    tester,
+  ) async {
+    final s = await studio(tester);
+    await say(tester, 'One');
+    await hear(tester, 'Yes.');
+    final id = s.desk.current.id;
+    await tester.enterText(byKey('field-chat-name'), 'Mine');
+    s.desk.rename(id, 'Theirs', by: const Author.mcp('claude-code'));
+    await tester.pump();
+    expect(typed(tester, 'field-chat-name'), 'Mine');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(s.desk.current.name, 'Mine');
+    // Once saved, a later name shows, and so does an emptied one.
+    s.desk.rename(id, 'Theirs', by: const Author.mcp('claude-code'));
+    await tester.pump();
+    expect(typed(tester, 'field-chat-name'), 'Theirs');
+    await tester.enterText(byKey('field-chat-name'), '');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(typed(tester, 'field-chat-name'), 'One');
   });
 
   testWidgets('the right side: model, instructions and settings of this '

@@ -466,7 +466,7 @@ void main() {
           connections: () => [],
           run: (author) async {
             asked = author;
-            return {'outcome': 'declined'};
+            return const ToolResult.ok({'outcome': 'declined'});
           },
         );
         expect(t.specs().map((s) => s.name), contains('run_graph'));

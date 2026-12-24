@@ -41,6 +41,7 @@ const studioShortcuts = <String, List<StudioShortcut>>{
   ],
   'Chat': [
     (keys: 'Ctrl+N', action: 'New chat'),
+    (keys: 'F2', action: 'Rename the chat'),
     (keys: 'Enter', action: 'Send the message'),
     (keys: 'Shift+Enter', action: 'New line'),
   ],

@@ -40,8 +40,38 @@ class ChatLibrary extends ChangeNotifier {
   /// where they are.
   List<String> problems = const [];
 
-  /// Why the last save or delete didn't work, or null when it did.
-  String? saveProblem;
+  /// Each chat that isn't on disk as it is now: its save is under way, or
+  /// didn't work.
+  final _unsaved = <String, SavedChat>{};
+
+  /// The chats whose last save didn't work.
+  final _failed = <String>{};
+
+  /// The chats being written or deleted now, so none is tried again meanwhile.
+  final _busy = <String>{};
+
+  /// The deleted chats whose file is still there, by id.
+  final _undeleted = <String, String>{};
+
+  /// The names of the chats that aren't on disk as they are now.
+  List<String> get unsaved => [for (final c in _unsaved.values) c.name];
+
+  /// Which chats couldn't be saved or deleted, or null when there are none.
+  String? get saveProblem {
+    String list(Iterable<String> names) => names.map((n) => '"$n"').join(', ');
+    final unsaved = [for (final id in _failed) ?_unsaved[id]?.name];
+    return switch ((unsaved.length, _undeleted.length)) {
+      (0, 0) => null,
+      (0, 1) => 'The file of ${list(_undeleted.values)} couldn\'t be deleted.',
+      (0, _) => 'The files of ${list(_undeleted.values)} couldn\'t be deleted.',
+      (1, _) =>
+        '${list(unsaved)} couldn\'t be saved. It is still here while the app '
+            'is open.',
+      _ =>
+        '${list(unsaved)} couldn\'t be saved. They are still here while the '
+            'app is open.',
+    };
+  }
 
   /// The chat deleted last, until [undoRemove] or [forgetRemoved].
   SavedChat? removed;
@@ -66,6 +96,10 @@ class ChatLibrary extends ChangeNotifier {
       } on ChatFormatException catch (e) {
         _taken.add(f.id);
         wrong.add('${f.id}.json: ${e.message}');
+      } on Object {
+        // One odd file must not keep the other chats from opening.
+        _taken.add(f.id);
+        wrong.add('${f.id}.json: It can\'t be read.');
       }
     }
     problems = wrong..sort();
@@ -125,26 +159,61 @@ class ChatLibrary extends ChangeNotifier {
   }
 
   void _save(SavedChat chat) {
-    _kept.add(chat.id);
-    _track(
-      _storage.writeChat(chat.id, chat.toText()),
-      '"${chat.name}" couldn\'t be saved. It is still here while the app is '
-      'open.',
-    );
+    _write(chat);
+    _retry();
   }
 
-  void _track(Future<void> work, String wrong) {
+  void _write(SavedChat chat) {
+    final id = chat.id;
+    _kept.add(id);
+    _busy.add(id);
+    _unsaved[id] = chat;
+    _track(_storage.writeChat(id, chat.toText()), (saved) {
+      // A newer save, or deleting the chat, has the say.
+      if (!identical(_unsaved[id], chat)) return;
+      _busy.remove(id);
+      if (saved) {
+        _unsaved.remove(id);
+        _failed.remove(id);
+      } else {
+        _failed.add(id);
+      }
+    });
+  }
+
+  void _delete(String id, String name) {
+    _busy.add(id);
+    _track(_storage.deleteChat(id), (deleted) {
+      if (_chats.containsKey(id)) return; // Brought back meanwhile.
+      _busy.remove(id);
+      deleted ? _undeleted.remove(id) : _undeleted[id] = name;
+    });
+  }
+
+  /// Tries again what didn't work before.
+  void _retry() {
+    for (final id in _failed.toList()) {
+      final chat = _unsaved[id];
+      if (chat != null && !_busy.contains(id)) _write(chat);
+    }
+    for (final MapEntry(key: id, value: name) in _undeleted.entries.toList()) {
+      if (!_busy.contains(id)) _delete(id, name);
+    }
+  }
+
+  /// Waits for [work], then lets [done] note whether it worked.
+  void _track(Future<void> work, void Function(bool worked) done) {
+    void after(bool worked) {
+      final before = saveProblem;
+      done(worked);
+      if (saveProblem != before && !_gone) notifyListeners();
+    }
+
     late final Future<void> all;
     all = work
-        .then<void>((_) => _worked(null), onError: (Object _) => _worked(wrong))
+        .then<void>((_) => after(true), onError: (Object _) => after(false))
         .whenComplete(() => _saves.remove(all));
     _saves.add(all);
-  }
-
-  void _worked(String? problem) {
-    if (problem == saveProblem) return;
-    saveProblem = problem;
-    if (!_gone) notifyListeners();
   }
 
   /// Deletes a chat and its file. [undoRemove] brings it back.
@@ -152,11 +221,10 @@ class ChatLibrary extends ChangeNotifier {
     final chat = _chats.remove(id);
     if (chat == null) return;
     removed = _blank(chat) ? null : chat;
+    _unsaved.remove(id);
+    _failed.remove(id);
     if (_kept.remove(id)) {
-      _track(
-        _storage.deleteChat(id),
-        'The file of "${chat.name}" couldn\'t be deleted.',
-      );
+      _delete(id, chat.name);
     }
     notifyListeners();
   }
@@ -167,6 +235,7 @@ class ChatLibrary extends ChangeNotifier {
     if (chat == null) return null;
     removed = null;
     _chats[chat.id] = chat;
+    _undeleted.remove(chat.id);
     _save(chat);
     notifyListeners();
     return chat;
@@ -178,10 +247,16 @@ class ChatLibrary extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Done once everything asked for so far is on disk.
+  /// Done once everything asked for so far is on disk, or didn't get there
+  /// after a few more tries: [unsaved] says which chats.
   Future<void> flush() async {
-    while (_saves.isNotEmpty) {
-      await Future.wait(_saves.toList());
+    for (var tries = 1; ; tries++) {
+      while (_saves.isNotEmpty) {
+        await Future.wait(_saves.toList());
+      }
+      if (_failed.isEmpty && _undeleted.isEmpty || tries == 3) return;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      _retry();
     }
   }
 

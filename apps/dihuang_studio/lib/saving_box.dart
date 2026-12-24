@@ -46,6 +46,9 @@ class SavingBoxState extends State<SavingBox> {
   final _focus = FocusNode();
   String? _problem;
 
+  /// True from a save until more is typed.
+  bool _saved = false;
+
   @override
   void initState() {
     super.initState();
@@ -58,6 +61,9 @@ class SavingBoxState extends State<SavingBox> {
   @override
   void didUpdateWidget(SavingBox oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // What is being typed stays when the value changes meanwhile, as when an
+    // agent renames a chat.
+    if (!_saved && _focus.hasFocus && _typed != oldWidget.value) return;
     if (oldWidget.value != widget.value && _typed != widget.value) {
       _text.text = widget.value;
       _problem = null;
@@ -74,10 +80,20 @@ class SavingBoxState extends State<SavingBox> {
 
   String get _typed => widget.lines ? _text.text : _text.text.trim();
 
+  /// Puts the cursor in it, with all of its text picked.
+  void edit() {
+    _focus.requestFocus();
+    _text.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _text.text.length,
+    );
+  }
+
   void save() {
     final t = _text.text;
     if (_typed == widget.value) return;
     if (widget.problem(t) != null) return;
+    _saved = true;
     widget.onSave(t);
   }
 
@@ -103,6 +119,7 @@ class SavingBoxState extends State<SavingBox> {
       border: widget.title ? InputBorder.none : const OutlineInputBorder(),
     ),
     onChanged: (t) {
+      _saved = false;
       final p = _typed == widget.value ? null : widget.problem(t);
       if (p != _problem) setState(() => _problem = p);
     },
