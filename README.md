@@ -129,6 +129,11 @@ Uninstall it from Settings > Apps; your graphs, settings and connections stay in
 `%LOCALAPPDATA%\YueMingDiHuang`. The [Release workflow](.github/workflows/release.yml), started by hand, builds it,
 installs it on a Windows machine, opens the studio and uninstalls it again before keeping it.
 
+The studio has one window: opening it again brings that window to the front. If one of its own files
+is damaged or can't be read, the studio says which one and, before it writes over it, keeps a copy
+next to it, such as `servers.old.json`, then `servers.old-2.json`, up to 10. A key found in such a
+file isn't copied.
+
 ## Run from source
 
 Needs Flutter 3.47 or newer (tested with 3.50.4). On Windows the studio also needs "C++ ATL" from
