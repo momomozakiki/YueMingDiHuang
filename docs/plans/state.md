@@ -1110,3 +1110,28 @@ host also on Flutter 3.47.0, the lowest they claim):
 - `apps/dihuang_studio/test/connections_test.dart` and `saved_key_run_test.dart`: the settings on
   the page, after a restart, and in the request of a run on the canvas.
 - Not proven: a real Ollama, SGLang or DeepSeek. The requests follow their documents.
+
+### Chat 3: Saved chats
+
+Goal: chats are kept on this PC, one file each, before there is a screen for them.
+
+- [x] Each chat is one file in `chats/` in the studio's own folder: its name, connection, model,
+      instructions, own model settings, switches, and its messages with who wrote each reply and
+      the tokens the server counted.
+- [x] A file is written next to the old one and then swapped in, so a crash can't leave half a chat.
+- [x] A damaged file, or one from a newer version, is reported and left where it is; the other
+      chats still open.
+- [x] A chat's file never holds a key: only the connection's id is in it, and a file that holds
+      what looks like a key is refused.
+- [x] Deleting a chat deletes its file, and Undo brings both back.
+- [x] What goes to the model is worked out from the saved chat: its instructions and its newest
+      messages, so a follow-up works and a long chat loses its oldest questions first.
+
+Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
+
+- `packages/dihuang_core/test/saved_chat_test.dart`: every field saved and read again, twelve
+  kinds of damage, a newer version, a key in five places, and what is sent for a short, a long and
+  a failed chat.
+- `apps/dihuang_studio/test/chat_library_test.dart`: real files on disk. A restart, a save that
+  stopped in the middle, damaged files next to good ones, delete and Undo while a save is under
+  way, and a full disk.

@@ -26,7 +26,17 @@ abstract class StudioStorage {
   /// keeps working. A new token replaces it.
   Future<String?> readMcpToken();
   Future<void> writeMcpToken(String token);
+
+  /// The chats, one file each, in a folder of their own next to the settings.
+  /// A file that can't be read comes back without text.
+  Future<List<ChatFile>> readChats();
+  Future<void> writeChat(String id, String text);
+  Future<void> deleteChat(String id);
 }
+
+/// One chat's file: its name without `.json`, and its text, or null when it
+/// can't be read.
+typedef ChatFile = ({String id, String? text});
 
 /// Asks the user which file to open or where to save.
 abstract class FilePicker {
@@ -66,15 +76,15 @@ class DiskStorage implements StudioStorage {
   /// writing never leaves half a file. Saves of the same file wait for the
   /// one before, so the last one asked for is the one kept; each uses its
   /// own temp file.
-  Future<void> _write(File f, String text) {
+  Future<void> _write(File f, String text) =>
+      _inTurn(f, () => _writeNow(f, text));
+
+  /// Does [act] on [f] once everything asked for before it is done, whether
+  /// or not that worked.
+  Future<void> _inTurn(File f, Future<void> Function() act) {
     final key = f.absolute.path;
     final before = _saving[key] ?? Future<void>.value();
-    final save = before.then(
-      (_) => _writeNow(f, text),
-      onError: (_) {
-        return _writeNow(f, text);
-      },
-    );
+    final save = before.then((_) => act(), onError: (_) => act());
     _saving[key] = save;
     // Forget it once done; a failure is reported to the caller of [save].
     save.then<void>(
@@ -134,6 +144,38 @@ class DiskStorage implements StudioStorage {
   Future<void> writeMcpToken(String token) =>
       _write(_own('mcp_token.txt'), token);
 
+  File _chat(String id) => _own('chats${Platform.pathSeparator}$id.json');
+
+  @override
+  Future<List<ChatFile>> readChats() async {
+    final folder = Directory(_own('chats').path);
+    if (!await folder.exists()) return const [];
+    final out = <ChatFile>[];
+    await for (final f in folder.list(followLinks: false)) {
+      if (f is! File || !f.path.toLowerCase().endsWith('.json')) continue;
+      final name = f.uri.pathSegments.last;
+      String? text;
+      try {
+        text = await f.readAsString();
+      } on Exception {
+        text = null; // Not text, or not ours to read: reported by the app.
+      }
+      out.add((id: name.substring(0, name.length - 5), text: text));
+    }
+    return out;
+  }
+
+  @override
+  Future<void> writeChat(String id, String text) => _write(_chat(id), text);
+
+  @override
+  Future<void> deleteChat(String id) {
+    final f = _chat(id);
+    return _inTurn(f, () async {
+      if (await f.exists()) await f.delete();
+    });
+  }
+
   @override
   Future<String> readFile(String path) => File(path).readAsString();
   @override
@@ -169,6 +211,9 @@ class SystemFilePicker implements FilePicker {
 class MemoryStorage implements StudioStorage {
   String? settings, recovery, connections, oldConnections, mcpToken;
   final files = <String, String>{};
+
+  /// The chats by id; null stands for a file that can't be read.
+  final chats = <String, String?>{};
   int recoveryWrites = 0;
 
   @override
@@ -195,6 +240,14 @@ class MemoryStorage implements StudioStorage {
   Future<String?> readMcpToken() async => mcpToken;
   @override
   Future<void> writeMcpToken(String token) async => mcpToken = token;
+  @override
+  Future<List<ChatFile>> readChats() async => [
+    for (final e in chats.entries) (id: e.key, text: e.value),
+  ];
+  @override
+  Future<void> writeChat(String id, String text) async => chats[id] = text;
+  @override
+  Future<void> deleteChat(String id) async => chats.remove(id);
   @override
   Future<String> readFile(String path) async =>
       files[path] ?? (throw FileSystemException('No such file', path));
