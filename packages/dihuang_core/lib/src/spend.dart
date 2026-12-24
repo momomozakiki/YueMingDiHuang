@@ -95,8 +95,9 @@ class SpendGuard {
       ? c.ownPrices
       : listed(c, p);
 
-  /// Only a service on the internet costs money.
-  static bool costs(Connection c) => c.hosted;
+  /// Only a service on the internet costs money, also one that was added as a
+  /// local engine.
+  static bool costs(Connection c) => c.onInternet;
 
   Iterable<UsageCall> callsOf(String service) => _log.of(service);
   Iterable<UsageCall> callsOfChat(String chat) =>

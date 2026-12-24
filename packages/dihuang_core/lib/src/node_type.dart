@@ -23,7 +23,21 @@ class SocketSpec {
 }
 
 /// The kinds of setting a node can show in its body.
-enum SettingKind { text, multiline, number, toggle, choice, connection }
+enum SettingKind {
+  text,
+  multiline,
+  number,
+  toggle,
+  choice,
+  connection,
+
+  /// One of the person's MCP servers, by its id.
+  server,
+
+  /// The ticked tools of the server picked above: each name with the digest
+  /// it had when it was ticked. Only the owner can tick one.
+  tools,
+}
 
 /// One setting a node type offers, with its default and limits.
 class SettingSpec {
@@ -57,7 +71,14 @@ class SettingSpec {
       case SettingKind.text:
       case SettingKind.multiline:
       case SettingKind.connection:
+      case SettingKind.server:
         if (value is! String) return bad('needs text');
+      case SettingKind.tools:
+        if (value is! Map ||
+            value.length > 200 ||
+            value.entries.any((e) => e.key is! String || e.value is! String)) {
+          return bad('needs tool names, each with its digest');
+        }
       case SettingKind.toggle:
         if (value is! bool) return bad('needs true or false');
       case SettingKind.number:

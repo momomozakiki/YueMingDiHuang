@@ -347,7 +347,7 @@ class ChatDesk extends ChangeNotifier {
         for (final a in approvals.needed([c], limits))
           if (a.reasons.difference({if (asked) AskReason.costsMoney})
               case final left when left.isNotEmpty)
-            ApprovalAsk(a.connection, left),
+            ApprovalAsk(a.who, left),
       ];
       if (asks.isNotEmpty) {
         if (!await approve(asks)) {

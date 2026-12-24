@@ -6,6 +6,7 @@ import 'dashboard.dart';
 import 'editor.dart';
 import 'graph.dart';
 import 'key.dart';
+import 'mcp_box.dart' show ServerAccess;
 import 'model_list.dart' show ReadEnvironment;
 import 'node_layout.dart';
 import 'node_type.dart';
@@ -86,7 +87,8 @@ ToolResult _problems(List<GraphProblem> problems) => ToolResult.error(
 
 /// Asks the owner, in the app, whether an agent may start a run. Only a
 /// yes lets it go on; the run's own cost and data questions still follow.
-typedef RunRequest = Future<Map<String, Object?>> Function(Author author);
+/// The result's label says how private the text in it is.
+typedef RunRequest = Future<ToolResult> Function(Author author);
 
 /// The canvas's editing actions as tools, for an agent outside the app
 /// (through MCP) or a builder node inside it. Every edit goes through the
@@ -103,6 +105,7 @@ class CanvasTools extends AgentTools {
     this.run,
     this.readEnvironment,
     this.keyCheck,
+    this.servers,
     this.dashboard,
     super.clock,
   });
@@ -124,6 +127,9 @@ class CanvasTools extends AgentTools {
 
   /// For the same check: whether the app's key store has the key.
   final StoredKeyCheck? keyCheck;
+
+  /// The MCP servers a box can use, or null when the app has none.
+  final ServerAccess? servers;
 
   /// The Dashboard's summary now; null leaves get_dashboard out.
   final DashboardSummary Function()? dashboard;
@@ -191,10 +197,15 @@ class CanvasTools extends AgentTools {
               {
                 'id': c.id,
                 'name': c.name,
-                'hosted': c.hosted,
+                'hosted': c.onInternet,
                 'model': c.model,
               },
           ],
+          if (servers case final access?)
+            'mcp_servers': [
+              for (final s in access.library.all)
+                if (s.enabled) {'id': s.id, 'name': s.name},
+            ],
         });
       case 'get_graph':
         return ToolResult.ok(_graphJson(e));
@@ -220,6 +231,7 @@ class CanvasTools extends AgentTools {
               : RunLimits.of(settings!),
           readEnvironment: readEnvironment,
           keyCheck: keyCheck,
+          servers: servers,
         );
         return ToolResult.ok({
           'can_run': plan.problems.isEmpty,
@@ -305,7 +317,7 @@ class CanvasTools extends AgentTools {
         }
         return _edit(e, author, commands, 'Unpack subgraph');
       case 'run_graph':
-        return ToolResult.ok(await run!(author));
+        return run!(author);
       case 'get_settings':
         final s = settings!;
         return ToolResult.ok({
@@ -514,6 +526,10 @@ Map<String, Object?> _typeJson(NodeType t) => {
         if (s.choices.isNotEmpty) 'choices': s.choices,
         if (s.kind == SettingKind.connection)
           'note': 'a connection id from list_connections',
+        if (s.kind == SettingKind.server)
+          'note': 'an MCP server id from list_connections',
+        if (s.kind == SettingKind.tools)
+          'note': 'only the owner can tick tools; leave this alone',
       },
   ],
 };
@@ -669,7 +685,9 @@ final _specs = <ToolSpec>[
     title: 'List connections',
     description:
         'The model servers the owner set up, by id and name. Put an id in a '
-        'Connection node\'s "connection" setting. Keys are never shown.',
+        'Connection node\'s "connection" setting. When the owner has MCP '
+        'servers, they are listed too, for an MCP server node\'s "server" '
+        'setting. Keys are never shown.',
     inputSchema: _object({}),
     readOnly: true,
   ),
@@ -837,7 +855,8 @@ final _specs = <ToolSpec>[
     description:
         'Asks the owner in the studio to run the graph. Nothing runs '
         'without their yes. Returns how the run ended and what each Output '
-        'node shows.',
+        'node shows. Private text is only given with a second yes; else a '
+        'marker such as [redacted: private] stands in its place.',
     inputSchema: _object({}),
   ),
   ToolSpec(

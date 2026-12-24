@@ -1255,3 +1255,128 @@ Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
   Connections page in the whole studio.
 - Not proven: a real Windows PC, with its file locks, and a real DeepSeek bill. No paid message was
   sent. Chinese public holidays aren't known to the app, so the likely bill can be a little high.
+
+### MCP 1: Servers on the Connections page
+
+Goal: the owner adds an MCP server, sees what it offers, and nothing of it runs.
+
+- [x] A server is kept like a connection, in `servers.json` in the app's folder: a name, an address, a
+      switch, what it may do, how private what it gives is, and its tools at the last test. A key is in
+      the system's key store, for that address only, and apart from the keys of connections.
+- [x] Test asks for the list of tools and runs none. It tries the newest way of starting (2026-07-28)
+      and takes the older one (`initialize`) when the server turns that away.
+- [x] Every request goes to the server's own address. Redirects aren't followed, a server on this PC is
+      reached without a proxy, one elsewhere needs https, and time and size have a limit.
+- [x] A tool that the server doesn't mark as only reading counts as one that changes things, and is
+      left out while access is read only, as it is at first.
+- [x] Each tool is kept with a fingerprint of all the server says about it, so one that changes is
+      pointed out at the next test.
+- [x] No message repeats a key or what a server wrote. Names and descriptions become one short line.
+- [x] Context7 is ready to pick; "Other MCP server" takes any address.
+
+Agents use the tools through a box on the canvas; that is MCP 2.
+
+Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
+
+- `apps/dihuang_studio/test/server_client_test.dart`: pretend servers over real sockets that work, refuse the
+  key, send the request elsewhere, never answer, are slow all the way, send too much, stop halfway,
+  answer nonsense, or list a tool twice. They are written without the package the app uses.
+- `apps/dihuang_studio/test/servers_page_test.dart`: adding, testing, changing and deleting on the page, once
+  with a real line to a pretend server.
+- `packages/dihuang_core/test/tool_server_test.dart`: the file, addresses, keys and damaged entries.
+- Not proven: a real Windows PC, and the real Context7. Nothing was sent to it.
+
+### MCP 2: The box on the canvas
+
+Goal: an agent uses the tools that the owner ticked, and no others, and the owner stays in charge.
+
+- [x] An MCP server node picks a server and ticks its tools; an agent takes two of them. An agent and a
+      Builder now share one tool loop (`tool_loop.dart`).
+- [x] Only the owner ticks. An edit by a Builder or an MCP agent that ticks a tool, or moves a tick to
+      another server, is taken back whole, inside subgraphs too.
+- [x] A tick holds the tool's fingerprint. When the server's description has changed, or marks it
+      differently, the run stops before the model is asked, and the box says what to read.
+- [x] A tool that isn't marked as only reading asks each time and shows exactly what is sent. So does
+      any tool on the internet once the agent has been sent private text. Secret text never goes out. A
+      no holds for the rest of the run.
+- [x] What a tool gives back is as private as its server, and is checked against the model's connection
+      before each round. A pair that can't work is said before the run.
+- [x] Limits on rounds, calls a minute, time and text; what looks like a key is never sent.
+- [x] Each use shows on the box. Stop ends a call, and takes away a question that is open.
+- [x] An MCP tool node runs one ticked tool with no model: text in, text out.
+- [x] The graph's file keeps the server's id and the ticks, never an address or a key.
+
+Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
+
+- `packages/dihuang_core/test/mcp_box_test.dart`: the rules above with a pretend server and model.
+- `packages/yueming_dihuang/test/mcp_box_view_test.dart`: picking, ticking, changed and gone tools.
+- `apps/dihuang_studio/test/server_call_test.dart`: calls over real sockets that answer, fail, hang, send too
+  much, are refused, moved or stopped.
+- `apps/dihuang_studio/test/mcp_box_run_test.dart`: a run through the whole studio with yes, no and Stop.
+- Not proven: a real Windows PC, the real Context7, and a real model that uses tools.
+
+### MCP 3: GitHub
+
+Goal: an agent reads the owner's repositories, and can't change one by mistake.
+
+- [x] GitHub is ready to pick, at `https://api.githubcopilot.com/mcp/`. GitHub's docs say that it is
+      there for every GitHub user, with or without Copilot; a few tools need Copilot. The page says
+      how to make a token that only reads, for the repositories picked.
+- [x] While access is read only, each request carries GitHub's own read-only switch
+      (`X-MCP-Readonly`), so a change is refused by the app and by GitHub, and by the token.
+- [x] A preset can name such headers. They go only to the address of the preset, and none can stand in
+      for the key.
+- [x] GitHub lists many tools, so a box starts with six that read code, issues and pull requests.
+- [x] What looks like a fine-grained token counts as a key wherever the app looks for one.
+
+Proof: `apps/dihuang_studio/test/github_server_test.dart` with a pretend GitHub, and the page in
+`servers_page_test.dart`. Not proven: the real GitHub with a real token, which is the owner's to make.
+
+### MCP 4: Files
+
+Goal: an agent reads the folders that the owner picks, through a program that the app starts and
+always stops.
+
+- [x] Files is ready to pick. It is the official `@modelcontextprotocol/server-filesystem`, at 2.5.0. It
+      needs Node.js 24 or later, which the app looks for and names when it is missing or too old.
+- [x] Download gets exactly the 13 packages in `presets/programs/files/package-lock.json`, by their
+      fingerprints, with no install script. A download that breaks off leaves nothing half-made.
+- [x] The servers file can only name the program. What is started comes with the app.
+- [x] No shell is used, so a folder's name can't be read as a command. The program gets a short list of
+      settings from the PC's environment, and no key that is in there.
+- [x] A whole drive, and any folder around or inside the app's own, is refused.
+- [x] It is started with its own read-only switch while access is read only. Saving is ticked for one
+      box at a time and asks each time. Deleting isn't possible: the program wants to ask the owner
+      itself, and this app doesn't let it.
+- [x] It starts for a test or a run and ends with it, on Stop, and when the app closes. A crash is said
+      and it isn't started again by itself.
+
+Proof: `apps/dihuang_studio/test/program_test.dart` with a pretend program that works, crashes, hangs,
+floods or won't start, and `files_page_test.dart`. Tried once on Linux with the real server on Node.js
+24.24: it read a file in the folder, refused one outside it, by `..` and by a link, saved only with
+changes allowed, and was gone afterwards. Not proven: Windows.
+
+### MCP 5: Web
+
+Goal: an agent opens web pages and searches the web, with no key and no paid service, and can't be
+sent into the owner's home network.
+
+- [x] Web is ready to pick. Its tools are part of the app: `open_page`, and `search_web` once the owner
+      gives the address of their own SearXNG (`docs/searxng.md`).
+- [x] A site's name is looked up once, and that address is checked and used. This PC, the home network
+      and other places that aren't on the open internet are refused, also when a page sends on to them,
+      five times at most. A secure page can't send on to an open one.
+- [x] A page becomes plain text of up to 20,000 characters at a time, without scripts, hidden text or
+      invisible characters, and says that it is the page's own text and no instruction.
+- [x] A page is read up to 2 MB, beside the app, and stopped with its call, so one that is made to be
+      hard to read can't hold the app up.
+- [x] No cookies, no sign-ins and no page that sent it are passed on.
+- [x] It counts as on the internet, so after private text each page and search asks first, and shows
+      the whole address or words that would go out.
+- [x] The test of SearXNG searches nothing. It says when JSON is off, when it is busy and when it isn't
+      running, and a search says which engines didn't answer.
+
+Left out for now: Tavily as a paid backup, as it needs an account and a key.
+
+Proof: `apps/dihuang_studio/test/web_tools_test.dart` with pretend sites and a pretend SearXNG, and
+`web_page_test.dart`. Not proven: a real page, a real SearXNG, and Windows.

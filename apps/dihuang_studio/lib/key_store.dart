@@ -73,7 +73,7 @@ enum KeyState {
 }
 
 /// The keys a person pasted on the Connections page, one for each
-/// connection, each tied to the address it was given for.
+/// connection or tool server, each tied to the address it was given for.
 ///
 /// Only the addresses stay in memory. A key is read from the [vault] when a
 /// call is made, and goes nowhere else: not in a file of the app, not in a
@@ -83,25 +83,26 @@ class KeyStore extends ChangeNotifier {
 
   final KeyVault vault;
 
-  /// The address of each kept key by connection id; null when the store
+  /// The address of each kept key by whose it is; null when the store
   /// couldn't be read or holds something else.
   final _origins = <String, String?>{};
 
-  static String _name(String id) => 'yueming_dihuang.connection.$id';
+  static String _id(KeyUser c) => '${c.kindName}.${c.id}';
+  static String _name(KeyUser c) => 'yueming_dihuang.${_id(c)}';
 
-  /// Looks up which of [connections] have a key; done once at start.
-  Future<void> load(Iterable<Connection> connections) async {
-    for (final c in connections) {
+  /// Looks up which of [users] have a key; done once at start.
+  Future<void> load(Iterable<KeyUser> users) async {
+    for (final c in users) {
       if (!c.keyStored) continue;
       try {
-        final text = await vault.read(_name(c.id));
+        final text = await vault.read(_name(c));
         if (text == null) {
-          _origins.remove(c.id);
+          _origins.remove(_id(c));
         } else {
-          _origins[c.id] = _read(text)?.$1;
+          _origins[_id(c)] = _read(text)?.$1;
         }
       } on Object {
-        _origins[c.id] = null;
+        _origins[_id(c)] = null;
       }
     }
     notifyListeners();
@@ -119,18 +120,18 @@ class KeyStore extends ChangeNotifier {
     return null;
   }
 
-  KeyState stateOf(Connection c) {
-    if (!_origins.containsKey(c.id)) return KeyState.none;
-    final origin = _origins[c.id];
+  KeyState stateOf(KeyUser c) {
+    if (!_origins.containsKey(_id(c))) return KeyState.none;
+    final origin = _origins[_id(c)];
     if (origin == null) return KeyState.unreadable;
     return origin == c.origin ? KeyState.saved : KeyState.otherAddress;
   }
 
   /// The address the kept key was given for, for a person to read.
-  String? addressOf(Connection c) => _origins[c.id];
+  String? addressOf(KeyUser c) => _origins[_id(c)];
 
   /// Why the kept key of [c] can't be used, or null when it can.
-  String? problem(Connection c) => switch (stateOf(c)) {
+  String? problem(KeyUser c) => switch (stateOf(c)) {
     KeyState.saved => null,
     KeyState.none => noKeyMessage(c),
     KeyState.otherAddress =>
@@ -143,9 +144,9 @@ class KeyStore extends ChangeNotifier {
 
   /// The key for a call to [c] now, or null when none is kept for exactly
   /// its address.
-  Future<String?> keyFor(Connection c) async {
+  Future<String?> keyFor(KeyUser c) async {
     try {
-      final text = await vault.read(_name(c.id));
+      final text = await vault.read(_name(c));
       final kept = text == null ? null : _read(text);
       if (kept == null || c.origin.isEmpty || kept.$1 != c.origin) return null;
       return kept.$2;
@@ -156,32 +157,32 @@ class KeyStore extends ChangeNotifier {
 
   /// Keeps [key] for [c] at its address now, and reads it back to be sure.
   /// Null when it worked, else a sentence that never holds the key.
-  Future<String?> save(Connection c, String key) async {
+  Future<String?> save(KeyUser c, String key) async {
     final wrong = keyTextProblem(key);
     if (wrong != null) return wrong;
     if (c.origin.isEmpty) return 'Add the address first.';
     final text = jsonEncode({'origin': c.origin, 'value': key.trim()});
     try {
-      await vault.write(_name(c.id), text);
-      if (await vault.read(_name(c.id)) != text) throw StateError('changed');
+      await vault.write(_name(c), text);
+      if (await vault.read(_name(c)) != text) throw StateError('changed');
     } on Object {
       return 'This PC\'s key store didn\'t keep the key, so it is not saved. '
           'Try again, or use an environment variable under Advanced.';
     }
-    _origins[c.id] = c.origin;
+    _origins[_id(c)] = c.origin;
     notifyListeners();
     return null;
   }
 
-  /// Deletes the key of connection [id]. False when the store refused.
-  Future<bool> delete(String id) async {
+  /// Deletes the key of [c]. False when the store refused.
+  Future<bool> delete(KeyUser c) async {
     try {
-      await vault.delete(_name(id));
-      if (await vault.read(_name(id)) != null) return false;
+      await vault.delete(_name(c));
+      if (await vault.read(_name(c)) != null) return false;
     } on Object {
       return false;
     }
-    _origins.remove(id);
+    _origins.remove(_id(c));
     notifyListeners();
     return true;
   }
