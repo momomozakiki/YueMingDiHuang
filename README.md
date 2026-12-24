@@ -130,7 +130,7 @@ installs it on a Windows machine, opens the studio and uninstalls it again befor
 
 ## Run from source
 
-Needs Flutter 3.47 or newer (tested with 3.50.3). On Windows the studio also needs "C++ ATL" from
+Needs Flutter 3.47 or newer (tested with 3.50.4). On Windows the studio also needs "C++ ATL" from
 the Visual Studio Installer (Individual components), for the package that keeps the keys.
 
 ```
