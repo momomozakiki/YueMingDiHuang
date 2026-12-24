@@ -40,6 +40,29 @@ Future<Map<String, EngineProfile>> loadEngineProfiles(
   return out;
 }
 
+/// The MCP servers the app knows, in the order the Connections page offers
+/// them; the last is any other one. Keep in step with `pubspec.yaml`.
+const serverPresetFiles = [
+  'presets/servers/context7.json',
+  'presets/servers/other.json',
+];
+
+/// The server presets by kind. One that can't be read is left out.
+Future<Map<String, ServerPreset>> loadServerPresets(AssetBundle bundle) async {
+  final out = <String, ServerPreset>{};
+  for (final file in serverPresetFiles) {
+    try {
+      final p = ServerPreset.fromJson(
+        jsonDecode(await bundle.loadString(file)),
+      );
+      if (p != null) out[p.server.kind] = p;
+    } on Object {
+      // Left out.
+    }
+  }
+  return out;
+}
+
 /// The [Connection.engine] of a service added as "Other service".
 const otherEngine = 'other';
 

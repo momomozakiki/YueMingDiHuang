@@ -1255,3 +1255,33 @@ Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
   Connections page in the whole studio.
 - Not proven: a real Windows PC, with its file locks, and a real DeepSeek bill. No paid message was
   sent. Chinese public holidays aren't known to the app, so the likely bill can be a little high.
+
+### MCP 1: Servers on the Connections page
+
+Goal: the owner adds an MCP server, sees what it offers, and nothing of it runs.
+
+- [x] A server is kept like a connection, in `servers.json` in the app's folder: a name, an address, a
+      switch, what it may do, how private what it gives is, and its tools at the last test. A key is in
+      the system's key store, for that address only, and apart from the keys of connections.
+- [x] Test asks for the list of tools and runs none. It tries the newest way of starting (2026-07-28)
+      and takes the older one (`initialize`) when the server turns that away.
+- [x] Every request goes to the server's own address. Redirects aren't followed, a server on this PC is
+      reached without a proxy, one elsewhere needs https, and time and size have a limit.
+- [x] A tool that the server doesn't mark as only reading counts as one that changes things, and is
+      left out while access is read only, as it is at first.
+- [x] Each tool is kept with a fingerprint of all the server says about it, so one that changes is
+      pointed out at the next test.
+- [x] No message repeats a key or what a server wrote. Names and descriptions become one short line.
+- [x] Context7 is ready to pick; "Other MCP server" takes any address.
+
+Agents can't use the tools yet; that is MCP 2.
+
+Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
+
+- `apps/dihuang_studio/test/server_client_test.dart`: pretend servers over real sockets that work, refuse the
+  key, send the request elsewhere, never answer, are slow all the way, send too much, stop halfway,
+  answer nonsense, or list a tool twice. They are written without the package the app uses.
+- `apps/dihuang_studio/test/servers_page_test.dart`: adding, testing, changing and deleting on the page, once
+  with a real line to a pretend server.
+- `packages/dihuang_core/test/tool_server_test.dart`: the file, addresses, keys and damaged entries.
+- Not proven: a real Windows PC, and the real Context7. Nothing was sent to it.

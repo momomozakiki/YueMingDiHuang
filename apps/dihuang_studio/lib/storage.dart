@@ -23,6 +23,11 @@ abstract class StudioStorage {
   /// to the new one. A copy that is already there stays as it is.
   Future<void> keepOldConnections(String text);
 
+  /// The MCP servers the person added, kept the same way.
+  Future<String?> readServers();
+  Future<void> writeServers(String text);
+  Future<void> keepOldServers(String text);
+
   /// The MCP token: in the studio's own folder, so an agent set up once
   /// keeps working. A new token replaces it.
   Future<String?> readMcpToken();
@@ -145,6 +150,16 @@ class DiskStorage implements StudioStorage {
   }
 
   @override
+  Future<String?> readServers() => _read(_own('servers.json'));
+  @override
+  Future<void> writeServers(String text) => _write(_own('servers.json'), text);
+  @override
+  Future<void> keepOldServers(String text) async {
+    final copy = _own('servers.old.json');
+    if (!await copy.exists()) await _write(copy, text);
+  }
+
+  @override
   Future<String?> readMcpToken() async =>
       (await _read(_own('mcp_token.txt')))?.trim();
   @override
@@ -257,6 +272,7 @@ class SystemFilePicker implements FilePicker {
 /// Everything in memory, for tests.
 class MemoryStorage implements StudioStorage {
   String? settings, recovery, connections, oldConnections, mcpToken;
+  String? servers, oldServers;
   final files = <String, String>{};
 
   /// The chats by id; null stands for a file that can't be read.
@@ -286,6 +302,12 @@ class MemoryStorage implements StudioStorage {
   Future<void> writeConnections(String text) async => connections = text;
   @override
   Future<void> keepOldConnections(String text) async => oldConnections ??= text;
+  @override
+  Future<String?> readServers() async => servers;
+  @override
+  Future<void> writeServers(String text) async => servers = text;
+  @override
+  Future<void> keepOldServers(String text) async => oldServers ??= text;
   @override
   Future<String?> readMcpToken() async => mcpToken;
   @override

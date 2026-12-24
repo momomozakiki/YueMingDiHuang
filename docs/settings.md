@@ -52,6 +52,7 @@ tuned once measured. The stage that builds each feature implements its settings.
 | How much of a chat goes with each message (`chat.send_tokens`): the oldest messages are left out past it, and a line in the chat says so. A model's own context size, when it is known, goes before it | Safety | About 12,000 tokens | 500 to 1,000,000 | Chat 4 |
 | Paid messages in a chat (`chat.cost_ask`) | Safety | Ask every message (`every_message`) | Ask on the first message of each chat while the app is open (`first_message`); the spending limit holds either way | Chat 6 |
 | Spending limit of a paid service: on the Connections page, not in Settings, and no agent can change it | Owner only | US$0.50 for DeepSeek; none for another service, which sends nothing until one is set | US$0 to US$1,000 | Chat 6 |
+| MCP servers agents may be given: on the Connections page, not in Settings | Owner only | None; a new one is read only, gives private data and takes 30 calls a minute | Up to 1,000 calls a minute | MCP 1 |
 | Start on the chat screen (`chat.open_first`) | Ordinary | Off (the canvas) | On | Chat 4 |
 | Right side of the chat screen (`chat.side`) | Ordinary | Shown | Hidden | Chat 4 |
 | Agents may list and rename chats (`chat.agent_access`), never read one. A chat without a name of its own shows its first words as its title. Agents outside the studio also need the MCP server on | Safety | Off | On | Chat 4b |

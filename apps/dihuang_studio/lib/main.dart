@@ -16,6 +16,8 @@ import 'demo.dart';
 import 'key_store.dart';
 import 'mcp_server.dart';
 import 'presets.dart';
+import 'server_client.dart';
+import 'server_pane.dart';
 import 'settings_page.dart';
 import 'starter.dart';
 import 'studio_menu.dart';
@@ -36,6 +38,7 @@ class DihuangStudio extends StatefulWidget {
     this.picker = const SystemFilePicker(),
     this.vault,
     this.tester,
+    this.serverTester,
     this.chat,
     this.readEnvironment,
     this.mcpPort,
@@ -54,6 +57,9 @@ class DihuangStudio extends StatefulWidget {
 
   /// Tests a connection (Test on the Connections page); null tests for real.
   final ConnectionTester? tester;
+
+  /// Asks an MCP server for its tools; null asks for real.
+  final ServerTester? serverTester;
 
   /// Makes a run's chat calls; null makes them for real. Tests put in a fake.
   final ChatCall? chat;
@@ -85,11 +91,17 @@ class DihuangStudioState extends State<DihuangStudio> {
   final types = _studioTypes();
   final connections = ConnectionLibrary();
 
+  /// The MCP servers whose tools agents may be given.
+  final servers = ServerLibrary();
+
   /// The keys pasted on the Connections page.
   late final keys = KeyStore(widget.vault ?? MemoryKeyVault());
 
   /// The bundled connection presets, offered by Add on the Connections page.
   List<Connection> presets = const [];
+
+  /// What the app knows of each kind of MCP server.
+  Map<String, ServerPreset> serverPresets = const {};
 
   /// What the app knows of each kind of server.
   Map<String, EngineProfile> profiles = const {};
@@ -103,6 +115,7 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   /// The last test of each connection while the app is open.
   final reports = <String, ConnectionReport>{};
+  final serverReports = <String, ServerReport>{};
 
   /// What paid calls cost, kept under a limit for each service. Every one
   /// goes through here: a chat's, a run's and a builder's.
@@ -219,6 +232,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     _edits = workspace.changes.listen((_) => _scheduleAutosave());
     settings.addListener(_settingsChanged);
     connections.addListener(_connectionsChanged);
+    servers.addListener(_serversChanged);
     _life = AppLifecycleListener(onExitRequested: _exitRequested);
     _start();
   }
@@ -240,7 +254,6 @@ class DihuangStudioState extends State<DihuangStudio> {
       } finally {
         _loadingConnections = false;
       }
-      await keys.load(connections.all);
       // The starter graph was made before the connections were read: pick
       // the first one in it, if it is still untouched.
       final first = connections.all.firstOrNull;
@@ -248,6 +261,8 @@ class DihuangStudioState extends State<DihuangStudio> {
         _use(GraphDocument(_starter(first.id)));
       }
     }
+    await _loadServers();
+    await keys.load([...connections.all, ...servers.all]);
     final text = await storage.readSettings();
     if (text != null) {
       try {
@@ -272,6 +287,13 @@ class DihuangStudioState extends State<DihuangStudio> {
         ]),
       );
     }
+    if (mounted && _serverProblems.isNotEmpty) {
+      unawaited(
+        _tell('Some of your MCP servers could not be read', [
+          for (final p in _serverProblems) p.message,
+        ]),
+      );
+    }
     if (mounted && chats.problems.isNotEmpty) {
       unawaited(
         _tell('Some of your chats could not be opened', [
@@ -283,6 +305,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     // Last, as reading app assets takes a moment.
     final (bundled, _) = await loadConnectionPresets(rootBundle);
     presets = bundled;
+    serverPresets = await loadServerPresets(rootBundle);
     await _profilesReady;
   }
 
@@ -293,6 +316,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     _autosave?.cancel();
     settings.removeListener(_settingsChanged);
     connections.removeListener(_connectionsChanged);
+    servers.removeListener(_serversChanged);
     unawaited(mcp.stop());
     workspace.removeListener(_workspaceChanged);
     workspace.dispose();
@@ -437,7 +461,7 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   /// Why the key of [c] can't be used now, or null when it can or when it
   /// has none.
-  String? _keyProblem(Connection c) {
+  String? _keyProblem(KeyUser c) {
     final ref = c.credentialRef;
     if (ref != null) {
       final read =
@@ -503,6 +527,55 @@ class DihuangStudioState extends State<DihuangStudio> {
     );
   }
 
+  // ---- MCP servers --------------------------------------------------------
+
+  List<GraphProblem> _serverProblems = const [];
+  bool _loadingServers = false;
+
+  /// The servers file as it was, when part of it couldn't be read; copied
+  /// before the app first changes it.
+  String? _serversBefore;
+
+  Future<void> _loadServers() async {
+    final saved = await storage.readServers();
+    if (saved == null) return;
+    _loadingServers = true;
+    try {
+      _serverProblems = servers.loadJson(jsonDecode(saved));
+    } on FormatException {
+      _serverProblems = const [
+        GraphProblem('bad_format', 'The servers file is not JSON.'),
+      ];
+    } finally {
+      _loadingServers = false;
+    }
+    // A file with a key in it isn't copied: that would keep the key.
+    if (_serverProblems.isNotEmpty &&
+        !_serverProblems.any((p) => p.code == 'key_in_file')) {
+      _serversBefore = saved;
+    }
+  }
+
+  void _serversChanged() {
+    if (_loadingServers) return;
+    final before = _serversBefore;
+    if (before != null) {
+      _serversBefore = null;
+      unawaited(storage.keepOldServers(before));
+    }
+    storage.writeServers(
+      const JsonEncoder.withIndent('  ').convert(servers.toJson()),
+    );
+  }
+
+  Future<ServerReport> _testServer(ToolServer s, ConnectionLimits limits) =>
+      testServer(
+        s,
+        limits: limits,
+        readEnvironment: widget.readEnvironment,
+        storedKey: keys.keyFor,
+      );
+
   Future<void> openConnections() async {
     await _navigator.currentState!.push(
       MaterialPageRoute<void>(
@@ -520,6 +593,13 @@ class DihuangStudioState extends State<DihuangStudio> {
           chatName: (id) => chats.byId(id)?.name,
           onExport: _exportUsage,
           clock: widget.clock ?? DateTime.now,
+          servers: ServerDesk(
+            library: servers,
+            presets: serverPresets,
+            reports: serverReports,
+            tester: widget.serverTester ?? _testServer,
+            usedBy: (_) => const [],
+          ),
         ),
       ),
     );

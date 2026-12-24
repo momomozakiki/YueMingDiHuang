@@ -31,6 +31,13 @@ the listed peak price, so the bill can be lower. A model on your own PC costs no
 
 ![The chat screen](docs/images/chat/1-chat.png)
 
+The Connections page also takes MCP servers, which give agents tools. Press Add connection, pick
+Context7 (current docs for coding libraries, no key needed) or "Other MCP server", and press "Test
+and list tools": it shows what the server offers and runs none of it. Agents can't use these tools
+yet.
+
+![An MCP server on the Connections page](docs/images/mcp/1-context7.png)
+
 A new graph is a Prompt and a Connection linked into an Agent, and the Agent into an Output.
 Press Run (or Ctrl+Enter) and the reply streams into the Output node, with the model's thinking
 shown apart. Before a run that may cost money or sends your text off this PC, the studio asks

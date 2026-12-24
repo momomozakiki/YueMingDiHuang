@@ -1,10 +1,37 @@
 import 'connection.dart';
 import 'model_list.dart' show ReadEnvironment;
 
-/// Reads the key the app keeps for a connection ([Connection.keyStored]), at
-/// call time; null when there is none for its address. The app must check
-/// that the key was given for [Connection.origin] and for no other address.
-typedef ReadStoredKey = Future<String?> Function(Connection c);
+/// Something with an address that may need a key: a model connection or a
+/// tool server. It says where its key is, never what it is.
+abstract interface class KeyUser {
+  String get id;
+  String get name;
+
+  /// The environment variable that holds the key. It goes before a key the
+  /// app keeps ([keyStored]).
+  String? get credentialRef;
+  bool get keyStored;
+
+  /// Its address, or null when it can't be read, and the scheme, host and
+  /// port of it, or empty.
+  Uri? get uri;
+  String get origin;
+
+  /// Which of the app's lists it is in, so that two with one id don't share
+  /// a key.
+  String get kindName;
+}
+
+/// The scheme, host and port of [u], such as `https://example.com:443`, or
+/// empty when there is no such address.
+String originOf(Uri? u) => u == null || !u.hasScheme || u.host.isEmpty
+    ? ''
+    : '${u.scheme}://${u.host.toLowerCase()}:${u.port}';
+
+/// Reads the key the app keeps for [c] ([KeyUser.keyStored]), at call time;
+/// null when there is none for its address. The app must check that the key
+/// was given for [KeyUser.origin] and for no other address.
+typedef ReadStoredKey = Future<String?> Function(KeyUser c);
 
 /// Why the key the app keeps for a connection can't be used, in one plain
 /// sentence, or null when it can. Never holds the key. Asked before a run.
@@ -24,7 +51,7 @@ class KeyResult {
 /// from the app's own key store. A key goes only over https or to this
 /// machine.
 Future<KeyResult> findKey(
-  Connection c, {
+  KeyUser c, {
   required ReadEnvironment readEnvironment,
   ReadStoredKey? storedKey,
 }) async {
@@ -62,7 +89,7 @@ Future<KeyResult> findKey(
 }
 
 /// The one sentence for a connection whose key can't be found.
-String noKeyMessage(Connection c) => c.credentialRef != null
+String noKeyMessage(KeyUser c) => c.credentialRef != null
     ? 'No key found for ${c.name}. Set the environment variable '
           '${c.credentialRef} to your key, then restart the app.'
     : 'No key found for ${c.name}. Add it on the Connections page.';

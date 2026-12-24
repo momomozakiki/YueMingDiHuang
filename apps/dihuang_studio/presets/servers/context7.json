@@ -1,0 +1,13 @@
+{
+  "about": "Looks up current docs for coding libraries, such as Flutter's. Each question goes to Context7 over the internet.",
+  "credential_help": "It works without one. A free key only raises its limits.",
+  "server": {
+    "id": "context7",
+    "name": "Context7",
+    "kind": "context7",
+    "address": "https://mcp.context7.com/mcp",
+    "credential": "optional",
+    "read_only": true,
+    "label": "public"
+  }
+}
