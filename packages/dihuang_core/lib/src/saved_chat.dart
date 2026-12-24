@@ -39,8 +39,8 @@ const chatSettings = [
     description:
         'Lets agents see the titles of your chats and rename them. They never '
         'see the messages, but a chat you haven\'t named has the first words '
-        'of its first message as its title. For Claude Code and other agents '
-        'outside the studio, "MCP server" has to be on too.',
+        'of its first message as its title. Agents outside the studio, such as '
+        'Claude Code, also need "Enabled" on under Agent access (MCP).',
   ),
 ];
 

@@ -31,7 +31,7 @@ shown apart. Before a run that may cost money or sends your text off this PC, th
 once; Cancel sends nothing.
 
 Agents on this PC, such as Claude Code, can build on the open canvas through MCP. Turn on
-"MCP server" under Agent access (MCP) in Settings, press MCP in the top bar and copy the command it shows
+"Enabled" under Agent access (MCP) in Settings, press MCP in the top bar and copy the command it shows
 (`claude mcp add --transport http dihuang http://127.0.0.1:47821/mcp --header "Authorization:
 Bearer <token>"`). Each change an agent makes shows on the canvas at once as its own undo step,
 and a run it asks for waits for your yes.
