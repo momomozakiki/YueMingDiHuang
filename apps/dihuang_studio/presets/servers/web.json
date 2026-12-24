@@ -1,0 +1,13 @@
+{
+  "about": "Opens web pages as plain text, and searches the web through SearXNG, a free search program that you run on this PC. No key and no paid service.",
+  "credential_help": "",
+  "server": {
+    "id": "web",
+    "name": "Web",
+    "kind": "web",
+    "built_in": "web",
+    "address": "",
+    "read_only": true,
+    "label": "public"
+  }
+}

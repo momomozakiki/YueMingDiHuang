@@ -288,6 +288,21 @@ void main() {
     expect(file.bytes, isEmpty);
   });
 
+  test('a "local" one at a public address costs like a service', () async {
+    final c = paid(hosted: false, engine: 'x');
+    expect(SpendGuard.costs(c), isTrue);
+    expect((await send(c)).message, contains('no price'));
+    expect(sent, isEmpty);
+    // The same for one saved before.
+    final (saved, _) = Connection.fromJson(c.toJson());
+    expect(await guard.refusal(saved!, ask()), contains('no price'));
+    final asks = RunApprovals().needed([saved], const RunLimits());
+    expect(asks.single.reasons, {AskReason.costsMoney, AskReason.leavesPc});
+    // Another computer at home costs nothing.
+    final home = paid(hosted: false, engine: 'x', url: 'http://10.0.0.5:1');
+    expect(SpendGuard.costs(home), isFalse);
+  });
+
   test(
     'connections to one service share a count; its own price goes first',
     () async {

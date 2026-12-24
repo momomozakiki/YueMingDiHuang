@@ -141,6 +141,16 @@ const settingsSections = [
     about: 'What a Builder node may plan and change.',
   ),
   SettingsSection(
+    'tools',
+    'Tools',
+    Icons.handyman_outlined,
+    group: 'Agents',
+    prefixes: ['tools'],
+    about:
+        'How much an agent may do with the tools of an MCP server box. Your '
+        'servers are on the Connections page.',
+  ),
+  SettingsSection(
     'mcp',
     'Agent access (MCP)',
     Icons.hub_outlined,

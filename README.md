@@ -32,11 +32,34 @@ the listed peak price, so the bill can be lower. A model on your own PC costs no
 ![The chat screen](docs/images/chat/1-chat.png)
 
 The Connections page also takes MCP servers, which give agents tools. Press Add connection, pick
-Context7 (current docs for coding libraries, no key needed) or "Other MCP server", and press "Test
-and list tools": it shows what the server offers and runs none of it. Agents can't use these tools
-yet.
+Context7 (current docs for coding libraries, no key needed), GitHub, Files, Web or "Other MCP server", and press
+"Test and list tools": it shows what the server offers and runs none of it.
 
 ![An MCP server on the Connections page](docs/images/mcp/1-context7.png)
+
+To let an agent use the tools, add an **MCP server** node to the canvas, pick the server on it, tick
+the tools and link it into an agent's `tools` (an agent takes two). Only you can tick tools. A tool
+that isn't marked as only reading asks you each time and shows exactly what it would send, and so
+does any tool on the internet once the agent has read private text. The box shows each use, and Stop
+ends one in the middle. An **MCP tool** node runs one ticked tool with no AI: text in, text out.
+
+![An agent with an MCP server box](docs/images/mcp/2-mcp-box.png)
+
+**GitHub** is ready to pick too. It uses GitHub's own server with its read-only switch on, and needs
+a fine-grained token: on GitHub, open Settings, Developer settings, pick only the repositories an
+agent may see, and give read-only access to Contents, Issues and Pull requests. What it reads counts
+as private, so it goes to a model on your own PC unless you change that.
+
+**Files** lets an agent read the folders you pick, and nothing outside them. It runs the official MCP
+file server on your PC, which needs Node.js 24 or later. Press Download once: the app gets version
+2.5.0 from npm into its own folder, always the same files. It starts for a test or a run and ends
+right after. It reads only, until you choose "Read and change" and tick a saving tool on a box; each
+save then asks you first. It can't delete anything.
+
+**Web** opens web pages as plain text, with no key and no paid service. It never opens this PC, your
+home network or a sign-in page as you, since it has none of your browser's sign-ins. To search as
+well, run SearXNG, a free search program, on your PC and give Web its address: [the
+steps](docs/searxng.md). A page that is drawn by scripts gives no text.
 
 A new graph is a Prompt and a Connection linked into an Agent, and the Agent into an Output.
 Press Run (or Ctrl+Enter) and the reply streams into the Output node, with the model's thinking
@@ -47,7 +70,8 @@ Agents on this PC, such as Claude Code, can build on the open canvas through MCP
 "Enabled" under Agent access (MCP) in Settings, press MCP in the top bar and copy the command it shows
 (`claude mcp add --transport http dihuang http://127.0.0.1:47821/mcp --header "Authorization:
 Bearer <token>"`). Each change an agent makes shows on the canvas at once as its own undo step,
-and a run it asks for waits for your yes.
+and a run it asks for waits for your yes. If the run wrote private text, such as from a private
+MCP server, the studio asks again before the agent gets it; secret text never goes.
 
 The same agents can tidy up your chats once you turn on "Agent access" under Chat in Settings. They
 get two tools: one lists your chats by title and date, never their messages, and one renames a
@@ -105,9 +129,14 @@ Uninstall it from Settings > Apps; your graphs, settings and connections stay in
 `%LOCALAPPDATA%\YueMingDiHuang`. The [Release workflow](.github/workflows/release.yml), started by hand, builds it,
 installs it on a Windows machine, opens the studio and uninstalls it again before keeping it.
 
+The studio has one window: opening it again brings that window to the front. If one of its own files
+is damaged or can't be read, the studio says which one and, before it writes over it, keeps a copy
+next to it, such as `servers.old.json`, then `servers.old-2.json`, up to 10. Anything in such
+a file that may be a key is left out of the copy.
+
 ## Run from source
 
-Needs Flutter 3.47 or newer (tested with 3.50.3). On Windows the studio also needs "C++ ATL" from
+Needs Flutter 3.47 or newer (tested with 3.50.4). On Windows the studio also needs "C++ ATL" from
 the Visual Studio Installer (Individual components), for the package that keeps the keys.
 
 ```
