@@ -23,8 +23,9 @@ dependencies:
 
 `dihuang_core` comes with it from the same tag. Pin a tag, not `main`, so
 the canvas only changes when you move the tag. The packages need Flutter
-3.47.0 or newer, which YuemingSGLang already asks for; CI tests them on
-3.47.0 and on the newest stable Flutter.
+3.47.0 or newer, which YuemingSGLang already asks for; the Check
+workflow, started by hand, tests them on 3.47.0 and on the newest stable
+Flutter.
 
 The canvas uses only Flutter's widgets library, never `flutter/material` or
 `material_ui`. So it sits inside YuemingSGLang's `MaterialApp` as it is, and

@@ -9,7 +9,7 @@ flutter run -d windows
 ## Installer
 
 `installer/studio.iss` is an [Inno Setup 6](https://jrsoftware.org/isinfo.php) script. The
-Release workflow (`.github/workflows/release.yml`) runs it after a release build; on your own
+Release workflow (`.github/workflows/release.yml`), started by hand, runs it after a release build; on your own
 Windows PC with Inno Setup installed:
 
 ```

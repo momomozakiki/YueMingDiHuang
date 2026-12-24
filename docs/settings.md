@@ -21,6 +21,8 @@ tuned once measured. The stage that builds each feature implements its settings.
 | Link snap distance (`canvas.link_snap`) | Ordinary | 20 px | 0 to 60 px | 1d |
 | Minimap (`canvas.minimap`) | Ordinary | Shown | Hidden | 1e |
 | Left drag on empty canvas (`canvas.drag_style`) | Ordinary | Pan, wheel zooms (Ctrl+drag selects) | Select, wheel pans, Ctrl+wheel zooms | 1b |
+| Width of the Nodes list (`canvas.nodes_width`): drag its edge, double-click for the default | Ordinary | 240 | 160 to 600; the canvas keeps at least 400 | Chat 1 |
+| Most height of a Builder's plan (`canvas.plan_height`): drag its lower edge, double-click for the default | Ordinary | 180 | 60 to 800; the canvas keeps at least 200 | Chat 1 |
 | Undo history (`editor.undo_steps`) | Ordinary | 200 steps | 20 to 2,000 | 1a |
 | Recovery copy of unsaved work (`files.autosave`, `files.autosave_seconds`) | Ordinary | On, 30 s after a change | Off, or 5 s to 10 min | 1f |
 | Settings change log length (`settings.log_entries`) | Ordinary | 500 entries | 50 to 10,000 | 1f |
@@ -34,6 +36,7 @@ tuned once measured. The stage that builds each feature implements its settings.
 | Local engine on another computer (`connections.local_any_host`) | Safety | Off: a local connection only talks to this machine | On | 2a |
 | Recent changes the Dashboard lists, with who made each (`dashboard.changes_kept`) | Ordinary | 50 | 5 to 1,000 | 7 |
 | Dashboard beside the canvas (`dashboard.show`) | Ordinary | Hidden (the Dashboard button shows it) | Shown | 7 |
+| Width of the Dashboard (`dashboard.width`): drag its edge, double-click for the default | Ordinary | 260 | 200 to 600; the canvas keeps at least 400 | Chat 1 |
 | Run history kept over days | Ordinary | 7 days or 1,000 runs | Any | 9 |
 | Calls a builder may make to its model in one build (`builder.rounds`) | Safety | 20 | 1 to 200 | 5 |
 | Agent and Builder nodes a builder may add in one build, inside Subgraphs too (`builder.agent_nodes_per_build`) | Safety | 10 | 1 to 100 | 5 |

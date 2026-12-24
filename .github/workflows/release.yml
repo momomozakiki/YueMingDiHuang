@@ -1,17 +1,12 @@
 # Builds the Windows installer for the studio, installs it on the runner,
 # opens the studio, uninstalls it, and keeps the installer as a download.
-# A tag such as v0.8.0 also makes a draft GitHub release with the installer,
-# which only the owner sees until they publish it. No secrets are used.
+# It runs only when the owner starts it by hand (Actions > Release > Run
+# workflow). Started on a tag such as v0.8.0, it also makes a draft GitHub
+# release with the installer, which only the owner sees until they publish it.
+# No secrets are used.
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
-  pull_request:
-    paths:
-      - apps/dihuang_studio/installer/**
-      - apps/dihuang_studio/windows/runner/resources/**
-      - .github/workflows/release.yml
   workflow_dispatch:
 
 permissions:

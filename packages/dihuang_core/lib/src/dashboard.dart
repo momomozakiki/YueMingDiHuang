@@ -28,6 +28,16 @@ const dashboardSettings = [
         'how far a run or build got, and who changed what. The Dashboard '
         'button under the canvas turns it on and off too.',
   ),
+  SettingDef.number(
+    'dashboard.width',
+    group: SettingGroup.ordinary,
+    defaultValue: 260,
+    min: 200,
+    max: 600,
+    description:
+        'Width of the Dashboard beside the canvas. Drag its edge to change '
+        'it; double-click the edge for the normal width.',
+  ),
 ];
 
 /// Changes kept when no setting says otherwise.

@@ -16,6 +16,12 @@ document "YueMingDiHuang: node canvas plan" (ask for the link).
 - Each stage is a pull request into `main`. Once every goal point is proven and CI is green,
   it is merged and the next stage branches from the new `main` (owner's instruction, 15 Dec 2026).
   A stage with red CI or an unproven point is never merged.
+- Since 24 Dec 2026 the workflows start only by hand, so nothing here uses GitHub minutes
+  without the owner choosing to. The checks run with `bash tool/check.sh` before every push
+  instead, and the proof says where they ran. Where a line below says CI ran on every pull
+  request or push, that was true when it was written.
+- From the chat work on (24 Dec 2026), each step is a draft pull request that waits for the
+  owner's yes before it is merged.
 - Every limit has a default and can be changed (see [settings](../settings.md)).
 - Before every push, `bash tool/check.sh` runs the same checks as CI on this machine.
   (Added after stage 0's first CI run failed on formatting that hadn't been re-run.)
@@ -48,6 +54,7 @@ a connection is its own node; a light process.
 | 7 | Dashboard | done |
 | 8 | Plug into YuemingSGLang | done |
 | 9 | Multi-agent runs | queued |
+| Chat 1 | Canvas borders that can be dragged | built, waits for the owner's yes |
 
 ### Stage 0: Repository skeleton
 
@@ -987,7 +994,8 @@ Proof (8b):
   own approvals and labels, and the canvas as a new editor tab beside the chat page). Every
   step is one the example host does and tests. Nothing was changed in YuemingSGLang.
 - Tag: `v0.8.0`, made by the owner on GitHub's "Draft a new release" page, since pushing tags from here
-  is refused. The Release workflow then adds the installer to that release.
+  is refused. The Release workflow, started by hand on that tag, then adds the installer to
+  that release.
 
 Plan changes from 8a:
 
@@ -1011,3 +1019,30 @@ Plan changes from 8a:
 Its goals are written in full when stage 8 is done, using what it taught: several agents
 running at once within limits, runs that go on for long with their history kept over days,
 and a time limit per run.
+
+## The chat steps (24 Dec 2026)
+
+A chat screen beside the canvas is planned in ten steps, in the owner's private plan
+"DiHuang build plan". The steps built so far:
+
+### Chat 1: Canvas borders that can be dragged
+
+Goal: the panels around the canvas can be sized with the mouse, as in VS Code.
+
+- [x] The Nodes list, the Dashboard and a Builder's plan each have a border to drag. It lights up
+      under the pointer, and the pointer changes to the resize arrows.
+- [x] Each size has a normal value and two ends (see [settings](../settings.md)); a double-click
+      on the border brings the normal size back.
+- [x] The size is kept after a restart, and one drag is one line in the settings change log.
+- [x] In a small window (960 by 600 and up) the canvas keeps at least 400 pixels of width; the
+      panels give way without losing the size that was kept.
+- [x] The Check and Release workflows start only by hand.
+
+Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
+
+- `apps/dihuang_studio/test/studio_borders_test.dart`, 10 tests with a mouse on the whole studio:
+  each border, both ends, a pointer dragged past an end and back, a double-click, a restart, one
+  change per drag and none for a click, a window made small and big again, a long plan and a
+  short one, and no border for a hidden panel.
+- `packages/dihuang_core/test/settings_test.dart`: the three sizes and their limits.
+- Not proven: the feel of the drag and the pointer's shape on a real Windows PC.

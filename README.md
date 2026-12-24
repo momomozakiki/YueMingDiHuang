@@ -75,7 +75,7 @@ Each release on the [Releases](https://github.com/momomozakiki/YueMingDiHuang/re
 Windows user only, with no administrator, and adds a Start menu shortcut. The installer is not
 signed, so SmartScreen may say "Windows protected your PC": choose More info, then Run anyway.
 Uninstall it from Settings > Apps; your graphs, settings and connections stay in
-`%LOCALAPPDATA%\YueMingDiHuang`. The [Release workflow](.github/workflows/release.yml) builds it,
+`%LOCALAPPDATA%\YueMingDiHuang`. The [Release workflow](.github/workflows/release.yml), started by hand, builds it,
 installs it on a Windows machine, opens the studio and uninstalls it again before keeping it.
 
 ## Run from source
