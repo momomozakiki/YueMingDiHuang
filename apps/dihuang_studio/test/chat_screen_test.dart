@@ -11,7 +11,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yueming_dihuang/yueming_dihuang.dart';
 
 import 'menu.dart';
-import 'run_test.dart' show FakeChat, fakeKey, localEngine, paidService;
+import 'run_test.dart'
+    show FakeChat, fakeKey, localEngine, paidLimit, paidService;
 
 /// The chat screen in the whole studio, with a pretend model.
 
@@ -336,6 +337,7 @@ void main() {
 
   testWidgets('a paid message asks first; Cancel sends nothing and keeps '
       'the text', (tester) async {
+    disk.usageText = paidLimit();
     await studio(tester, library: [paidService]);
     expect(said(tester, 'chat-where'), 'Data leaves this PC');
     await say(tester, 'Hello');

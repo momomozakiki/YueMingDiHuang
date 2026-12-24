@@ -451,6 +451,9 @@ class ChatScreenState extends State<ChatScreen> {
                   icon: Icons.error_outline,
                   bad: true,
                 ),
+              if (notice == null)
+                if (_nearLimit(chat) case final near?)
+                  _strip('chat-near-limit', near, icon: Icons.info_outline),
               if (notice != null)
                 _strip(
                   'chat-notice',
@@ -627,6 +630,7 @@ class ChatScreenState extends State<ChatScreen> {
           ),
         ]),
         _section('Tokens', _tokens(chat, c)),
+        _section('Cost', _cost(chat, c, p)),
         _section('Last reply', _lastReply(chat)),
         _section('How it answers', [
           SavingBox(
@@ -782,6 +786,77 @@ class ChatScreenState extends State<ChatScreen> {
     ];
   }
 
+  /// What this chat cost, and how its service stands against its limit.
+  List<Widget> _cost(SavedChat chat, Connection? c, EngineProfile? p) {
+    final spend = _desk.spend;
+    final sum = UsageSum(spend?.callsOfChat(chat.id) ?? const []);
+    final paid = spend != null && c != null && SpendGuard.costs(c);
+    final state = paid ? spend.stateOf(c, p) : null;
+    final limit = state?.limit;
+    final scheme = Theme.of(context).colorScheme;
+    return [
+      if (sum.calls > 0 || paid)
+        _line('This chat', 'chat-cost', showMoney(sum.counted)),
+      if (sum.held > 0)
+        _line(
+          'not known yet, counted at the most',
+          'chat-cost-held',
+          showMoney(sum.held),
+          part: true,
+        ),
+      if (sum.likely != sum.counted)
+        _line(
+          'likely on the bill',
+          'chat-cost-likely',
+          showMoney(sum.likely),
+          part: true,
+        ),
+      if (!paid)
+        Text(
+          'No cost. You run this model yourself.',
+          key: const ValueKey('chat-no-cost'),
+          style: _muted,
+        )
+      else ...[
+        _line(
+          '${c.name} limit',
+          'chat-limit',
+          limit == null
+              ? 'none set yet'
+              : '${showMoney(state!.counted)} of ${showMoney(limit)}',
+        ),
+        if (limit != null)
+          LinearProgressIndicator(
+            key: const ValueKey('chat-limit-bar'),
+            value: state!.share,
+            color: state.near ? scheme.error : null,
+            semanticsLabel: 'How much of the limit is used',
+          ),
+        if (p?.prices?.offPeak.isNotEmpty ?? false) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Counted at the peak price, so the bill can be lower.',
+            style: _muted,
+          ),
+        ],
+      ],
+    ];
+  }
+
+  /// A word once most of the limit is used, or null.
+  String? _nearLimit(SavedChat chat) {
+    final spend = _desk.spend;
+    final c = _desk.connectionOf(chat);
+    if (spend == null || c == null || !SpendGuard.costs(c)) return null;
+    final s = spend.stateOf(c, widget.profiles[c.engine]);
+    if (!s.near) return null;
+    return s.counted >= s.limit!
+        ? 'Your ${showMoney(s.limit!)} limit for ${c.name} is reached, so paid '
+              'messages stop. You can raise it on the Connections page.'
+        : '${(s.share * 100).floor()}% of your ${showMoney(s.limit!)} limit '
+              'for ${c.name} is used.';
+  }
+
   List<Widget> _lastReply(SavedChat chat) {
     final last = chat.messages.where((m) => m.isReply).lastOrNull?.counts;
     if (last == null) return [Text('Nothing yet.', style: _muted)];
@@ -832,8 +907,8 @@ class ChatScreenState extends State<ChatScreen> {
           children: [
             Expanded(child: Text(label, style: _muted)),
             const SizedBox(width: 8),
-            Flexible(
-              flex: 2,
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 180),
               child: Text(
                 value,
                 key: ValueKey(key),

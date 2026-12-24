@@ -1155,8 +1155,7 @@ Goal: plain chat in three columns, beside the canvas.
 - [x] A paid message asks as a paid run does. A message that holds what looks like a key isn't sent.
 - [x] A reply on its way is written to disk every 5 seconds, and closing the app keeps what came.
 
-Not here yet: cache, thinking and speed figures (chat 5), cost and the spending limit (chat 6),
-and Plan first and Memory (chats 8 and 9). Nothing on the screen stands in for them.
+Not here yet: Plan first and Memory (chats 8 and 9). Nothing on the screen stands in for them.
 
 Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
 
@@ -1199,3 +1198,59 @@ Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
 - `apps/dihuang_studio/test/chat_screen_test.dart` and `chat_desk_test.dart`: renaming with mouse
   and keys, while a reply comes in, and while an agent renames the same chat.
 - Not proven: a real Windows PC, and Claude Code itself.
+
+### Chat 5: Tokens and speed
+
+Goal: the right side of a chat shows everything the server says about its tokens, and nothing it
+doesn't say.
+
+- [x] Tokens from cache and thinking tokens, read from where each kind of server puts them. A 0 the
+      server sent shows as 0; a figure it left out reads "not reported".
+- [x] How full the model is, as text and a bar, only when its context size is known. The last
+      thinking isn't counted, because it isn't sent back.
+- [x] First word, whole reply and speed of the last reply, by the app's own clock, or by the
+      server's where it gives its writing time.
+- [x] The figures are kept with each reply in the chat's file. Older chats open as before.
+
+Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
+
+- `packages/dihuang_core/test/reply_counts_test.dart`: replies from each kind of server over real
+  sockets, with and without each figure, wrong figures, and a reply that broke off.
+- `apps/dihuang_studio/test/chat_screen_test.dart`: the figures on the screen and after a restart.
+
+### Chat 6: Cost and spending limit
+
+Goal: no paid call can take a service past the limit its owner set.
+
+- [x] Money is whole billionths of a US dollar and prices are texts in the presets, with the day
+      and page they came from (DeepSeek's on 2026-12-24). A cost is rounded up once, at the end.
+- [x] Before every paid call (a chat's, a run's, a builder's and each retry) the most it could cost
+      is set aside: a token for each byte of the request and the longest reply, at the peak price. A
+      call that could pass the limit isn't made, and says so.
+- [x] Afterwards the real cost takes its place. A reply with no token counts, or one that was
+      stopped or broke off, stays counted at its most. A request the service refused counts nothing.
+- [x] All DeepSeek connections share one count; any other service has one for its address. Deleting a
+      connection clears nothing. Without a price or a limit nothing paid is sent.
+- [x] The record is `usage.jsonl` in the app's folder, only ever added to, one JSON object a line: a
+      `hold` before a call and a `done` or `free` after it. It holds no message, no chat title and no
+      key. A line cut off by a crash is marked and passed over; any other damage stops paid calls.
+- [x] The file is locked from reading to writing, so two windows of the app can't both take the last
+      of a limit.
+- [x] The right side of a chat shows its cost, the likely bill at the price of the hour, and the limit;
+      from 80% on, a line above the message box says so.
+- [x] "Usage and limit" on the Connections page: the limit, the price (one's own goes before the
+      listed one), and the calls by day, chat or model, with the share from cache and a CSV file.
+- [x] No agent can see or change a limit or a price.
+
+A chat still asks before every paid message, as a run does. `chat.cost_ask` can change that to the
+first message of each chat, and only the owner can loosen it.
+
+Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
+
+- `packages/dihuang_core/test/price_test.dart` and `spend_test.dart`: exact costs, the peak hours,
+  one unit below and exactly at the limit, two windows at once, retries, replies cut off or with no
+  counts, and a record that is torn, damaged, newer, full or taken away.
+- `apps/dihuang_studio/test/spend_studio_test.dart`: real files on disk, then a paid chat, a run and the
+  Connections page in the whole studio.
+- Not proven: a real Windows PC, with its file locks, and a real DeepSeek bill. No paid message was
+  sent. Chinese public holidays aren't known to the app, so the likely bill can be a little high.

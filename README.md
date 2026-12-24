@@ -23,6 +23,12 @@ so follow-up questions work, and each chat is kept in a file of its own on this 
 in, Stop keeps what has arrived, and two chats can answer at the same time. Before a paid message
 the studio asks, as it does for a run.
 
+A paid service has a spending limit (US$0.50 for DeepSeek until you set your own). Before a message,
+a run or a build is sent, the most it could cost is set aside, and nothing is sent that could pass
+the limit. The right side of a chat shows what it cost, and "Usage and limit" on the Connections page
+shows every paid call by day, chat or model, with a CSV file for a spreadsheet. The count uses
+the listed peak price, so the bill can be lower. A model on your own PC costs nothing.
+
 ![The chat screen](docs/images/chat/1-chat.png)
 
 A new graph is a Prompt and a Connection linked into an Agent, and the Agent into an Output.

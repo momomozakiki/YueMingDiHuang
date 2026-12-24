@@ -104,6 +104,17 @@ class DihuangStudioState extends State<DihuangStudio> {
   /// The last test of each connection while the app is open.
   final reports = <String, ConnectionReport>{};
 
+  /// What paid calls cost, kept under a limit for each service. Every one
+  /// goes through here: a chat's, a run's and a builder's.
+  late final spend = SpendGuard(
+    file: storage.usage,
+    profileOf: (c) async {
+      await _profilesReady;
+      return profiles[c.engine];
+    },
+    clock: widget.clock,
+  );
+
   /// The canvas as a whole: the graph open now, runs, builds, subgraphs
   /// and the Dashboard. The studio adds files, pages and MCP around it.
   late final workspace = WorkspaceController(
@@ -112,7 +123,7 @@ class DihuangStudioState extends State<DihuangStudio> {
       connections: connections,
       approve: _approve,
       askAgentRun: _askAgentRun,
-      chat: widget.chat ?? _chat,
+      chat: spend.guard(widget.chat ?? _chat, () => const UsagePlace.canvas()),
       readEnvironment: widget.readEnvironment,
       keyCheck: keys.problem,
     ),
@@ -160,6 +171,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     readEnvironment: widget.readEnvironment,
     keyProblem: _keyProblem,
     contextOf: (c) => reports[c.id]?.models.facts[c.model]?.context,
+    spend: spend,
     wait: widget.retryWait,
   );
   final _chatScreen = GlobalKey<ChatScreenState>();
@@ -246,6 +258,7 @@ class DihuangStudioState extends State<DihuangStudio> {
       }
     }
     await chats.load();
+    await spend.load();
     if (mounted && settings.value('chat.open_first') == true) showChat();
     mcpToken = await storage.readMcpToken() ?? '';
     _settingsLoaded = true;
@@ -452,6 +465,28 @@ class DihuangStudioState extends State<DihuangStudio> {
     ];
   }
 
+  /// Saves the paid calls of [service] where the owner says, for a
+  /// spreadsheet. Gives back what to say, or null when they changed their mind.
+  Future<String?> _exportUsage(String service) async {
+    final t = widget.clock?.call() ?? DateTime.now();
+    String two(int n) => '$n'.padLeft(2, '0');
+    final path = await widget.picker.pickTable(
+      'usage-${t.year}-${two(t.month)}-${two(t.day)}.csv',
+    );
+    if (path == null) return null;
+    final text = usageCsv(
+      spend.callsOf(service),
+      chatName: (id) => chats.byId(id)?.name,
+    );
+    try {
+      // The mark at the start tells a spreadsheet that it is UTF-8.
+      await storage.writeFile(path, '\uFEFF$text');
+      return 'Saved.';
+    } on Exception {
+      return 'The file couldn\'t be saved there. Try another folder.';
+    }
+  }
+
   /// Problems found when the connections file was read at start.
   List<GraphProblem> _connectionProblems = const [];
   List<GraphProblem> get connectionProblems => _connectionProblems;
@@ -481,6 +516,10 @@ class DihuangStudioState extends State<DihuangStudio> {
           tester: widget.tester ?? _test,
           keyProblem: _keyProblem,
           usedBy: _usedBy,
+          spend: spend,
+          chatName: (id) => chats.byId(id)?.name,
+          onExport: _exportUsage,
+          clock: widget.clock ?? DateTime.now,
         ),
       ),
     );
@@ -733,7 +772,23 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   /// The one question before a run that may cost money or sends text off
   /// this PC. Only a yes here lets the run go on.
+  String _countedLine(Connection c) {
+    final s = spend.stateOf(c, profiles[c.engine]);
+    final limit = s.limit;
+    return limit == null
+        ? ''
+        : ' ${showMoney(s.counted)} of your ${showMoney(limit)} limit is '
+              'counted so far.';
+  }
+
   Future<bool> _approve(List<ApprovalAsk> asks, {bool chat = false}) async {
+    final blocked = {
+      for (final a in asks)
+        a.connection.id: ?spend.blocked(
+          a.connection,
+          profiles[a.connection.engine],
+        ),
+    };
     final yes = await showDialog<bool>(
       context: _dialogs,
       barrierDismissible: false,
@@ -753,7 +808,16 @@ class DihuangStudioState extends State<DihuangStudio> {
                 if (a.reasons.contains(AskReason.costsMoney))
                   Text(
                     '• It is a paid service, so this '
-                    '${chat ? 'message' : 'run'} may cost money.',
+                    '${chat ? 'message' : 'run'} may cost money.'
+                    '${_countedLine(a.connection)}',
+                  ),
+                if (blocked[a.connection.id] case final why?)
+                  Text(
+                    '• $why',
+                    key: ValueKey('approve-blocked-${a.connection.id}'),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
                   ),
                 if (a.reasons.contains(AskReason.leavesPc))
                   Text(
@@ -765,9 +829,9 @@ class DihuangStudioState extends State<DihuangStudio> {
                   ),
                 const SizedBox(height: 8),
               ],
-              const Text(
+              Text(
                 'Cancel sends nothing. You can change when this is asked '
-                'under Runs in Settings.',
+                'under ${chat ? 'Chat and Runs' : 'Runs'} in Settings.',
               ),
             ],
           ),
@@ -780,7 +844,9 @@ class DihuangStudioState extends State<DihuangStudio> {
           ),
           FilledButton(
             key: const ValueKey('approve-run'),
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: blocked.isEmpty
+                ? () => Navigator.pop(context, true)
+                : null,
             child: Text(chat ? 'Send' : 'Run'),
           ),
         ],

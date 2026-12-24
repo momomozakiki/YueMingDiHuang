@@ -19,6 +19,16 @@ const chatSettings = [
         'A longer chat leaves out its oldest messages, and a line in the '
         'chat says so. A bigger number can cost more on a paid service.',
   ),
+  SettingDef.choice(
+    'chat.cost_ask',
+    group: SettingGroup.safety,
+    defaultValue: 'every_message',
+    choices: ['every_message', 'first_message'],
+    description:
+        'When a chat asks before it uses a service that may cost money: every '
+        'message, or the first one of each chat while the app is open. The '
+        'spending limit holds either way.',
+  ),
   SettingDef.toggle(
     'chat.open_first',
     group: SettingGroup.ordinary,

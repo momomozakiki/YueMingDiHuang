@@ -1,3 +1,4 @@
+import 'dart:convert' show utf8;
 import 'dart:io';
 
 import 'package:file_selector/file_selector.dart';
@@ -32,6 +33,9 @@ abstract class StudioStorage {
   Future<List<ChatFile>> readChats();
   Future<void> writeChat(String id, String text);
   Future<void> deleteChat(String id);
+
+  /// The record of what paid calls cost, as a [UsageFile].
+  Future<bool> usage(int from, String? Function(List<int> more) next);
 }
 
 /// One chat's file: its name without `.json`, and its text, or null when it
@@ -42,6 +46,9 @@ typedef ChatFile = ({String id, String? text});
 abstract class FilePicker {
   Future<String?> pickOpen();
   Future<String?> pickSave(String suggestedName);
+
+  /// Where to save a file for a spreadsheet.
+  Future<String?> pickTable(String suggestedName);
 }
 
 /// Files on this computer. The studio's own files go in
@@ -177,6 +184,33 @@ class DiskStorage implements StudioStorage {
   }
 
   @override
+  Future<bool> usage(int from, String? Function(List<int> more) next) async {
+    await folder.create(recursive: true);
+    // Locked from reading to writing, so a second window of the app waits and
+    // then sees what this one added.
+    final f = await _own('usage.jsonl').open(mode: FileMode.append);
+    try {
+      await f.lock(FileLock.blockingExclusive);
+      final length = await f.length();
+      if (from > length) return false;
+      await f.setPosition(from);
+      final add = next(await f.read(length - from));
+      if (add == null) return true;
+      await f.setPosition(length);
+      try {
+        await f.writeFrom(utf8.encode(add));
+        await f.flush();
+      } on Object {
+        await f.truncate(length);
+        rethrow;
+      }
+      return true;
+    } finally {
+      await f.close();
+    }
+  }
+
+  @override
   Future<String> readFile(String path) => File(path).readAsString();
   @override
   Future<void> writeFile(String path, String text) => _write(File(path), text);
@@ -205,6 +239,19 @@ class SystemFilePicker implements FilePicker {
     final p = at.path;
     return p.toLowerCase().endsWith('.json') ? p : '$p.json';
   }
+
+  @override
+  Future<String?> pickTable(String suggestedName) async {
+    final at = await getSaveLocation(
+      suggestedName: suggestedName,
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'Spreadsheet (CSV)', extensions: ['csv']),
+      ],
+    );
+    if (at == null) return null;
+    final p = at.path;
+    return p.toLowerCase().endsWith('.csv') ? p : '$p.csv';
+  }
 }
 
 /// Everything in memory, for tests.
@@ -214,6 +261,9 @@ class MemoryStorage implements StudioStorage {
 
   /// The chats by id; null stands for a file that can't be read.
   final chats = <String, String?>{};
+
+  /// The usage record.
+  String usageText = '';
   int recoveryWrites = 0;
 
   @override
@@ -249,6 +299,14 @@ class MemoryStorage implements StudioStorage {
   @override
   Future<void> deleteChat(String id) async => chats.remove(id);
   @override
+  Future<bool> usage(int from, String? Function(List<int> more) next) async {
+    final bytes = utf8.encode(usageText);
+    if (from > bytes.length) return false;
+    usageText += next(bytes.sublist(from)) ?? '';
+    return true;
+  }
+
+  @override
   Future<String> readFile(String path) async =>
       files[path] ?? (throw FileSystemException('No such file', path));
   @override
@@ -267,4 +325,7 @@ class FakeFilePicker implements FilePicker {
     lastSuggested = suggestedName;
     return save;
   }
+
+  @override
+  Future<String?> pickTable(String suggestedName) => pickSave(suggestedName);
 }

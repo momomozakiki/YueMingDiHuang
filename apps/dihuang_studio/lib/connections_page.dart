@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'key_store.dart';
 import 'presets.dart';
 import 'saving_box.dart';
+import 'usage_part.dart';
 
 /// Tests a connection; the app uses [testConnection], tests a fake.
 typedef ConnectionTester = Future<ConnectionReport> Function(
@@ -29,6 +30,10 @@ class ConnectionsPage extends StatefulWidget {
     required this.tester,
     required this.keyProblem,
     required this.usedBy,
+    required this.spend,
+    required this.chatName,
+    required this.onExport,
+    this.clock = DateTime.now,
     this.first,
   });
 
@@ -49,6 +54,16 @@ class ConnectionsPage extends StatefulWidget {
 
   /// The names of what uses the connection with this id.
   final List<String> Function(String id) usedBy;
+
+  /// The limits and what is counted against them.
+  final SpendGuard spend;
+
+  /// The name of a chat, or null for one that was deleted.
+  final String? Function(String id) chatName;
+
+  /// Saves the paid calls of a service as a file; gives back what to say.
+  final Future<String?> Function(String service) onExport;
+  final DateTime Function() clock;
 
   /// The connection to show first; the first one in the list without it.
   final String? first;
@@ -87,12 +102,14 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
     super.initState();
     _lib.addListener(_changed);
     _keys.addListener(_changed);
+    widget.spend.addListener(_changed);
   }
 
   @override
   void dispose() {
     _lib.removeListener(_changed);
     _keys.removeListener(_changed);
+    widget.spend.removeListener(_changed);
     _keyText.dispose();
     _otherName.dispose();
     _otherAddress.dispose();
@@ -311,6 +328,12 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
           : ('Needs a key', null);
     }
     if (_testing.contains(c.id)) return ('Testing', null);
+    if (SpendGuard.costs(c)) {
+      final s = widget.spend.stateOf(c, widget.profiles[c.engine]);
+      if (s.limit != null && s.counted >= s.limit!) {
+        return ('Limit reached', false);
+      }
+    }
     final r = widget.reports[c.id];
     if (r == null) return ('Not tested', null);
     if (r.ok) {
@@ -484,6 +507,22 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
         _section('Model settings', _modelSettings(c, p)),
       _section('Test', _testPart(c)),
       _section('Privacy', _privacy(c)),
+      _section('Usage and limit', [
+        UsagePart(
+          key: ValueKey('usage-${c.id}'),
+          connection: c,
+          profile: widget.profiles[c.engine],
+          spend: widget.spend,
+          boxes: _boxes,
+          chatName: widget.chatName,
+          clock: widget.clock,
+          onPrices: (own) => _change(_now(c).copyWith(ownPrices: () => own)),
+          onExport: (service) async {
+            final said = await widget.onExport(service);
+            if (said != null && mounted) _say(said);
+          },
+        ),
+      ]),
       _section('Used by', _users(c)),
       _advanced(c),
     ], key: ValueKey('connection-pane-${c.id}'));
@@ -1062,6 +1101,8 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
                     'Graphs that use it keep its id and show it as missing '
                         'until you pick another connection.',
                     if (keyGoes) 'Its saved key is deleted too.',
+                    if (SpendGuard.costs(c))
+                      'The money already counted stays counted.',
                   ].join(' '),
                   key: const ValueKey('delete-text'),
                 ),

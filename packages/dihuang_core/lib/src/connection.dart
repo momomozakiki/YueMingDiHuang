@@ -2,6 +2,7 @@ import 'dart:io' show InternetAddress;
 
 import 'graph.dart';
 import 'node_type.dart';
+import 'price.dart';
 import 'problem.dart';
 
 /// How private the data sent over a connection may be, lowest first. Same
@@ -80,6 +81,7 @@ class Connection {
     this.enabled = true,
     this.keyStored = false,
     this.modelSettings = const {},
+    this.ownPrices,
   }) : maxLabel = maxLabel ?? (hosted ? DataLabel.public : DataLabel.secret);
 
   /// Lower case letters, digits, `_` and `-`, starting with a letter.
@@ -124,6 +126,10 @@ class Connection {
   /// setting that isn't here is left to the server.
   final Map<String, Object> modelSettings;
 
+  /// Prices the person typed, by model. They go before the ones the app
+  /// knows; a service the app has no prices for needs them.
+  final PriceList? ownPrices;
+
   /// True when the key comes from the app's own key store.
   bool get usesStoredKey => credentialRef == null && keyStored;
 
@@ -150,6 +156,7 @@ class Connection {
     'enabled',
     'credential_stored',
     'model_settings',
+    'own_prices',
   };
 
   /// Field names that suggest someone put a key in the file.
@@ -182,6 +189,7 @@ class Connection {
     bool? enabled,
     bool? keyStored,
     Map<String, Object>? modelSettings,
+    PriceList? Function()? ownPrices,
   }) => Connection(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -198,6 +206,7 @@ class Connection {
     enabled: enabled ?? this.enabled,
     keyStored: keyStored ?? this.keyStored,
     modelSettings: modelSettings ?? this.modelSettings,
+    ownPrices: ownPrices == null ? this.ownPrices : ownPrices(),
   );
 
   Map<String, Object?> toJson() => {
@@ -218,6 +227,7 @@ class Connection {
     if (!enabled) 'enabled': false,
     if (keyStored) 'credential_stored': true,
     if (modelSettings.isNotEmpty) 'model_settings': modelSettings,
+    'own_prices': ?ownPrices?.toJson(),
   };
 
   /// Reads one connection. Returns null with the problems when it can't be
@@ -342,6 +352,10 @@ class Connection {
         ids,
       );
     }
+    final ownPrices = PriceList.fromJson(json['own_prices']);
+    if (json['own_prices'] != null && ownPrices == null) {
+      p('bad_connection', '"own_prices" has a wrong part.', ids);
+    }
     if (problems.isNotEmpty ||
         name == null ||
         engine == null ||
@@ -366,6 +380,7 @@ class Connection {
       enabled: enabled,
       keyStored: keyStored,
       modelSettings: settings ?? const {},
+      ownPrices: ownPrices,
     );
     // The host rule depends on a setting that may change, so loading checks
     // the shape only; a call checks the host again.
