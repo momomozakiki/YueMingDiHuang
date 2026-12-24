@@ -1,0 +1,581 @@
+import 'dart:convert';
+
+import 'package:dihuang_core/dihuang_core.dart';
+import 'package:dihuang_studio/chat_screen.dart';
+import 'package:dihuang_studio/main.dart';
+import 'package:dihuang_studio/storage.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:yueming_dihuang/yueming_dihuang.dart';
+
+import 'menu.dart';
+import 'run_test.dart' show FakeChat, fakeKey, localEngine, paidService;
+
+/// The chat screen in the whole studio, with a pretend model.
+
+late MemoryStorage disk;
+late FakeChat chat;
+late DateTime now;
+
+Finder byKey(String key) => find.byKey(ValueKey(key));
+
+Future<DihuangStudioState> studio(
+  WidgetTester tester, {
+  List<Connection>? library,
+  Size size = const Size(1280, 800),
+  bool onChat = true,
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  disk.connections = jsonEncode({
+    'format': 'yueming_dihuang.connections',
+    'version': 1,
+    'connections': [
+      for (final c in library ?? [localEngine]) c.toJson(),
+    ],
+  });
+  await tester.pumpWidget(
+    DihuangStudio(
+      key: UniqueKey(),
+      storage: disk,
+      chat: chat.call,
+      readEnvironment: (name) => name == 'PAID_API_KEY' ? fakeKey : null,
+      tester: (c, limits) async => const ConnectionReport(
+        models: ModelListResult.ok(['small-model', 'big-model']),
+      ),
+      clock: () => now,
+      retryWait: (_) async {},
+      onQuit: () {},
+    ),
+  );
+  await tester.pumpAndSettle();
+  final s = tester.state<DihuangStudioState>(find.byType(DihuangStudio));
+  if (onChat && !s.onChat) {
+    s.showChat();
+    await tester.pumpAndSettle();
+  }
+  return s;
+}
+
+Future<void> tapKey(WidgetTester tester, String key) async {
+  await tester.tap(byKey(key));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 50));
+}
+
+/// Types in the message box and presses Enter.
+Future<void> say(WidgetTester tester, String text) async {
+  await tester.enterText(byKey('chat-message'), text);
+  await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+  await tester.pump();
+  await tester.pump();
+}
+
+Future<void> hear(WidgetTester tester, String text) async {
+  chat.answer(text);
+  await tester.pumpAndSettle();
+}
+
+String typed(WidgetTester tester, String key) =>
+    tester.widget<TextField>(byKey(key)).controller!.text;
+
+String said(WidgetTester tester, String key) => [
+  for (final t in tester.widgetList<Text>(
+    find.descendant(
+      of: byKey(key),
+      matching: find.byType(Text),
+      matchRoot: true,
+    ),
+  ))
+    t.data ?? t.textSpan!.toPlainText(),
+].join(' ');
+
+/// The names in the list, top to bottom.
+List<String> listed(WidgetTester tester) {
+  final s = tester.state<DihuangStudioState>(find.byType(DihuangStudio));
+  final at = {
+    for (final c in s.chats.all)
+      if (byKey('chat-${c.id}').evaluate().isNotEmpty)
+        c.name: tester.getTopLeft(byKey('chat-${c.id}')).dy,
+  };
+  return at.keys.toList()..sort((a, b) => at[a]!.compareTo(at[b]!));
+}
+
+void main() {
+  setUp(() {
+    // Each test starts the app afresh, so its assets are read afresh.
+    rootBundle.clear();
+    disk = MemoryStorage();
+    chat = FakeChat();
+    now = DateTime(2026, 12, 24, 9, 5);
+  });
+
+  testWidgets('the switch at the top moves between canvas and chat, and the '
+      'canvas is as it was', (tester) async {
+    final s = await studio(tester, onChat: false);
+    expect(find.byType(ChatScreen), findsNothing);
+    expect(byKey('studio-title'), findsOneWidget);
+    s.canvas.selectAll();
+    final nodes = s.canvas.selected.length;
+    await tester.tap(find.text('Chat'));
+    await tester.pumpAndSettle();
+    expect(s.onChat, isTrue);
+    expect(find.byType(ChatScreen), findsOneWidget);
+    expect(find.byType(NodeCanvas), findsNothing);
+    expect(byKey('studio-run'), findsNothing);
+    // Keys on Chat don't reach the canvas under it.
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(s.running, isFalse);
+    expect(chat.calls, isEmpty);
+    await tester.tap(find.text('Canvas'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NodeCanvas), findsOneWidget);
+    expect(s.canvas.selected, hasLength(nodes));
+    expect(s.doc.editor.graph.nodes, hasLength(4));
+  });
+
+  testWidgets('a message is sent with Enter, streams in and is kept', (
+    tester,
+  ) async {
+    final s = await studio(tester);
+    expect(byKey('chat-empty'), findsOneWidget);
+    expect(find.text('Nothing sent yet.'), findsOneWidget);
+    await say(tester, 'What is **GRANT**?');
+    expect(typed(tester, 'chat-message'), '');
+    expect(find.text('What is **GRANT**?'), findsWidgets);
+    expect(said(tester, 'chat-live-status'), 'Asking Engine on this PC…');
+    chat.piece('', thinking: 'Let me see.');
+    await tester.pump();
+    expect(said(tester, 'chat-live-status'), 'Thinking…');
+    chat.piece('It gives **rights**');
+    await tester.pump();
+    expect(
+      find.textContaining('It gives rights', findRichText: true),
+      findsOneWidget,
+    );
+    chat.finish(
+      const ChatResult.ok(
+        content: 'It gives **rights**.',
+        thinking: 'Let me see.',
+        inputTokens: 1061,
+        outputTokens: 188,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(byKey('chat-live'), findsNothing);
+    expect(find.text('Let me see.'), findsNothing, reason: 'folded');
+    await tapKey(tester, 'chat-thinking');
+    expect(find.text('Let me see.'), findsOneWidget);
+    expect(said(tester, 'chat-tokens-sent'), '1,061');
+    expect(said(tester, 'chat-tokens-written'), '188');
+    // The second reply has no counts, so the sums say they may be more.
+    await say(tester, 'And REVOKE?');
+    expect(chat.calls.last.$2.messages, hasLength(3));
+    await hear(tester, 'It takes them.');
+    expect(said(tester, 'chat-tokens-sent'), '1,061 or more');
+
+    // The same chat after a restart.
+    final id = s.desk.current.id;
+    final again = await studio(tester);
+    expect(again.desk.current.id, id);
+    expect(
+      find.textContaining('It takes them.', findRichText: true),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('Shift+Enter makes a line, and Enter ends a word being '
+      'composed', (tester) async {
+    await studio(tester);
+    await tester.enterText(byKey('chat-message'), 'One');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(chat.calls, isEmpty);
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'ni hao',
+        selection: TextSelection.collapsed(offset: 6),
+        composing: TextRange(start: 0, end: 6),
+      ),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(chat.calls, isEmpty);
+    tester.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: '你好',
+        selection: TextSelection.collapsed(offset: 2),
+      ),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(chat.calls.single.$2.messages.single.content, '你好');
+    await hear(tester, '你好！');
+  });
+
+  testWidgets('two chats at once, the newest first; drafts stay apart', (
+    tester,
+  ) async {
+    final s = await studio(tester);
+    await say(tester, 'First chat');
+    final first = s.desk.current.id;
+    now = now.add(const Duration(minutes: 1));
+    await tapKey(tester, 'chat-new');
+    expect(byKey('chat-empty'), findsOneWidget);
+    await tester.enterText(byKey('chat-message'), 'a draft');
+    expect(listed(tester), ['New chat', 'First chat']);
+    expect(find.text('Answering'), findsOneWidget);
+    await tapKey(tester, 'chat-$first');
+    expect(typed(tester, 'chat-message'), '');
+    expect(byKey('chat-stop'), findsOneWidget);
+    now = now.add(const Duration(minutes: 1));
+    await hear(tester, 'Done here.');
+    expect(listed(tester), ['First chat', 'New chat']);
+    expect(byKey('chat-send'), findsOneWidget);
+    await tester.tap(find.text('New chat').last);
+    await tester.pumpAndSettle();
+    expect(typed(tester, 'chat-message'), 'a draft');
+  });
+
+  testWidgets('Stop keeps what has arrived; Try again asks anew', (
+    tester,
+  ) async {
+    final s = await studio(tester);
+    await say(tester, 'Tell me');
+    await tapKey(tester, 'chat-stop');
+    await tester.pumpAndSettle();
+    expect(said(tester, 'chat-problem'), contains('Stopped.'));
+    await tapKey(tester, 'chat-again');
+    expect(chat.calls, hasLength(2));
+    chat.finish(
+      const ChatResult.failed(
+        'cut_off',
+        'The reply stopped before it was finished.',
+        content: 'Once',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Once', findRichText: true), findsOneWidget);
+    expect(said(tester, 'chat-problem'), contains('before it was finished'));
+    // A new question goes on from there, and the old one can't be redone.
+    await say(tester, 'Go on');
+    await hear(tester, 'upon a time');
+    expect(byKey('chat-again'), findsNothing);
+    expect(s.desk.current.messages, hasLength(4));
+  });
+
+  testWidgets('a paid message asks first; Cancel sends nothing and keeps '
+      'the text', (tester) async {
+    await studio(tester, library: [paidService]);
+    expect(said(tester, 'chat-where'), 'Data leaves this PC');
+    await say(tester, 'Hello');
+    await tester.pumpAndSettle();
+    expect(find.text('Send this message?'), findsOneWidget);
+    expect(find.textContaining('this message may cost money'), findsOneWidget);
+    await tester.tap(byKey('approve-cancel'));
+    await tester.pumpAndSettle();
+    expect(chat.calls, isEmpty);
+    expect(typed(tester, 'chat-message'), 'Hello');
+    expect(said(tester, 'chat-notice'), 'Cancelled. Nothing was sent.');
+    await tapKey(tester, 'chat-send');
+    await tester.pumpAndSettle();
+    await tester.tap(byKey('approve-run'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(chat.calls, hasLength(1));
+    expect(byKey('chat-notice'), findsNothing);
+    await hear(tester, 'Hi');
+  });
+
+  testWidgets('a key typed in the message box goes nowhere', (tester) async {
+    await studio(tester);
+    await say(tester, 'Use $fakeKey');
+    expect(said(tester, 'chat-notice'), contains('looks like a key'));
+    expect(chat.calls, isEmpty);
+    expect(disk.chats, isEmpty);
+  });
+
+  testWidgets('a chat is renamed, found, deleted and brought back', (
+    tester,
+  ) async {
+    final s = await studio(tester);
+    await say(tester, 'Plan the trip to Penang');
+    await hear(tester, 'Take the train.');
+    final id = s.desk.current.id;
+    await tester.enterText(byKey('field-chat-name'), 'Penang');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(listed(tester), ['Penang']);
+    expect(disk.chats[id], contains('"name": "Penang"'));
+    now = now.add(const Duration(minutes: 1));
+    await tapKey(tester, 'chat-new');
+    expect(listed(tester), ['New chat', 'Penang']);
+    await tester.enterText(byKey('chat-find'), 'TRAIN');
+    await tester.pump();
+    expect(listed(tester), ['Penang']);
+    await tester.enterText(byKey('chat-find'), 'nowhere');
+    await tester.pump();
+    expect(find.text('No chat has those words.'), findsOneWidget);
+    await tapKey(tester, 'chat-find-clear');
+    await tapKey(tester, 'chat-$id');
+    await tapKey(tester, 'chat-delete');
+    expect(listed(tester), ['New chat']);
+    expect(find.text('Deleted "Penang"'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(disk.chats, isEmpty);
+    await tapKey(tester, 'chat-undo');
+    expect(s.desk.current.id, id);
+    expect(byKey('chat-removed'), findsNothing);
+    expect(disk.chats.keys, [id]);
+  });
+
+  testWidgets('the right side: model, instructions and settings of this '
+      'chat only', (tester) async {
+    final plain = localEngine.copyWith(engine: 'ollama');
+    final s = await studio(
+      tester,
+      library: [plain, paidService],
+      size: const Size(1280, 1200),
+    );
+    // After a test, the other models of a server can be picked too.
+    s.openConnections();
+    await tester.pumpAndSettle();
+    await tapKey(tester, 'test-local');
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byWidgetPredicate((w) => w is DropdownButtonFormField),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Paid service: m1'), findsWidgets);
+    await tester.tap(byKey('chat-pick-local-big-model').last);
+    await tester.pumpAndSettle();
+    Future<void> type(String box, String text) async {
+      await tester.ensureVisible(byKey('field-$box'));
+      await tester.enterText(byKey('field-$box'), text);
+      await tester.pump();
+    }
+
+    await type('chat-instructions', 'Answer in Chinese.');
+    await type('chat-longest_reply', '5');
+    expect(find.textContaining('Must be 16 to'), findsOneWidget);
+    await type('chat-longest_reply', '256');
+    await type('chat-temperature', '0.2');
+    // Sending saves what is still in the boxes.
+    await say(tester, 'Hi');
+    final (c, request) = chat.calls.single;
+    expect(c.model, 'big-model');
+    expect(request.maxTokens, 256);
+    expect(c.modelSettings['temperature'], 0.2);
+    expect(request.messages.first.content, 'Answer in Chinese.');
+    await hear(tester, '你好');
+    expect(s.connections.byId('local')!.modelSettings, isEmpty);
+    expect(s.connections.byId('local')!.model, 'small-model');
+    // The Connections page names the chats that use a connection.
+    s.openConnections();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Chat: Hi'), findsOneWidget);
+  });
+
+  testWidgets('a deleted connection is said, and another one works', (
+    tester,
+  ) async {
+    final s = await studio(tester, library: [localEngine, paidService]);
+    await say(tester, 'Hi');
+    await hear(tester, 'Hello');
+    s.connections.remove('local');
+    await tester.pumpAndSettle();
+    expect(find.text('Its connection is gone. Pick another.'), findsOneWidget);
+    await say(tester, 'More');
+    expect(said(tester, 'chat-notice'), contains('Pick another model'));
+    expect(typed(tester, 'chat-message'), 'More');
+  });
+
+  testWidgets('with no connection it leads to the Connections page', (
+    tester,
+  ) async {
+    await studio(tester, library: const []);
+    expect(find.text('Add a model first'), findsOneWidget);
+    await tapKey(tester, 'chat-add-connection');
+    await tester.pumpAndSettle();
+    expect(byKey('connections-add'), findsOneWidget);
+  });
+
+  testWidgets('a long chat opens at its end, follows a reply, and stays put '
+      'when scrolled up', (tester) async {
+    disk.chats['long'] = SavedChat(
+      id: 'long',
+      created: now,
+      name: 'Long',
+      connection: 'local',
+      messages: [
+        for (var i = 0; i < 60; i++) ...[
+          SavedMessage.user('Question $i', at: now),
+          SavedMessage.reply(
+            'Answer $i\n\n${'words that wrap ' * (i % 7) * 20}',
+            at: now,
+            leftOut: i == 59 ? 100 : 0,
+          ),
+        ],
+      ],
+    ).toText();
+    await studio(tester);
+    Finder text(String t) => find.textContaining(t, findRichText: true);
+    expect(text('Answer 59').hitTestable(), findsOneWidget);
+    expect(find.text('Question 0'), findsNothing);
+    ScrollPosition at() => tester
+        .widget<ListView>(
+          find.descendant(
+            of: find.byType(SelectionArea),
+            matching: find.byType(ListView),
+          ),
+        )
+        .controller!
+        .position;
+    await say(tester, 'One more');
+    chat.piece('Line\n\n' * 60);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(at().extentAfter, lessThan(1));
+    // Reading further up isn't disturbed by what comes in.
+    at().jumpTo(at().pixels - 900);
+    await tester.pump();
+    final before = at().pixels;
+    chat.piece('More\n\n' * 30);
+    await tester.pump();
+    await tester.pump();
+    expect(at().pixels, before);
+    chat.answer('Done.');
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('the line above which nothing is sent any more', (tester) async {
+    disk.settings = jsonEncode({
+      'format': settingsFormatName,
+      'version': 1,
+      'values': {'chat.send_tokens': 500},
+    });
+    await studio(tester, size: const Size(1280, 1400));
+    await say(tester, 'old ${'x' * 1200}');
+    await hear(tester, 'a');
+    expect(byKey('chat-left-out'), findsNothing);
+    await say(tester, 'new ${'y' * 1200}');
+    expect(byKey('chat-left-out'), findsOneWidget);
+    await hear(tester, 'b');
+    expect(chat.calls.last.$2.messages, hasLength(1));
+    expect(
+      tester.getTopLeft(byKey('chat-left-out')).dy,
+      greaterThan(tester.getTopLeft(find.textContaining('old x').last).dy),
+    );
+  });
+
+  testWidgets('a damaged chat file is said at start; the others open', (
+    tester,
+  ) async {
+    disk.chats['bad'] = '{"format":';
+    disk.chats['good'] = SavedChat(
+      id: 'good',
+      created: now,
+      name: 'Good',
+      messages: [SavedMessage.user('Hi', at: now)],
+    ).toText();
+    await studio(tester, onChat: false);
+    expect(find.text('Some of your chats could not be opened'), findsOneWidget);
+    expect(find.textContaining('bad.json: It is damaged'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Chat'));
+    await tester.pumpAndSettle();
+    expect(listed(tester), ['Good']);
+    expect(find.text('This has no reply yet.'), findsOneWidget);
+    expect(disk.chats['bad'], '{"format":');
+  });
+
+  testWidgets('menus and Ctrl+N follow the screen', (tester) async {
+    final s = await studio(tester);
+    await say(tester, 'Hi');
+    await hear(tester, 'Hello');
+    now = now.add(const Duration(minutes: 1));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(listed(tester), ['New chat', 'Hi']);
+    expect(s.onChat, isTrue);
+    await openMenu(tester, 'edit');
+    expect(
+      tester.widget<MenuItemButton>(byKey('studio-select-all')).onPressed,
+      isNull,
+    );
+    await openMenu(tester, 'edit');
+    await tapMenu(tester, 'studio-view-canvas');
+    expect(s.onChat, isFalse);
+    await tapMenu(tester, 'studio-new-chat');
+    expect(s.onChat, isTrue);
+    // A new graph is made on the canvas, so that is what shows.
+    await tapMenu(tester, 'studio-new');
+    expect(s.onChat, isFalse);
+  });
+
+  testWidgets('a run on the canvas goes on while Chat is open', (tester) async {
+    final s = await studio(tester, onChat: false);
+    await tapKey(tester, 'studio-run');
+    expect(s.running, isTrue);
+    s.showChat();
+    await tester.pump();
+    expect(find.text('Stop the run'), findsOneWidget);
+    await hear(tester, 'From the canvas');
+    expect(s.running, isFalse);
+    expect(s.lastRun!.outcome, RunOutcome.done);
+    expect(s.desk.current.isEmpty, isTrue);
+  });
+
+  testWidgets('the right side folds away and stays so; the app can start on '
+      'Chat', (tester) async {
+    final s = await studio(tester);
+    expect(byKey('chat-where'), findsOneWidget);
+    await tapKey(tester, 'chat-side');
+    expect(byKey('chat-where'), findsNothing);
+    s.settings.change('chat.open_first', true, author: Author.owner);
+    final again = await studio(tester, onChat: false);
+    expect(again.onChat, isTrue);
+    expect(byKey('chat-where'), findsNothing);
+  });
+
+  testWidgets('closing the app stops a reply and keeps what came', (
+    tester,
+  ) async {
+    final s = await studio(tester);
+    await say(tester, 'Tell me');
+    await tester.enterText(byKey('field-chat-instructions'), 'Slowly.');
+    await s.exitApp();
+    await tester.pumpAndSettle();
+    final id = s.desk.current.id;
+    final kept = SavedChat.fromText(id, disk.chats[id]!);
+    expect(kept.messages.last.problemCode, 'stopped');
+    expect(kept.instructions, 'Slowly.');
+  });
+
+  testWidgets('it fits the smallest window, 960 by 600', (tester) async {
+    await studio(tester, size: const Size(960, 600));
+    await say(tester, 'A long question ${'with many words ' * 30}');
+    await hear(
+      tester,
+      '| A | B | C |\n|-|-|-|\n| ${'wide ' * 20} | ${'wide ' * 20} | c |\n\n'
+      '```\n${'long line ' * 40}\n```',
+    );
+    expect(tester.takeException(), isNull);
+    expect(byKey('chat-send').hitTestable(), findsOneWidget);
+    expect(find.byType(ChatScreen), findsOneWidget);
+  });
+}

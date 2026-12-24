@@ -67,7 +67,9 @@ class FakeChat {
       _onPiece!(ChatPiece(content: content, thinking: thinking));
 
   void answer(String content, {String thinking = ''}) =>
-      _done!.complete(ChatResult.ok(content: content, thinking: thinking));
+      finish(ChatResult.ok(content: content, thinking: thinking));
+
+  void finish(ChatResult r) => _done!.complete(r);
 }
 
 late MemoryStorage disk;

@@ -1135,3 +1135,36 @@ Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
 - `apps/dihuang_studio/test/chat_library_test.dart`: real files on disk. A restart, a save that
   stopped in the middle, damaged files next to good ones, delete and Undo while a save is under
   way, and a full disk.
+
+### Chat 4: The chat screen
+
+Goal: plain chat in three columns, beside the canvas.
+
+- [x] Canvas and Chat are a switch in the top bar and in the View menu. The canvas stays as it is
+      underneath, and a run on it goes on; no key pressed on Chat reaches it.
+- [x] Left: New chat (Ctrl+N), a search over names and messages, and a box for each chat with its
+      connection and when it was last used. A chat can be renamed, and deleted with Undo.
+- [x] Middle: replies stream in, with headings, lists, tables and code drawn as such and the
+      model's thinking folded. Enter sends, Shift+Enter makes a line, and Enter that ends a word
+      being composed, as in Chinese, doesn't send.
+- [x] Stop keeps what has arrived. A reply that failed says why, and Try again asks anew.
+- [x] Every message sends the chat so far. Past the size in Settings, or the model's own, the
+      oldest messages are left out and a line in the chat says so.
+- [x] Right: the model, whether data leaves this PC, the tokens the server counted, and
+      instructions, longest reply and randomness for this chat only.
+- [x] A paid message asks as a paid run does. A message that holds what looks like a key isn't sent.
+- [x] A reply on its way is written to disk every 5 seconds, and closing the app keeps what came.
+
+Not here yet: cache, thinking and speed figures (chat 5), cost and the spending limit (chat 6),
+and Plan first and Memory (chats 8 and 9). Nothing on the screen stands in for them.
+
+Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
+
+- `apps/dihuang_studio/test/chat_desk_test.dart`: sending, two chats at once, paid questions, seven
+  reasons not to send, long chats, deleting while a reply comes in, and a restart in the middle of
+  one; then two turns, Stop, a refused key and a server that isn't running over real sockets.
+- `apps/dihuang_studio/test/chat_screen_test.dart`: the screen in the whole studio, with keys and
+  mouse, also in the smallest window (960 by 600).
+- `apps/dihuang_studio/test/chat_text_test.dart`: how a reply is read and drawn.
+- Not proven: a real Windows PC, a Chinese input method there, and a real Ollama, SGLang or
+  DeepSeek. No paid message was sent.

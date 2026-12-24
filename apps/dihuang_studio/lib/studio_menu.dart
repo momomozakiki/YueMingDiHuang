@@ -1,6 +1,7 @@
 import 'package:dihuang_core/dihuang_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yueming_dihuang/yueming_dihuang.dart';
 
 import 'main.dart';
 
@@ -38,6 +39,11 @@ const studioShortcuts = <String, List<StudioShortcut>>{
     (keys: 'Space + drag', action: 'Pan'),
     (keys: 'Esc', action: 'Clear the selection, or leave a subgraph'),
   ],
+  'Chat': [
+    (keys: 'Ctrl+N', action: 'New chat'),
+    (keys: 'Enter', action: 'Send the message'),
+    (keys: 'Shift+Enter', action: 'New line'),
+  ],
   'Run': [(keys: 'Ctrl+Enter', action: 'Run the graph')],
   'Tools': [
     (keys: 'Ctrl+,', action: 'Settings'),
@@ -67,7 +73,7 @@ class StudioMenuBar extends StatelessWidget {
       ),
       children: [
         _menu('file', 'File', _file()),
-        _menu('edit', 'Edit', _edit()),
+        _menu('edit', 'Edit', _onCanvas(_edit())),
         _menu('view', 'View', _view()),
         _menu('run', 'Run', _run()),
         _menu('tools', 'Tools', _tools()),
@@ -98,12 +104,41 @@ class StudioMenuBar extends StatelessWidget {
 
   static const _ctrl = _Keys.ctrl;
 
+  /// Items that work on the graph: grey while Chat is shown.
+  List<Widget> _onCanvas(List<Widget> items) => !studio.onChat
+      ? items
+      : [
+          for (final w in items)
+            switch (w) {
+              MenuItemButton() => MenuItemButton(
+                key: w.key,
+                shortcut: w.shortcut,
+                leadingIcon: w.leadingIcon,
+                child: w.child,
+              ),
+              CheckboxMenuButton() => CheckboxMenuButton(
+                key: w.key,
+                value: w.value,
+                onChanged: null,
+                child: w.child,
+              ),
+              _ => w,
+            },
+        ];
+
   List<Widget> _file() => [
     _item(
+      'studio-new-chat',
+      'New chat',
+      studio.newChat,
+      shortcut: studio.onChat ? _ctrl(LogicalKeyboardKey.keyN) : null,
+      icon: Icons.add_comment_outlined,
+    ),
+    _item(
       'studio-new',
-      'New',
+      studio.onChat ? 'New graph' : 'New',
       studio.newGraph,
-      shortcut: _ctrl(LogicalKeyboardKey.keyN),
+      shortcut: studio.onChat ? null : _ctrl(LogicalKeyboardKey.keyN),
       icon: Icons.note_add_outlined,
     ),
     _item(
@@ -226,66 +261,89 @@ class StudioMenuBar extends StatelessWidget {
     final w = studio.workspace;
     final minimap = studio.settings.value('canvas.minimap') == true;
     return [
-      _item(
-        'studio-zoom-in',
-        'Zoom in',
-        () => c.zoomSteps(1),
-        shortcut: const CharacterActivator('+'),
-        icon: Icons.zoom_in,
+      RadioMenuButton<bool>(
+        key: const ValueKey('studio-view-canvas'),
+        value: false,
+        groupValue: studio.onChat,
+        onChanged: (_) => studio.showCanvas(),
+        child: const Text('Canvas'),
       ),
-      _item(
-        'studio-zoom-out',
-        'Zoom out',
-        () => c.zoomSteps(-1),
-        shortcut: const CharacterActivator('-'),
-        icon: Icons.zoom_out,
-      ),
-      _item(
-        'studio-zoom-reset',
-        'Actual size',
-        c.resetZoom,
-        shortcut: const CharacterActivator('0'),
-      ),
-      _item(
-        'studio-fit',
-        'Fit the graph',
-        c.fit,
-        shortcut: const CharacterActivator('.'),
-        icon: Icons.fit_screen_outlined,
+      RadioMenuButton<bool>(
+        key: const ValueKey('studio-view-chat'),
+        value: true,
+        groupValue: studio.onChat,
+        onChanged: (_) => studio.showChat(),
+        child: const Text('Chat'),
       ),
       const Divider(height: 1),
-      CheckboxMenuButton(
-        key: const ValueKey('studio-view-nodes'),
-        value: w.library,
-        onChanged: (_) => w.toggleLibrary(),
-        child: const Text('Nodes panel'),
-      ),
-      CheckboxMenuButton(
-        key: const ValueKey('studio-view-dashboard'),
-        value: w.showDashboard,
-        onChanged: (_) => w.toggleDashboard(),
-        child: const Text('Dashboard'),
-      ),
-      CheckboxMenuButton(
-        key: const ValueKey('studio-view-minimap'),
-        value: minimap,
-        onChanged: (_) => studio.settings.change(
-          'canvas.minimap',
-          !minimap,
-          author: Author.owner,
-        ),
-        child: const Text('Minimap'),
-      ),
-      const Divider(height: 1),
-      _item(
-        'studio-leave-subgraph',
-        'Back out of subgraph',
-        studio.path.isEmpty ? null : studio.leaveSubgraph,
-        shortcut: const SingleActivator(LogicalKeyboardKey.escape),
-        icon: Icons.arrow_upward,
-      ),
+      ..._onCanvas(_viewOfGraph(c, w, minimap: minimap)),
     ];
   }
+
+  List<Widget> _viewOfGraph(
+    CanvasController c,
+    WorkspaceController w, {
+    required bool minimap,
+  }) => [
+    _item(
+      'studio-zoom-in',
+      'Zoom in',
+      () => c.zoomSteps(1),
+      shortcut: const CharacterActivator('+'),
+      icon: Icons.zoom_in,
+    ),
+    _item(
+      'studio-zoom-out',
+      'Zoom out',
+      () => c.zoomSteps(-1),
+      shortcut: const CharacterActivator('-'),
+      icon: Icons.zoom_out,
+    ),
+    _item(
+      'studio-zoom-reset',
+      'Actual size',
+      c.resetZoom,
+      shortcut: const CharacterActivator('0'),
+    ),
+    _item(
+      'studio-fit',
+      'Fit the graph',
+      c.fit,
+      shortcut: const CharacterActivator('.'),
+      icon: Icons.fit_screen_outlined,
+    ),
+    const Divider(height: 1),
+    CheckboxMenuButton(
+      key: const ValueKey('studio-view-nodes'),
+      value: w.library,
+      onChanged: (_) => w.toggleLibrary(),
+      child: const Text('Nodes panel'),
+    ),
+    CheckboxMenuButton(
+      key: const ValueKey('studio-view-dashboard'),
+      value: w.showDashboard,
+      onChanged: (_) => w.toggleDashboard(),
+      child: const Text('Dashboard'),
+    ),
+    CheckboxMenuButton(
+      key: const ValueKey('studio-view-minimap'),
+      value: minimap,
+      onChanged: (_) => studio.settings.change(
+        'canvas.minimap',
+        !minimap,
+        author: Author.owner,
+      ),
+      child: const Text('Minimap'),
+    ),
+    const Divider(height: 1),
+    _item(
+      'studio-leave-subgraph',
+      'Back out of subgraph',
+      studio.path.isEmpty ? null : studio.leaveSubgraph,
+      shortcut: const SingleActivator(LogicalKeyboardKey.escape),
+      icon: Icons.arrow_upward,
+    ),
+  ];
 
   List<Widget> _run() {
     final building = studio.building != null;
@@ -294,7 +352,7 @@ class StudioMenuBar extends StatelessWidget {
       _item(
         'studio-menu-run',
         'Run',
-        studio.running ? null : studio.run,
+        studio.running || studio.onChat ? null : studio.run,
         shortcut: _ctrl(LogicalKeyboardKey.enter),
         icon: Icons.play_arrow,
       ),
@@ -308,7 +366,9 @@ class StudioMenuBar extends StatelessWidget {
       _item(
         'studio-menu-build',
         'Build',
-        !building && builder != null ? studio.runBuilder : null,
+        !building && builder != null && !studio.onChat
+            ? studio.runBuilder
+            : null,
         icon: Icons.construction,
       ),
       _item(

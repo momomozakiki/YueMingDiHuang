@@ -17,6 +17,14 @@ one, press Test connection, pick a model and set how it answers (thinking, longe
 randomness and more); a Connection
 node on the canvas picks a connection, and one click swaps it.
 
+Chat is the second screen: press Chat at the top. Your chats are on the left, the open one is in the
+middle, and its model, tokens and settings are on the right. Every message sends the chat so far,
+so follow-up questions work, and each chat is kept in a file of its own on this PC. Replies stream
+in, Stop keeps what has arrived, and two chats can answer at the same time. Before a paid message
+the studio asks, as it does for a run.
+
+![The chat screen](docs/images/chat/1-chat.png)
+
 A new graph is a Prompt and a Connection linked into an Agent, and the Agent into an Output.
 Press Run (or Ctrl+Enter) and the reply streams into the Output node, with the model's thinking
 shown apart. Before a run that may cost money or sends your text off this PC, the studio asks

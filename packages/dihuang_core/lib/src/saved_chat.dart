@@ -3,6 +3,35 @@ import 'dart:math' as math;
 
 import 'chat.dart';
 import 'connection.dart';
+import 'settings.dart';
+
+/// The chat screen.
+const chatSettings = [
+  SettingDef.number(
+    'chat.send_tokens',
+    group: SettingGroup.safety,
+    defaultValue: 12000,
+    min: 500,
+    max: 1000000,
+    description:
+        'About how many tokens of a chat go to the model with each message. '
+        'A longer chat leaves out its oldest messages, and a line in the '
+        'chat says so. A bigger number can cost more on a paid service.',
+  ),
+  SettingDef.toggle(
+    'chat.open_first',
+    group: SettingGroup.ordinary,
+    defaultValue: false,
+    description: 'Start the app on Chat instead of the canvas.',
+  ),
+  SettingDef.toggle(
+    'chat.side',
+    group: SettingGroup.ordinary,
+    defaultValue: true,
+    description:
+        'Show the model, tokens and settings to the right of the open chat.',
+  ),
+];
 
 /// The file of one chat.
 const chatFormatName = 'yueming_dihuang.chat';

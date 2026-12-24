@@ -105,6 +105,14 @@ const settingsSections = [
     about: 'The panel that sums up the graph and recent changes.',
   ),
   SettingsSection(
+    'chat',
+    'Chat',
+    Icons.chat_outlined,
+    group: 'Workspace',
+    prefixes: ['chat'],
+    about: 'The chat screen, and how much of a long chat is sent.',
+  ),
+  SettingsSection(
     'connections',
     'Connections',
     Icons.cable,

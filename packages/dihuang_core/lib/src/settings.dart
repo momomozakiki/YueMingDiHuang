@@ -2,6 +2,7 @@ import 'author.dart';
 import 'builder.dart' show builderSettings;
 import 'dashboard.dart' show dashboardSettings;
 import 'run.dart' show runSettings;
+import 'saved_chat.dart' show chatSettings;
 import 'tools.dart' show mcpSettings;
 import 'subgraph.dart' show subgraphSettings;
 
@@ -499,6 +500,7 @@ const coreSettings = [
   ...fileSettings,
   ...connectionSettings,
   ...runSettings,
+  ...chatSettings,
   ...mcpSettings,
   ...builderSettings,
   ...dashboardSettings,

@@ -72,12 +72,14 @@ class ChatLibrary extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// A new chat, or the empty one that is already there.
+  /// A new chat, or the empty one that is already there. Nobody is told: who
+  /// asks shows it.
   SavedChat create({String connection = '', String model = ''}) {
-    for (final c in _chats.values) {
-      if (_blank(c)) return c;
-    }
     final now = clock();
+    for (final c in _chats.values) {
+      // Brought to the top of the list, as a new one would be.
+      if (_blank(c)) return _chats[c.id] = c.copyWith(updated: now);
+    }
     final chat = SavedChat(
       id: _freeId(now),
       created: now,
@@ -85,7 +87,6 @@ class ChatLibrary extends ChangeNotifier {
       model: model,
     );
     _chats[chat.id] = chat;
-    notifyListeners();
     return chat;
   }
 
@@ -115,6 +116,12 @@ class ChatLibrary extends ChangeNotifier {
     _chats[chat.id] = chat;
     if (!_blank(chat) || _kept.contains(chat.id)) _save(chat);
     notifyListeners();
+  }
+
+  /// Writes [chat] to its file without showing it: a reply on its way, so
+  /// that it isn't lost if the app stops now.
+  void keepCopy(SavedChat chat) {
+    if (_chats.containsKey(chat.id)) _save(chat);
   }
 
   void _save(SavedChat chat) {

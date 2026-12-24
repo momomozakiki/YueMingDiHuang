@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'key_store.dart';
 import 'presets.dart';
+import 'saving_box.dart';
 
 /// Tests a connection; the app uses [testConnection], tests a fake.
 typedef ConnectionTester = Future<ConnectionReport> Function(
@@ -61,7 +62,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
   final _testing = <String>{};
 
   /// The boxes on screen, so what was typed is saved before they go.
-  final _boxes = <_BoxState>{};
+  final _boxes = <SavingBoxState>{};
 
   bool _addingOther = false;
   bool _typingKey = false;
@@ -546,7 +547,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
     required void Function(String text) onSave,
     String? help,
     String? hint,
-  }) => _Box(
+  }) => SavingBox(
     key: ValueKey('field-$key-${c.id}'),
     boxes: _boxes,
     name: key,
@@ -872,7 +873,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
       if (s.hint.isNotEmpty) s.hint,
     ].join('. ');
     if (s.kind != ModelSettingKind.choice) {
-      return _Box(
+      return SavingBox(
         key: ValueKey('field-${s.id}-${c.id}'),
         boxes: _boxes,
         name: s.id,
@@ -1277,107 +1278,3 @@ String _and(List<String> words) => words.length == 1
 /// 1048576 as 1,048,576.
 String _count(int n) =>
     '$n'.replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+$)'), (m) => '${m[1]},');
-
-/// A text box that saves when it is left or on Enter. A text with a problem
-/// is shown with the problem and isn't saved.
-class _Box extends StatefulWidget {
-  const _Box({
-    super.key,
-    required this.boxes,
-    required this.name,
-    required this.label,
-    required this.value,
-    required this.problem,
-    required this.onSave,
-    this.help,
-    this.hint,
-    this.wrong,
-    this.warns = false,
-    this.lines = false,
-  });
-
-  final Set<_BoxState> boxes;
-  final String name, label, value;
-  final String? Function(String text) problem;
-  final void Function(String text) onSave;
-  final String? help, hint;
-
-  /// What is wrong with [value] itself.
-  final String? wrong;
-
-  /// Shows [help] as a warning.
-  final bool warns;
-
-  /// Several lines, each kept exactly as it is typed.
-  final bool lines;
-
-  @override
-  State<_Box> createState() => _BoxState();
-}
-
-class _BoxState extends State<_Box> {
-  late final _text = TextEditingController(text: widget.value);
-  final _focus = FocusNode();
-  String? _problem;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.boxes.add(this);
-    _focus.addListener(() {
-      if (!_focus.hasFocus) save();
-    });
-  }
-
-  @override
-  void didUpdateWidget(_Box old) {
-    super.didUpdateWidget(old);
-    if (old.value != widget.value && _typed != widget.value) {
-      _text.text = widget.value;
-      _problem = null;
-    }
-  }
-
-  @override
-  void dispose() {
-    widget.boxes.remove(this);
-    _text.dispose();
-    _focus.dispose();
-    super.dispose();
-  }
-
-  String get _typed => widget.lines ? _text.text : _text.text.trim();
-
-  void save() {
-    final t = _text.text;
-    if (_typed == widget.value) return;
-    if (widget.problem(t) != null) return;
-    widget.onSave(t);
-  }
-
-  @override
-  Widget build(BuildContext context) => TextField(
-    key: ValueKey('field-${widget.name}'),
-    controller: _text,
-    focusNode: _focus,
-    minLines: 1,
-    maxLines: widget.lines ? 6 : 1,
-    decoration: InputDecoration(
-      labelText: widget.label,
-      helperText: widget.help,
-      helperMaxLines: 2,
-      hintText: widget.hint,
-      helperStyle: widget.warns
-          ? TextStyle(color: Theme.of(context).colorScheme.primary)
-          : null,
-      errorText: _problem ?? (_typed == widget.value ? widget.wrong : null),
-      errorMaxLines: 3,
-      border: const OutlineInputBorder(),
-    ),
-    onChanged: (t) {
-      final p = _typed == widget.value ? null : widget.problem(t);
-      if (p != _problem) setState(() => _problem = p);
-    },
-    onSubmitted: (_) => save(),
-  );
-}

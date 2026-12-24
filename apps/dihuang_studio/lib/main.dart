@@ -8,6 +8,9 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yueming_dihuang/yueming_dihuang.dart';
 
+import 'chat_desk.dart';
+import 'chat_library.dart';
+import 'chat_screen.dart';
 import 'connections_page.dart';
 import 'demo.dart';
 import 'key_store.dart';
@@ -37,6 +40,8 @@ class DihuangStudio extends StatefulWidget {
     this.readEnvironment,
     this.mcpPort,
     this.onQuit,
+    this.clock,
+    this.retryWait = realRetryWait,
   });
 
   /// Where settings and the recovery copy live; null keeps them in memory.
@@ -63,6 +68,12 @@ class DihuangStudio extends StatefulWidget {
   /// Ends the app once File > Exit has asked about unsaved work; null quits
   /// for real. Tests put in a fake.
   final VoidCallback? onQuit;
+
+  /// The time, for the chats; null is the real one.
+  final DateTime Function()? clock;
+
+  /// Waits before a chat message is tried again; tests don't wait.
+  final RetryWait retryWait;
 
   @override
   State<DihuangStudio> createState() => DihuangStudioState();
@@ -137,6 +148,50 @@ class DihuangStudioState extends State<DihuangStudio> {
   bool get showDashboard => workspace.showDashboard;
   void toggleDashboard() => workspace.toggleDashboard();
 
+  /// The person's chats, and the chat screen's work.
+  late final chats = ChatLibrary(storage, clock: widget.clock);
+  late final desk = ChatDesk(
+    library: chats,
+    connections: connections,
+    settings: settings,
+    approvals: approvals,
+    approve: (asks) => _approve(asks, chat: true),
+    chat: widget.chat ?? _chat,
+    readEnvironment: widget.readEnvironment,
+    keyProblem: _keyProblem,
+    contextOf: (c) => reports[c.id]?.models.facts[c.model]?.context,
+    wait: widget.retryWait,
+  );
+  final _chatScreen = GlobalKey<ChatScreenState>();
+
+  /// Whether Chat is shown in place of the canvas. The canvas stays as it is
+  /// underneath, and a run on it goes on.
+  bool onChat = false;
+
+  /// True once Chat has been shown, so it isn't built before it is wanted.
+  bool _chatBuilt = false;
+
+  void showChat() {
+    if (onChat) return;
+    setState(() => onChat = _chatBuilt = true);
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _chatScreen.currentState?.focusMessage(),
+    );
+  }
+
+  void showCanvas() {
+    if (!onChat) return;
+    _chatScreen.currentState?.saveBoxes();
+    setState(() => onChat = false);
+  }
+
+  /// Opens a new chat, on the chat screen.
+  void newChat() {
+    showChat();
+    final screen = _chatScreen.currentState;
+    screen == null ? desk.create() : screen.newChat();
+  }
+
   final _navigator = GlobalKey<NavigatorState>();
   late final AppLifecycleListener _life;
   StreamSubscription<GraphEvent>? _edits;
@@ -190,6 +245,8 @@ class DihuangStudioState extends State<DihuangStudio> {
         // the next change.
       }
     }
+    await chats.load();
+    if (mounted && settings.value('chat.open_first') == true) showChat();
     mcpToken = await storage.readMcpToken() ?? '';
     _settingsLoaded = true;
     await syncMcp();
@@ -199,6 +256,14 @@ class DihuangStudioState extends State<DihuangStudio> {
       unawaited(
         _tell('Some of your connections could not be read', [
           for (final p in _connectionProblems) p.message,
+        ]),
+      );
+    }
+    if (mounted && chats.problems.isNotEmpty) {
+      unawaited(
+        _tell('Some of your chats could not be opened', [
+          ...chats.problems,
+          'These files are left where they are. Your other chats are fine.',
         ]),
       );
     }
@@ -218,6 +283,8 @@ class DihuangStudioState extends State<DihuangStudio> {
     unawaited(mcp.stop());
     workspace.removeListener(_workspaceChanged);
     workspace.dispose();
+    desk.dispose();
+    chats.dispose();
     keys.dispose();
     super.dispose();
   }
@@ -380,6 +447,8 @@ class DihuangStudioState extends State<DihuangStudio> {
     final n = count(doc.editor.graph);
     return [
       if (n > 0) '${doc.name} on the canvas ($n node${n == 1 ? '' : 's'})',
+      for (final c in chats.all)
+        if (c.connection == id && !c.isEmpty) 'Chat: ${c.name}',
     ];
   }
 
@@ -399,21 +468,25 @@ class DihuangStudioState extends State<DihuangStudio> {
     );
   }
 
-  void openConnections() => _navigator.currentState!.push(
-    MaterialPageRoute<void>(
-      builder: (_) => ConnectionsPage(
-        library: connections,
-        presets: presets,
-        settings: settings,
-        keys: keys,
-        reports: reports,
-        profiles: profiles,
-        tester: widget.tester ?? _test,
-        keyProblem: _keyProblem,
-        usedBy: _usedBy,
+  Future<void> openConnections() async {
+    await _navigator.currentState!.push(
+      MaterialPageRoute<void>(
+        builder: (_) => ConnectionsPage(
+          library: connections,
+          presets: presets,
+          settings: settings,
+          keys: keys,
+          reports: reports,
+          profiles: profiles,
+          tester: widget.tester ?? _test,
+          keyProblem: _keyProblem,
+          usedBy: _usedBy,
+        ),
       ),
-    ),
-  );
+    );
+    // A test may have listed more models, which Chat offers.
+    if (mounted) setState(() {});
+  }
 
   // ---- recovery copy ------------------------------------------------------
 
@@ -506,12 +579,14 @@ class DihuangStudioState extends State<DihuangStudio> {
   }
 
   Future<void> newGraph() async {
+    showCanvas();
     if (!await _keepOrDrop()) return;
     await _clearRecovery();
     _use(GraphDocument(_starter(connections.all.firstOrNull?.id ?? '')));
   }
 
   Future<void> open() async {
+    showCanvas();
     if (!await _keepOrDrop()) return;
     final path = await widget.picker.pickOpen();
     if (path == null) return;
@@ -586,6 +661,9 @@ class DihuangStudioState extends State<DihuangStudio> {
   Future<AppExitResponse> _exitRequested() async {
     if (!await _keepOrDrop()) return AppExitResponse.cancel;
     await storage.deleteRecovery();
+    // What has arrived of a reply is kept, and every chat is on disk.
+    _chatScreen.currentState?.saveBoxes();
+    await desk.finish().timeout(const Duration(seconds: 5), onTimeout: () {});
     return AppExitResponse.exit;
   }
 
@@ -655,13 +733,13 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   /// The one question before a run that may cost money or sends text off
   /// this PC. Only a yes here lets the run go on.
-  Future<bool> _approve(List<ApprovalAsk> asks) async {
+  Future<bool> _approve(List<ApprovalAsk> asks, {bool chat = false}) async {
     final yes = await showDialog<bool>(
       context: _dialogs,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
         key: const ValueKey('approve-dialog'),
-        title: const Text('Send this run?'),
+        title: Text(chat ? 'Send this message?' : 'Send this run?'),
         content: SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -673,13 +751,17 @@ class DihuangStudioState extends State<DihuangStudio> {
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
                 if (a.reasons.contains(AskReason.costsMoney))
-                  const Text(
-                    '• It is a paid service, so this run may cost money.',
+                  Text(
+                    '• It is a paid service, so this '
+                    '${chat ? 'message' : 'run'} may cost money.',
                   ),
                 if (a.reasons.contains(AskReason.leavesPc))
-                  const Text(
-                    '• Your prompt and instructions leave this PC and go '
-                    'to it.',
+                  Text(
+                    chat
+                        ? '• This chat and its instructions leave this PC '
+                              'and go to it.'
+                        : '• Your prompt and instructions leave this PC and '
+                              'go to it.',
                   ),
                 const SizedBox(height: 8),
               ],
@@ -699,7 +781,7 @@ class DihuangStudioState extends State<DihuangStudio> {
           FilledButton(
             key: const ValueKey('approve-run'),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Run'),
+            child: Text(chat ? 'Send' : 'Run'),
           ),
         ],
       ),
@@ -727,8 +809,11 @@ class DihuangStudioState extends State<DihuangStudio> {
         ): () =>
             save(askWhere: true),
         const SingleActivator(LogicalKeyboardKey.keyO, control: true): open,
-        const SingleActivator(LogicalKeyboardKey.keyN, control: true): newGraph,
-        const SingleActivator(LogicalKeyboardKey.enter, control: true): run,
+        const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
+            onChat ? newChat() : newGraph(),
+        // On Chat the graph is out of sight, so no key runs it.
+        if (!onChat)
+          const SingleActivator(LogicalKeyboardKey.enter, control: true): run,
         const SingleActivator(LogicalKeyboardKey.comma, control: true):
             openSettings,
       },
@@ -738,10 +823,29 @@ class DihuangStudioState extends State<DihuangStudio> {
             _bar(context),
             if (recovery != null) _recoveryBar(context),
             Expanded(
-              child: DihuangWorkspace(
-                controller: workspace,
-                runButtons: false,
-                onManageConnections: openConnections,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _screen(
+                    shown: !onChat,
+                    child: DihuangWorkspace(
+                      controller: workspace,
+                      runButtons: false,
+                      onManageConnections: openConnections,
+                    ),
+                  ),
+                  if (_chatBuilt)
+                    _screen(
+                      shown: onChat,
+                      child: ChatScreen(
+                        key: _chatScreen,
+                        desk: desk,
+                        profiles: profiles,
+                        reports: reports,
+                        onManageConnections: openConnections,
+                      ),
+                    ),
+                ],
               ),
             ),
           ],
@@ -750,8 +854,46 @@ class DihuangStudioState extends State<DihuangStudio> {
     ),
   );
 
-  /// The menu bar, the graph's name, and the buttons used most: Run or
-  /// Stop, Build, and the MCP status.
+  /// One of the two screens. The one that isn't shown keeps its state, but
+  /// takes no keys, no clicks and no drawing.
+  static Widget _screen({required bool shown, required Widget child}) =>
+      Offstage(
+        offstage: !shown,
+        child: TickerMode(
+          enabled: shown,
+          child: ExcludeFocus(excluding: !shown, child: child),
+        ),
+      );
+
+  /// Moves between the canvas and the chats.
+  Widget _switcher(BuildContext context) {
+    // In a narrow window the pictures alone, so the buttons still fit.
+    final words = MediaQuery.widthOf(context) >= 960;
+    ButtonSegment<bool> part(bool chat, String label, IconData icon) =>
+        ButtonSegment(
+          value: chat,
+          tooltip: words ? null : label,
+          icon: Icon(icon, size: 16),
+          label: words ? Text(label) : null,
+        );
+    return SegmentedButton<bool>(
+      key: const ValueKey('studio-screens'),
+      showSelectedIcon: false,
+      style: const ButtonStyle(
+        visualDensity: VisualDensity(horizontal: -2, vertical: -3),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      segments: [
+        part(false, 'Canvas', Icons.account_tree_outlined),
+        part(true, 'Chat', Icons.chat_outlined),
+      ],
+      selected: {onChat},
+      onSelectionChanged: (to) => to.first ? showChat() : showCanvas(),
+    );
+  }
+
+  /// The menu bar, the switch between canvas and chats, the graph's name, and
+  /// the buttons used most: Run or Stop, Build, and the MCP status.
   Widget _bar(BuildContext context) => Material(
     color: const Color(0xFF23252A),
     child: SizedBox(
@@ -760,19 +902,30 @@ class DihuangStudioState extends State<DihuangStudio> {
         children: [
           const SizedBox(width: 4),
           StudioMenuBar(studio: this),
+          const SizedBox(width: 8),
+          _switcher(context),
           const SizedBox(width: 12),
           Expanded(
-            child: Text(
-              doc.dirty ? '${doc.name} • not saved' : doc.name,
-              key: const ValueKey('studio-title'),
-              textAlign: TextAlign.center,
-              overflow: TextOverflow.ellipsis,
-            ),
+            child: onChat
+                ? const SizedBox.shrink()
+                : Text(
+                    doc.dirty ? '${doc.name} • not saved' : doc.name,
+                    key: const ValueKey('studio-title'),
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                  ),
           ),
           const SizedBox(width: 12),
+          // A run on the canvas can be stopped from Chat too.
           if (running)
-            _action('studio-stop', 'Stop', '', stopRun, icon: Icons.stop)
-          else
+            _action(
+              'studio-stop',
+              onChat ? 'Stop the run' : 'Stop',
+              '',
+              stopRun,
+              icon: Icons.stop,
+            )
+          else if (!onChat)
             _action(
               'studio-run',
               'Run',
@@ -780,7 +933,7 @@ class DihuangStudioState extends State<DihuangStudio> {
               run,
               icon: Icons.play_arrow,
             ),
-          _buildButton(),
+          if (!onChat) _buildButton(),
           if (mcpOn) _mcpButton(),
           const SizedBox(width: 8),
         ],

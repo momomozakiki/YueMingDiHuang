@@ -49,6 +49,9 @@ tuned once measured. The stage that builds each feature implements its settings.
 | Runs that send text off this PC: hosted, or a local engine on another computer (`runs.data_ask`) | Safety | Ask the first time for each connection each time the app is open (`first_time`) | Ask every run (`every_run`, stricter) | 3a |
 | How private to count text a host app's node brings in without saying (`runs.unlabelled_label`) | Safety | Private (`private`) | Secret (`secret`, stricter) or Public (`public`, looser); a connection only gets text up to its own data label | 8 |
 | Output tokens per call (`runs.max_output_tokens`), for a connection without a longest reply of its own | Safety | 4,096 | 16 to 393,216 (DeepSeek's documented most) | 3a |
+| How much of a chat goes with each message (`chat.send_tokens`): the oldest messages are left out past it, and a line in the chat says so. A model's own context size, when it is known, goes before it | Safety | About 12,000 tokens | 500 to 1,000,000 | Chat 4 |
+| Start on the chat screen (`chat.open_first`) | Ordinary | Off (the canvas) | On | Chat 4 |
+| Right side of the chat screen (`chat.side`) | Ordinary | Shown | Hidden | Chat 4 |
 | Runs at the same time | Safety | 1 local (one GPU), 4 cloud | Any number per connection | 9 |
 | MCP server (`mcp.enabled`) | Safety | Off | On | 4 |
 | MCP access (`mcp.access`) | Safety | Read and edit (`read_edit`) | Read only (`read_only`, stricter) | 4 |
@@ -65,3 +68,6 @@ agent asks for always asks the owner in the studio first; no agent can approve i
 change; a builder edits a copy of the graph, so nothing changes until its plan is applied, and
 a plan is never applied to a graph that changed after it was made; builders get no settings
 tools; a Subgraph holds a copy of its inside, never a reference, so a graph can't hold itself.
+A chat's file never holds a key: a message with what looks like one isn't sent, and one in a reply
+is left out. A chat can send the whole of itself again with each message, so a paid message asks as
+a run does. A reply is only shown: its links aren't opened and its pictures aren't fetched.
