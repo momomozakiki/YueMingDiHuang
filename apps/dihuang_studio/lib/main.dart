@@ -1029,7 +1029,9 @@ class DihuangStudioState extends State<DihuangStudio> {
                   const SizedBox(height: 8),
                   const Text(
                     'Keep the token to yourself: anyone with it can edit '
-                    'your graph. A new token locks out the old one.',
+                    'your graph, and rename your chats if "Agent access" is '
+                    'on under Chat in Settings. A new token locks out the '
+                    'old one.',
                   ),
                 ],
               ],
