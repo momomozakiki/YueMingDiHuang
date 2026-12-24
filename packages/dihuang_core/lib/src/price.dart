@@ -116,6 +116,7 @@ class PriceList {
     required this.asOf,
     required this.models,
     this.source = '',
+    this.host = '',
     this.offPeak = const {},
     this.peakHours = const [],
     this.peakDays = const {1, 2, 3, 4, 5, 6, 7},
@@ -126,6 +127,10 @@ class PriceList {
 
   /// The page the prices came from.
   final String source;
+
+  /// The only address these prices hold for, such as `api.example.com`; empty
+  /// for any. Someone else may sell the same model at another price.
+  final String host;
   final Map<String, ModelPrice> models;
 
   /// The lower prices, outside [peakHours] on [peakDays].
@@ -175,8 +180,10 @@ class PriceList {
     if (asOf is! String || !day.hasMatch(asOf) || models == null) return null;
     final off = json['off_peak'];
     final source = json['source'] is String ? json['source'] as String : '';
+    final host = json['host'] ?? '';
+    if (host is! String) return null;
     if (off == null) {
-      return PriceList(asOf: asOf, models: models, source: source);
+      return PriceList(asOf: asOf, models: models, source: source, host: host);
     }
     if (off is! Map<String, Object?>) return null;
     final offPeak = all(off['models']);
@@ -199,6 +206,7 @@ class PriceList {
       asOf: asOf,
       models: models,
       source: source,
+      host: host,
       offPeak: offPeak,
       peakHours: spans,
       peakDays: days.cast<int>().toSet(),

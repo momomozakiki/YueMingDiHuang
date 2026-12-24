@@ -79,13 +79,21 @@ class SpendGuard {
   /// Whose limit [c] counts for: all connections to a service the app knows
   /// share one, and any other service has one for its address.
   static String serviceOf(Connection c, EngineProfile? p) =>
-      p?.prices == null ? c.origin : c.engine;
+      listed(c, p) == null ? c.origin : c.engine;
+
+  /// The prices the app has for [c], or null when it has none for its address.
+  static PriceList? listed(Connection c, EngineProfile? p) {
+    final l = p?.prices;
+    return l == null || l.host.isEmpty || c.uri?.host.toLowerCase() == l.host
+        ? l
+        : null;
+  }
 
   /// The prices for [c]: the person's own before the app's.
   static PriceList? pricesOf(Connection c, EngineProfile? p) =>
       c.ownPrices?.models.containsKey(c.model) == true
       ? c.ownPrices
-      : p?.prices;
+      : listed(c, p);
 
   /// Only a service on the internet costs money.
   static bool costs(Connection c) => c.hosted;
@@ -96,7 +104,8 @@ class SpendGuard {
 
   SpendState stateOf(Connection c, EngineProfile? p) {
     final s = serviceOf(c, p);
-    return SpendState(_log.counted(s), _log.limitOf(s) ?? p?.startLimit);
+    final start = listed(c, p) == null ? null : p?.startLimit;
+    return SpendState(_log.counted(s), _log.limitOf(s) ?? start);
   }
 
   /// Why the record can't be used, so that nothing paid is sent, or null.

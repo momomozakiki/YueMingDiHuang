@@ -770,8 +770,6 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   // ---- questions for the owner ----------------------------------------------
 
-  /// The one question before a run that may cost money or sends text off
-  /// this PC. Only a yes here lets the run go on.
   String _countedLine(Connection c) {
     final s = spend.stateOf(c, profiles[c.engine]);
     final limit = s.limit;
@@ -781,6 +779,8 @@ class DihuangStudioState extends State<DihuangStudio> {
               'counted so far.';
   }
 
+  /// The one question before a run that may cost money or sends text off
+  /// this PC. Only a yes here lets the run go on.
   Future<bool> _approve(List<ApprovalAsk> asks, {bool chat = false}) async {
     final blocked = {
       for (final a in asks)

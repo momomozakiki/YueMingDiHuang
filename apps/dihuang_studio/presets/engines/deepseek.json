@@ -11,6 +11,7 @@
   "start_limit": "0.50",
   "prices": {
     "as_of": "2026-12-24",
+    "host": "api.deepseek.com",
     "source": "https://api-docs.deepseek.com/quick_start/pricing",
     "models": {
       "deepseek-flash": {

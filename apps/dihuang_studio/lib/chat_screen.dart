@@ -832,7 +832,7 @@ class ChatScreenState extends State<ChatScreen> {
             color: state.near ? scheme.error : null,
             semanticsLabel: 'How much of the limit is used',
           ),
-        if (p?.prices?.offPeak.isNotEmpty ?? false) ...[
+        if (SpendGuard.pricesOf(c, p)?.offPeak.isNotEmpty ?? false) ...[
           const SizedBox(height: 8),
           Text(
             'Counted at the peak price, so the bill can be lower.',

@@ -77,6 +77,37 @@ void main() {
     ).$1!;
     final l = p.prices!;
 
+    test('holds for DeepSeek\'s own address only', () {
+      expect(l.host, 'api.deepseek.com');
+      Connection at(String url) => Connection(
+        id: 'c',
+        name: 'C',
+        engine: 'deepseek',
+        hosted: true,
+        baseUrl: url,
+        models: const ModelListSpec(path: '/m', list: 'data', id: 'id'),
+        model: 'deepseek-flash',
+      );
+      final own = at('https://API.deepseek.com/v1');
+      expect(SpendGuard.serviceOf(own, p), 'deepseek');
+      expect(SpendGuard.pricesOf(own, p), l);
+      for (final url in [
+        'https://cheap.example.com',
+        'https://api.deepseek.com.example.com',
+        'https://deepseek.com',
+      ]) {
+        final other = at(url);
+        expect(SpendGuard.serviceOf(other, p), other.origin);
+        expect(SpendGuard.pricesOf(other, p), isNull);
+        final guard = SpendGuard(
+          file: (_, _) async => true,
+          profileOf: (_) async => p,
+        );
+        expect(guard.stateOf(other, p).limit, isNull);
+        expect(guard.blocked(other, p), contains('There is no price'));
+      }
+    });
+
     test('has both models and starts at half a dollar', () {
       expect(p.startLimit, 500000000);
       expect(l.models['deepseek-flash'], flash);

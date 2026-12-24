@@ -118,7 +118,7 @@ class _UsagePartState extends State<UsagePart> {
   Widget _counted(SpendState state, UsageSum sum) {
     final scheme = Theme.of(context).colorScheme;
     final limit = state.limit;
-    final shared = _p?.prices != null;
+    final shared = SpendGuard.listed(_c, _p) != null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -214,7 +214,7 @@ class _UsagePartState extends State<UsagePart> {
       return [Text('Pick a model to see its price.', style: _muted)];
     }
     final own = _c.ownPrices?.models[_c.model];
-    final prices = _p?.prices;
+    final prices = SpendGuard.listed(_c, _p);
     final listed = prices?.models[_c.model];
     if (own == null && listed != null && !_typing) {
       final off = prices!.offPeak[_c.model];

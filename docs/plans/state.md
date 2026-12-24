@@ -1229,7 +1229,8 @@ Goal: no paid call can take a service past the limit its owner set.
       call that could pass the limit isn't made, and says so.
 - [x] Afterwards the real cost takes its place. A reply with no token counts, or one that was
       stopped or broke off, stays counted at its most. A request the service refused counts nothing.
-- [x] All DeepSeek connections share one count; any other service has one for its address. Deleting a
+- [x] All connections to DeepSeek's own address share one count, at its listed prices; any other
+      address has a count of its own and needs a price and a limit first. Deleting a
       connection clears nothing. Without a price or a limit nothing paid is sent.
 - [x] The record is `usage.jsonl` in the app's folder, only ever added to, one JSON object a line: a
       `hold` before a call and a `done` or `free` after it. It holds no message, no chat title and no
