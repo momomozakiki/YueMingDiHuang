@@ -389,8 +389,19 @@ void main() {
     });
 
     test('when private text could go out, and never for secret text', () async {
-      for (final label in DataLabel.values) {
-        final w = World();
+      const web = ToolServer(
+        id: 'web',
+        name: 'Web',
+        kind: 'web',
+        // Its search runs here, but the pages it opens don't.
+        address: 'http://127.0.0.1:8888',
+        label: DataLabel.public,
+        builtIn: 'web',
+      );
+      for (final (label, server) in [
+        for (final l in DataLabel.values) ...[(l, null), (l, web)],
+      ]) {
+        final w = server == null ? World() : World(server: server);
         w.types.register(
           NodeType(
             typeId: 'x.file',

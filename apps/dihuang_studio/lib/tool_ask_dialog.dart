@@ -74,7 +74,7 @@ class _ToolAskDialogState extends State<ToolAskDialog> {
               if (a.reasons.contains(ToolAskReason.mayLeakPrivate))
                 Text(
                   '• Some of what was read so far is private, and this '
-                  'goes to ${a.server.uri?.host ?? a.server.address}.',
+                  'goes to ${a.server.isBuiltIn ? 'the internet' : a.server.uri?.host ?? a.server.address}.',
                 ),
               const SizedBox(height: 12),
               Text(

@@ -1355,3 +1355,28 @@ Proof: `apps/dihuang_studio/test/program_test.dart` with a pretend program that 
 floods or won't start, and `files_page_test.dart`. Tried once on Linux with the real server on Node.js
 24.24: it read a file in the folder, refused one outside it, by `..` and by a link, saved only with
 changes allowed, and was gone afterwards. Not proven: Windows.
+
+### MCP 5: Web
+
+Goal: an agent opens web pages and searches the web, with no key and no paid service, and can't be
+sent into the owner's home network.
+
+- [x] Web is ready to pick. Its tools are part of the app: `open_page`, and `search_web` once the owner
+      gives the address of their own SearXNG (`docs/searxng.md`).
+- [x] A site's name is looked up once, and that address is checked and used. This PC, the home network
+      and other places that aren't on the open internet are refused, also when a page sends on to them,
+      five times at most. A secure page can't send on to an open one.
+- [x] A page becomes plain text of up to 20,000 characters at a time, without scripts, hidden text or
+      invisible characters, and says that it is the page's own text and no instruction.
+- [x] A page is read up to 2 MB, beside the app, and stopped with its call, so one that is made to be
+      hard to read can't hold the app up.
+- [x] No cookies, no sign-ins and no page that sent it are passed on.
+- [x] It counts as on the internet, so after private text each page and search asks first, and shows
+      the whole address or words that would go out.
+- [x] The test of SearXNG searches nothing. It says when JSON is off, when it is busy and when it isn't
+      running, and a search says which engines didn't answer.
+
+Left out for now: Tavily as a paid backup, as it needs an account and a key.
+
+Proof: `apps/dihuang_studio/test/web_tools_test.dart` with pretend sites and a pretend SearXNG, and
+`web_page_test.dart`. Not proven: a real page, a real SearXNG, and Windows.

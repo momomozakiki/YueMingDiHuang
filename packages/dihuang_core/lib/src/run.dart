@@ -208,7 +208,7 @@ class ApprovalAsk {
   /// Its address, for a person to read.
   String get address => switch (who) {
     Connection(:final baseUrl) => baseUrl,
-    ToolServer(:final address) => address,
+    ToolServer(:final place) => place,
     _ => '${who.uri}',
   };
 }

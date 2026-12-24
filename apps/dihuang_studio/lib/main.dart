@@ -20,6 +20,7 @@ import 'program_shelf.dart';
 import 'server_client.dart';
 import 'server_pane.dart';
 import 'tool_ask_dialog.dart';
+import 'web_tools.dart';
 import 'settings_page.dart';
 import 'starter.dart';
 import 'studio_menu.dart';
@@ -616,7 +617,11 @@ class DihuangStudioState extends State<DihuangStudio> {
       };
 
   /// Why [s] can't be used now, or null.
-  String? _serverProblem(ToolServer s) => s.isProgram
+  String? _serverProblem(ToolServer s) => s.isBuiltIn
+      ? s.builtIn == 'web'
+            ? null
+            : 'This app doesn\'t know the tools of ${s.name}.'
+      : s.isProgram
       ? shelf == null
             ? 'This app can\'t run ${s.name} here.'
             : shelf!.problem(s, serverPresets[s.kind]?.program)
@@ -635,6 +640,8 @@ class DihuangStudioState extends State<DihuangStudio> {
     final open = widget.serverOpener;
     final session = open != null
         ? await open(s)
+        : s.isBuiltIn
+        ? WebSession(s)
         : await ServerSession.open(
             s,
             limits: ConnectionLimits.of(settings),
@@ -673,6 +680,15 @@ class DihuangStudioState extends State<DihuangStudio> {
     ToolServer s,
     ConnectionLimits limits,
   ) async {
+    if (s.isBuiltIn) {
+      final web = WebSession(s);
+      try {
+        await web.check(Duration(seconds: limits.seconds));
+      } on ServerProblem catch (e) {
+        return ServerReport.failed(e.code, e.message);
+      }
+      return ServerReport.ok(tools: [for (final t in web.offered) t.known]);
+    }
     final ProgramStart? program;
     try {
       program = await _programFor(s);

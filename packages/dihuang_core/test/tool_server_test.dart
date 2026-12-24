@@ -170,6 +170,40 @@ void main() {
     expect(s!.tools.map((t) => t.name), ['good']);
   });
 
+  test('the app\'s own tools count as on the internet, and take no key', () {
+    const web = ToolServer(
+      id: 'web',
+      name: 'Web',
+      kind: 'web',
+      address: '',
+      builtIn: 'web',
+    );
+    for (final s in [web, web.copyWith(address: 'http://localhost:8888')]) {
+      expect(s.check(), isEmpty);
+      expect(s.hosted, isTrue);
+      expect(s.place, 'the internet');
+      final (back, problems) = ToolServer.fromJson(s.toJson());
+      expect(problems, isEmpty);
+      expect(back!.toJson(), s.toJson());
+      expect(back.isBuiltIn, isTrue);
+    }
+    for (final change in [
+      {'built_in': 'web', 'program': 'files'},
+      {'built_in': 'Not a name!'},
+      {'built_in': 3},
+      {'built_in': 'web', 'credential_ref': 'env:A'},
+      {'built_in': 'web', 'address': 'http://192.168.1.2:8888'},
+      {
+        'built_in': 'web',
+        'folders': ['/home/me'],
+      },
+    ]) {
+      final (s, problems) = ToolServer.fromJson({...web.toJson(), ...change});
+      expect(s, isNull, reason: '$change');
+      expect(problems, isNotEmpty);
+    }
+  });
+
   test('words from a server become one short plain line', () {
     expect(KnownTool.line('  One\n two\t\u2028three\u0000 '), 'One two three');
     // Marks that turn text around could make a name read as another.

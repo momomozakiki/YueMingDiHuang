@@ -32,8 +32,8 @@ the listed peak price, so the bill can be lower. A model on your own PC costs no
 ![The chat screen](docs/images/chat/1-chat.png)
 
 The Connections page also takes MCP servers, which give agents tools. Press Add connection, pick
-Context7 (current docs for coding libraries, no key needed), GitHub, Files or "Other MCP server", and press "Test
-and list tools": it shows what the server offers and runs none of it.
+Context7 (current docs for coding libraries, no key needed), GitHub, Files, Web or "Other MCP server", and press
+"Test and list tools": it shows what the server offers and runs none of it.
 
 ![An MCP server on the Connections page](docs/images/mcp/1-context7.png)
 
@@ -55,6 +55,11 @@ file server on your PC, which needs Node.js 24 or later. Press Download once: th
 2.5.0 from npm into its own folder, always the same files. It starts for a test or a run and ends
 right after. It reads only, until you choose "Read and change" and tick a saving tool on a box; each
 save then asks you first. It can't delete anything.
+
+**Web** opens web pages as plain text, with no key and no paid service. It never opens this PC, your
+home network or a sign-in page as you, since it has none of your browser's sign-ins. To search as
+well, run SearXNG, a free search program, on your PC and give Web its address: [the
+steps](docs/searxng.md). A page that is drawn by scripts gives no text.
 
 A new graph is a Prompt and a Connection linked into an Agent, and the Agent into an Output.
 Press Run (or Ctrl+Enter) and the reply streams into the Output node, with the model's thinking
