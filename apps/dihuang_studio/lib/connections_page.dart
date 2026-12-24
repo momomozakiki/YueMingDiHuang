@@ -24,6 +24,7 @@ class ConnectionsPage extends StatefulWidget {
     required this.settings,
     required this.keys,
     required this.reports,
+    required this.profiles,
     required this.tester,
     required this.keyProblem,
     required this.usedBy,
@@ -38,6 +39,9 @@ class ConnectionsPage extends StatefulWidget {
   /// The last test of each connection, by id; kept while the app is open.
   final Map<String, ConnectionReport> reports;
   final ConnectionTester tester;
+
+  /// What each kind of server takes, by [Connection.engine].
+  final Map<String, EngineProfile> profiles;
 
   /// Why a connection's key can't be used now, or null.
   final String? Function(Connection c) keyProblem;
@@ -131,7 +135,10 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
       ? '$name ${id.substring(id.lastIndexOf('-') + 1)}'
       : name;
 
-  void _add(Connection c) {
+  void _add(Connection preset) {
+    final c = preset.copyWith(
+      modelSettings: widget.profiles[preset.engine]?.starts,
+    );
     final problems = _lib.add(c, localAnyHost: true);
     if (problems.isNotEmpty) return _say(problems.first.message);
     _pick(c.id);
@@ -472,6 +479,8 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
     return _pane([
       _head(c),
       _section('Connection', _connection(c)),
+      if (widget.profiles[c.engine] case final p? when p.settings.isNotEmpty)
+        _section('Model settings', _modelSettings(c, p)),
       _section('Test', _testPart(c)),
       _section('Privacy', _privacy(c)),
       _section('Used by', _users(c)),
@@ -788,6 +797,122 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
           ),
         ],
       ],
+    );
+  }
+
+  // ---- model settings -------------------------------------------------------
+
+  List<Widget> _modelSettings(Connection c, EngineProfile p) {
+    final more = [
+      for (final s in p.settings)
+        if (s.more) s,
+    ];
+    return [
+      Text(
+        'Sent with every message. A setting left empty isn\'t sent.',
+        style: _muted,
+      ),
+      const SizedBox(height: 12),
+      _pairs([
+        for (final s in p.settings)
+          if (!s.more) _setting(c, p, s),
+      ]),
+      if (more.isNotEmpty)
+        ExpansionTile(
+          key: ValueKey('more-${c.id}'),
+          title: const Text('More model settings'),
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: const EdgeInsets.only(top: 8, bottom: 8),
+          shape: const Border(),
+          // Closed boxes still save what was typed in them.
+          maintainState: true,
+          children: [
+            _pairs([for (final s in more) _setting(c, p, s)]),
+          ],
+        ),
+      if (p.note.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        Text(p.note, style: _muted),
+      ],
+    ];
+  }
+
+  /// Two on each line, or one when it is narrow.
+  Widget _pairs(List<Widget> all) => Column(
+    children: [
+      for (var i = 0; i < all.length; i += 2)
+        Padding(
+          padding: EdgeInsets.only(top: i == 0 ? 0 : 16),
+          child: _two(
+            all[i],
+            i + 1 < all.length ? all[i + 1] : const SizedBox.shrink(),
+          ),
+        ),
+    ],
+  );
+
+  void _setSetting(Connection c, String id, Object? value) {
+    final now = _now(c);
+    _change(
+      now.copyWith(
+        modelSettings: {
+          for (final e in now.modelSettings.entries)
+            if (e.key != id) e.key: e.value,
+          id: ?value,
+        },
+      ),
+    );
+  }
+
+  Widget _setting(Connection c, EngineProfile p, ModelSetting s) {
+    final value = c.modelSettings[s.id];
+    final off = p.noEffectOf(c, s.id);
+    final help = [
+      if (s.range.isNotEmpty) s.range,
+      if (s.hint.isNotEmpty) s.hint,
+    ].join('. ');
+    if (s.kind != ModelSettingKind.choice) {
+      return _Box(
+        key: ValueKey('field-${s.id}-${c.id}'),
+        boxes: _boxes,
+        name: s.id,
+        label: s.label,
+        value: ModelSetting.write(value),
+        lines: s.kind == ModelSettingKind.lines,
+        problem: (t) => s.read(t).$2,
+        // A value from a file edited by hand may be out of its range.
+        wrong: s.problem(value),
+        help: off ?? (help.isEmpty ? null : help),
+        warns: off != null,
+        onSave: (t) => _setSetting(c, s.id, s.read(t).$1),
+      );
+    }
+    return DropdownButtonFormField<String>(
+      key: ValueKey('set-${s.id}-${c.id}-$value'),
+      initialValue: s.options.any((o) => o.value == value)
+          ? value! as String
+          : value == null
+          ? ''
+          : null,
+      isExpanded: true,
+      style: Theme.of(context).textTheme.bodyLarge,
+      decoration: InputDecoration(
+        labelText: s.label,
+        errorText: s.problem(value),
+        helperText: off ?? (s.hint.isEmpty ? null : s.hint),
+        helperMaxLines: 2,
+        border: const OutlineInputBorder(),
+      ),
+      items: [
+        for (final o in s.options)
+          DropdownMenuItem(
+            value: o.value,
+            child: Text(o.label, overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: (v) {
+        if (v != null) _setSetting(c, s.id, v.isEmpty ? null : v);
+      },
     );
   }
 
@@ -1166,6 +1291,9 @@ class _Box extends StatefulWidget {
     required this.onSave,
     this.help,
     this.hint,
+    this.wrong,
+    this.warns = false,
+    this.lines = false,
   });
 
   final Set<_BoxState> boxes;
@@ -1173,6 +1301,15 @@ class _Box extends StatefulWidget {
   final String? Function(String text) problem;
   final void Function(String text) onSave;
   final String? help, hint;
+
+  /// What is wrong with [value] itself.
+  final String? wrong;
+
+  /// Shows [help] as a warning.
+  final bool warns;
+
+  /// Several lines, each kept exactly as it is typed.
+  final bool lines;
 
   @override
   State<_Box> createState() => _BoxState();
@@ -1195,7 +1332,7 @@ class _BoxState extends State<_Box> {
   @override
   void didUpdateWidget(_Box old) {
     super.didUpdateWidget(old);
-    if (old.value != widget.value && _text.text.trim() != widget.value) {
+    if (old.value != widget.value && _typed != widget.value) {
       _text.text = widget.value;
       _problem = null;
     }
@@ -1209,9 +1346,11 @@ class _BoxState extends State<_Box> {
     super.dispose();
   }
 
+  String get _typed => widget.lines ? _text.text : _text.text.trim();
+
   void save() {
     final t = _text.text;
-    if (t.trim() == widget.value) return;
+    if (_typed == widget.value) return;
     if (widget.problem(t) != null) return;
     widget.onSave(t);
   }
@@ -1221,17 +1360,22 @@ class _BoxState extends State<_Box> {
     key: ValueKey('field-${widget.name}'),
     controller: _text,
     focusNode: _focus,
+    minLines: 1,
+    maxLines: widget.lines ? 6 : 1,
     decoration: InputDecoration(
       labelText: widget.label,
       helperText: widget.help,
       helperMaxLines: 2,
       hintText: widget.hint,
-      errorText: _problem,
+      helperStyle: widget.warns
+          ? TextStyle(color: Theme.of(context).colorScheme.primary)
+          : null,
+      errorText: _problem ?? (_typed == widget.value ? widget.wrong : null),
       errorMaxLines: 3,
       border: const OutlineInputBorder(),
     ),
     onChanged: (t) {
-      final p = t.trim() == widget.value ? null : widget.problem(t);
+      final p = _typed == widget.value ? null : widget.problem(t);
       if (p != _problem) setState(() => _problem = p);
     },
     onSubmitted: (_) => save(),

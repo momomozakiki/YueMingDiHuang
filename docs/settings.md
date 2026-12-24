@@ -48,7 +48,7 @@ tuned once measured. The stage that builds each feature implements its settings.
 | Runs that may cost money: a hosted service (`runs.cost_ask`) | Safety | Ask every run | Once per connection each time the app is open (`once_per_session`); a daily token budget later | 3a |
 | Runs that send text off this PC: hosted, or a local engine on another computer (`runs.data_ask`) | Safety | Ask the first time for each connection each time the app is open (`first_time`) | Ask every run (`every_run`, stricter) | 3a |
 | How private to count text a host app's node brings in without saying (`runs.unlabelled_label`) | Safety | Private (`private`) | Secret (`secret`, stricter) or Public (`public`, looser); a connection only gets text up to its own data label | 8 |
-| Output tokens per call (`runs.max_output_tokens`) | Safety | 4,096 | 16 to 393,216 (DeepSeek's documented most) | 3a |
+| Output tokens per call (`runs.max_output_tokens`), for a connection without a longest reply of its own | Safety | 4,096 | 16 to 393,216 (DeepSeek's documented most) | 3a |
 | Runs at the same time | Safety | 1 local (one GPU), 4 cloud | Any number per connection | 9 |
 | MCP server (`mcp.enabled`) | Safety | Off | On | 4 |
 | MCP access (`mcp.access`) | Safety | Read and edit (`read_edit`) | Read only (`read_only`, stricter) | 4 |

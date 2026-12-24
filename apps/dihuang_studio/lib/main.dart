@@ -83,6 +83,13 @@ class DihuangStudioState extends State<DihuangStudio> {
   /// What the app knows of each kind of server.
   Map<String, EngineProfile> profiles = const {};
 
+  /// Done once [profiles] are read, so no call goes without its settings.
+  late final Future<void> _profilesReady = loadEngineProfiles(rootBundle)
+      .then((all) {
+        profiles = all;
+        if (mounted) setState(() {});
+      });
+
   /// The last test of each connection while the app is open.
   final reports = <String, ConnectionReport>{};
 
@@ -198,7 +205,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     // Last, as reading app assets takes a moment.
     final (bundled, _) = await loadConnectionPresets(rootBundle);
     presets = bundled;
-    profiles = await loadEngineProfiles(rootBundle);
+    await _profilesReady;
   }
 
   @override
@@ -325,15 +332,19 @@ class DihuangStudioState extends State<DihuangStudio> {
     ReadEnvironment? readEnvironment,
     void Function(ChatPiece piece)? onPiece,
     StopSignal? stop,
-  }) => streamChat(
-    c,
-    request,
-    limits: limits,
-    readEnvironment: readEnvironment,
-    onPiece: onPiece,
-    stop: stop,
-    storedKey: keys.keyFor,
-  );
+  }) async {
+    await _profilesReady;
+    return streamChat(
+      c,
+      request,
+      limits: limits,
+      readEnvironment: readEnvironment,
+      onPiece: onPiece,
+      stop: stop,
+      storedKey: keys.keyFor,
+      profile: profiles[c.engine],
+    );
+  }
 
   Future<ConnectionReport> _test(Connection c, ConnectionLimits limits) =>
       testConnection(
@@ -396,6 +407,7 @@ class DihuangStudioState extends State<DihuangStudio> {
         settings: settings,
         keys: keys,
         reports: reports,
+        profiles: profiles,
         tester: widget.tester ?? _test,
         keyProblem: _keyProblem,
         usedBy: _usedBy,

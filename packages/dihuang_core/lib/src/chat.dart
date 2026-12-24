@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'connection.dart';
+import 'engine_profile.dart';
 import 'key.dart';
 import 'model_list.dart' show ReadEnvironment, offMessage, keyRefused;
 
@@ -213,6 +214,7 @@ Future<ChatResult> streamChat(
   void Function(ChatPiece piece)? onPiece,
   StopSignal? stop,
   ReadStoredKey? storedKey,
+  EngineProfile? profile,
 }) async {
   if (!c.enabled) return ChatResult.failed('off', offMessage(c));
   final problems = c.check(localAnyHost: limits.localAnyHost);
@@ -223,6 +225,13 @@ Future<ChatResult> streamChat(
     return ChatResult.failed(
       'no_model',
       '${c.name} has no model picked. Pick one on the Connections page.',
+    );
+  }
+  final wrong = profile?.problem(c);
+  if (wrong != null) {
+    return ChatResult.failed(
+      'bad_setting',
+      '$wrong Change it on the Connections page.',
     );
   }
   final base = c.uri!;
@@ -279,7 +288,16 @@ Future<ChatResult> streamChat(
     if (stop?.stopped ?? false) {
       result = const ChatResult.failed('stopped', 'Stopped.');
     } else {
-      result = await _call(client, base, key, c, request, reader, where);
+      result = await _call(
+        client,
+        base,
+        key,
+        c,
+        request,
+        reader,
+        where,
+        profile,
+      );
       if (why.isNotEmpty) result = ended();
     }
   } on SocketException catch (e) {
@@ -324,6 +342,72 @@ Future<ChatResult> streamChat(
   return k == null || k.isEmpty ? result : result._replaceKey(k);
 }
 
+/// The request for [r] to the server behind [c], as it goes over the wire:
+/// the messages, and with a [profile] the model settings of [c]. Without one
+/// only the longest reply is sent, in the OpenAI style.
+Map<String, Object?> chatBody(
+  Connection c,
+  ChatRequest r, [
+  EngineProfile? profile,
+]) {
+  final lines = profile?.chat != null;
+  final body = <String, Object?>{
+    'model': c.model,
+    'messages': lines
+        ? _plainMessages(r)
+        : [
+            for (final m in r.messages)
+              m.toJson(sendThinking: c.sendThinkingBack && r.tools.isNotEmpty),
+          ],
+    if (r.tools.isNotEmpty) 'tools': [for (final t in r.tools) t.toJson()],
+    'stream': true,
+    if (!lines) 'stream_options': {'include_usage': true},
+  };
+  (profile ?? _noProfile).addTo(body, c, r.maxTokens);
+  return body;
+}
+
+const _noProfile = EngineProfile(engine: '');
+
+/// The messages for a [JsonLinesChat]: a tool call's arguments are an
+/// object, a tool's answer carries the tool's name, and the thinking goes
+/// back while tools are in use.
+List<Map<String, Object?>> _plainMessages(ChatRequest r) {
+  final names = {
+    for (final m in r.messages)
+      for (final t in m.toolCalls) t.id: t.name,
+  };
+  Object arguments(String text) {
+    try {
+      final v = jsonDecode(text);
+      if (v is Map<String, Object?>) return v;
+    } on FormatException {
+      // The model wrote something else; the tool's answer says so.
+    }
+    return const <String, Object?>{};
+  }
+
+  return [
+    for (final m in r.messages)
+      {
+        'role': m.role,
+        'content': m.content,
+        if (m.thinking.isNotEmpty && r.tools.isNotEmpty) 'thinking': m.thinking,
+        if (m.toolCalls.isNotEmpty)
+          'tool_calls': [
+            for (final t in m.toolCalls)
+              {
+                'function': {
+                  'name': t.name,
+                  'arguments': arguments(t.arguments),
+                },
+              },
+          ],
+        'tool_name': ?names[m.toolCallId],
+      },
+  ];
+}
+
 Future<ChatResult> _call(
   HttpClient client,
   Uri base,
@@ -332,41 +416,37 @@ Future<ChatResult> _call(
   ChatRequest r,
   _StreamReader reader,
   String where,
+  EngineProfile? profile,
 ) async {
-  final request = await client.postUrl(base.replace(path: c.chatPath));
+  final own = profile?.chat;
+  final path = own?.path ?? c.chatPath;
+  final request = await client.postUrl(base.replace(path: path));
   request.followRedirects = false;
   request.headers
     ..contentType = ContentType.json
-    ..set(HttpHeaders.acceptHeader, 'text/event-stream, application/json');
+    ..set(
+      HttpHeaders.acceptHeader,
+      own == null
+          ? 'text/event-stream, application/json'
+          : 'application/x-ndjson, application/json',
+    );
   if (key != null) {
     request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
   }
-  request.add(
-    utf8.encode(
-      jsonEncode({
-        'model': c.model,
-        'messages': [
-          for (final m in r.messages)
-            m.toJson(sendThinking: c.sendThinkingBack && r.tools.isNotEmpty),
-        ],
-        if (r.tools.isNotEmpty) 'tools': [for (final t in r.tools) t.toJson()],
-        'stream': true,
-        'stream_options': {'include_usage': true},
-        'max_tokens': r.maxTokens,
-      }),
-    ),
-  );
+  request.add(utf8.encode(jsonEncode(chatBody(c, r, profile))));
   final response = await request.close();
   final status = response.statusCode;
   if (status != 200) {
     final said = await _errorText(response);
-    return _statusProblem(status, said, c, where);
+    return _statusProblem(status, said, c, where, path);
   }
   final type = response.headers.contentType?.mimeType ?? '';
   if (type == 'application/json') {
     // The server ignored `stream` and sent the whole reply at once.
     final body = await _readAll(response);
-    return body == null ? _notAChat(where) : _wholeReply(body, reader, where);
+    if (body == null) return _notAChat(where);
+    if (own == null) return _wholeReply(body, reader, where);
+    return reader.jsonLine(body, where) ?? reader.result(where);
   }
   final lines = response
       .cast<List<int>>()
@@ -376,7 +456,9 @@ Future<ChatResult> _call(
   try {
     await for (final line in lines) {
       if (line.length > _maxLineChars) return _notAChat(where);
-      final problem = reader.line(line, where);
+      final problem = own == null
+          ? reader.line(line, where)
+          : reader.jsonLineText(line, where);
       if (problem != null) return problem;
       if (reader.finished) break;
     }
@@ -418,7 +500,13 @@ ChatResult _notAChat(String where) => ChatResult.failed(
       'engine.',
 );
 
-ChatResult _statusProblem(int status, String said, Connection c, String w) {
+ChatResult _statusProblem(
+  int status,
+  String said,
+  Connection c,
+  String w,
+  String path,
+) {
   final detail = said.isEmpty ? '' : ' It said: $said';
   if (status >= 300 && status < 400) {
     return ChatResult.failed(
@@ -439,7 +527,7 @@ ChatResult _statusProblem(int status, String said, Connection c, String w) {
   if (status == 404) {
     return ChatResult.failed(
       'not_found',
-      '$w has no chat at ${c.chatPath}, or doesn\'t have the model '
+      '$w has no chat at $path, or doesn\'t have the model '
           '${c.model}.$detail',
     );
   }
@@ -640,6 +728,47 @@ class _StreamReader {
       if (reason is String && reason.isNotEmpty) {
         finishReason = reason.length <= 40 ? reason : reason.substring(0, 40);
       }
+    }
+    return null;
+  }
+
+  /// Reads one line of a [JsonLinesChat] answer; a problem ends the call.
+  ChatResult? jsonLineText(String text, String where) {
+    if (text.trim().isEmpty) return null;
+    try {
+      return jsonLine(jsonDecode(text), where);
+    } on FormatException {
+      return _notAChat(where);
+    }
+  }
+
+  ChatResult? jsonLine(Object? json, String where) {
+    if (json is! Map<String, Object?>) return _notAChat(where);
+    if (json['error'] != null) return _failedWith(_messageIn(json), where);
+    final m = json['message'];
+    if (m is! Map<String, Object?> && json['done'] != true) {
+      return _notAChat(where);
+    }
+    if (m is Map<String, Object?>) {
+      add(
+        ChatPiece(content: _text(m['content']), thinking: _text(m['thinking'])),
+      );
+      // Each tool call comes whole, so each is a new one.
+      if (m['tool_calls'] case final List<Object?> calls) {
+        for (final call in calls) {
+          if (call is! Map<String, Object?>) continue;
+          toolCalls([
+            {...call, 'index': _calls.length},
+          ]);
+        }
+      }
+    }
+    if (json['done'] == true) {
+      finished = true;
+      final reason = _text(json['done_reason']);
+      finishReason = reason.length <= 40 ? reason : reason.substring(0, 40);
+      if (json['prompt_eval_count'] case final int n) inputTokens = n;
+      if (json['eval_count'] case final int n) outputTokens = n;
     }
     return null;
   }

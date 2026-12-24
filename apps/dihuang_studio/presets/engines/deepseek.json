@@ -1,10 +1,141 @@
 {
   "engine": "deepseek",
+  "note": "Always on: streaming and token counts. DeepSeek sets the context size and takes no seed, shortlist size or repeat penalty.",
   "balance": {
     "path": "/user/balance",
     "list": "balance_infos",
     "currency": "currency",
     "amount": "total_balance",
     "available": "is_available"
-  }
+  },
+  "settings": [
+    {
+      "id": "thinking",
+      "label": "Thinking",
+      "kind": "choice",
+      "options": [
+        {
+          "value": "",
+          "label": "Server's default (high)"
+        },
+        {
+          "value": "off",
+          "label": "Off",
+          "send": {
+            "thinking": {
+              "type": "disabled"
+            }
+          }
+        },
+        {
+          "value": "low",
+          "label": "Low",
+          "send": {
+            "thinking": {
+              "type": "enabled"
+            },
+            "reasoning_effort": "low"
+          }
+        },
+        {
+          "value": "high",
+          "label": "High",
+          "send": {
+            "thinking": {
+              "type": "enabled"
+            },
+            "reasoning_effort": "high"
+          }
+        },
+        {
+          "value": "max",
+          "label": "Max",
+          "send": {
+            "thinking": {
+              "type": "enabled"
+            },
+            "reasoning_effort": "max"
+          }
+        }
+      ]
+    },
+    {
+      "id": "longest_reply",
+      "label": "Longest reply, in tokens",
+      "kind": "whole",
+      "min": 1,
+      "max": 393216,
+      "send": "max_tokens",
+      "start": 4096,
+      "hint": "Always sent. Longer replies cost more"
+    },
+    {
+      "id": "temperature",
+      "label": "Randomness",
+      "kind": "number",
+      "min": 0,
+      "max": 2,
+      "send": "temperature",
+      "hint": "Empty uses the server's own, 1"
+    },
+    {
+      "id": "top_p",
+      "label": "Word variety (top P)",
+      "kind": "number",
+      "min": 0.01,
+      "max": 1,
+      "send": "top_p",
+      "hint": "Empty uses the server's own, 1. On deepseek-flash, below 0.95 counts as 0.95"
+    },
+    {
+      "id": "stop",
+      "label": "Stop words, one on each line",
+      "kind": "lines",
+      "max_lines": 16,
+      "max_each": 512,
+      "unit": "bytes",
+      "send": "stop"
+    }
+  ],
+  "no_effect": [
+    {
+      "setting": "temperature",
+      "when": {
+        "thinking": [
+          "",
+          "low",
+          "high",
+          "max"
+        ]
+      },
+      "say": "No effect while thinking."
+    },
+    {
+      "setting": "top_p",
+      "when": {
+        "thinking": [
+          "off"
+        ]
+      },
+      "models": [
+        "deepseek-flash"
+      ],
+      "say": "No effect with thinking off on this model."
+    },
+    {
+      "setting": "top_p",
+      "when": {
+        "thinking": [
+          "",
+          "low",
+          "high",
+          "max"
+        ]
+      },
+      "models": [
+        "deepseek-v4-pro"
+      ],
+      "say": "No effect while thinking on this model."
+    }
+  ]
 }

@@ -4,5 +4,291 @@
     "path": "/api/show",
     "model": "model",
     "abilities": "capabilities"
-  }
+  },
+  "chat": {
+    "path": "/api/chat"
+  },
+  "settings": [
+    {
+      "id": "thinking",
+      "label": "Thinking",
+      "kind": "choice",
+      "options": [
+        {
+          "value": "",
+          "label": "The model's own"
+        },
+        {
+          "value": "on",
+          "label": "On",
+          "send": {
+            "think": true
+          }
+        },
+        {
+          "value": "off",
+          "label": "Off",
+          "send": {
+            "think": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "context",
+      "label": "Context size, in tokens",
+      "kind": "whole",
+      "min": 512,
+      "max": 262144,
+      "send": "options.num_ctx",
+      "start": 16384,
+      "hint": "Empty lets Ollama choose: 4,096 on a graphics card under 24 GB"
+    },
+    {
+      "id": "longest_reply",
+      "label": "Longest reply, in tokens",
+      "kind": "whole",
+      "min": 16,
+      "max": 1048576,
+      "send": "options.num_predict",
+      "start": 4096
+    },
+    {
+      "id": "temperature",
+      "label": "Randomness",
+      "kind": "number",
+      "min": 0,
+      "max": 2,
+      "send": "options.temperature",
+      "hint": "Empty uses the model's own"
+    },
+    {
+      "id": "keep_loaded",
+      "label": "Keep the model loaded",
+      "kind": "choice",
+      "start": "30m",
+      "options": [
+        {
+          "value": "",
+          "label": "Ollama's own (5 minutes)"
+        },
+        {
+          "value": "1m",
+          "label": "1 minute",
+          "send": {
+            "keep_alive": "1m"
+          }
+        },
+        {
+          "value": "5m",
+          "label": "5 minutes",
+          "send": {
+            "keep_alive": "5m"
+          }
+        },
+        {
+          "value": "15m",
+          "label": "15 minutes",
+          "send": {
+            "keep_alive": "15m"
+          }
+        },
+        {
+          "value": "30m",
+          "label": "30 minutes",
+          "send": {
+            "keep_alive": "30m"
+          }
+        },
+        {
+          "value": "1h",
+          "label": "1 hour",
+          "send": {
+            "keep_alive": "1h"
+          }
+        },
+        {
+          "value": "never",
+          "label": "Until you unload it",
+          "send": {
+            "keep_alive": -1
+          }
+        }
+      ]
+    },
+    {
+      "id": "too_long",
+      "label": "When the chat is too long",
+      "kind": "choice",
+      "options": [
+        {
+          "value": "",
+          "label": "Leave out the oldest messages"
+        },
+        {
+          "value": "stop",
+          "label": "Stop and tell me",
+          "send": {
+            "truncate": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "top_p",
+      "label": "Word variety (top P)",
+      "kind": "number",
+      "min": 0,
+      "max": 1,
+      "send": "options.top_p",
+      "hint": "Empty uses the model's own",
+      "more": true
+    },
+    {
+      "id": "top_k",
+      "label": "Shortlist size (top K)",
+      "kind": "whole",
+      "min": 0,
+      "max": 1000,
+      "send": "options.top_k",
+      "hint": "Usual value 40",
+      "more": true
+    },
+    {
+      "id": "min_p",
+      "label": "Cut unlikely words (min P)",
+      "kind": "number",
+      "min": 0,
+      "max": 1,
+      "send": "options.min_p",
+      "hint": "Usual value 0",
+      "more": true
+    },
+    {
+      "id": "repeat_penalty",
+      "label": "Repeat penalty",
+      "kind": "number",
+      "min": 0,
+      "max": 2,
+      "send": "options.repeat_penalty",
+      "hint": "1 is off",
+      "more": true
+    },
+    {
+      "id": "presence_penalty",
+      "label": "Push to new topics",
+      "kind": "number",
+      "min": -2,
+      "max": 2,
+      "send": "options.presence_penalty",
+      "hint": "0 is off",
+      "more": true
+    },
+    {
+      "id": "frequency_penalty",
+      "label": "Avoid the same words",
+      "kind": "number",
+      "min": -2,
+      "max": 2,
+      "send": "options.frequency_penalty",
+      "hint": "0 is off",
+      "more": true
+    },
+    {
+      "id": "look_back",
+      "label": "Look back for repeats, in tokens",
+      "kind": "whole",
+      "min": -1,
+      "max": 4096,
+      "send": "options.repeat_last_n",
+      "hint": "Usual value 64. -1 is the whole context",
+      "more": true
+    },
+    {
+      "id": "reply_room",
+      "label": "When a reply runs out of room",
+      "kind": "choice",
+      "more": true,
+      "options": [
+        {
+          "value": "",
+          "label": "Ollama's default"
+        },
+        {
+          "value": "drop",
+          "label": "Drop the oldest part",
+          "send": {
+            "shift": true
+          }
+        },
+        {
+          "value": "stop",
+          "label": "End the reply",
+          "send": {
+            "shift": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "seed",
+      "label": "Seed",
+      "kind": "whole",
+      "min": 0,
+      "max": 2147483647,
+      "send": "options.seed",
+      "hint": "Empty is random",
+      "more": true
+    },
+    {
+      "id": "stop",
+      "label": "Stop words, one on each line",
+      "kind": "lines",
+      "max_lines": 8,
+      "max_each": 64,
+      "unit": "characters",
+      "send": "options.stop",
+      "more": true
+    },
+    {
+      "id": "runs_on",
+      "label": "Where the model runs",
+      "kind": "choice",
+      "more": true,
+      "options": [
+        {
+          "value": "",
+          "label": "Ollama decides"
+        },
+        {
+          "value": "graphics",
+          "label": "Graphics card only",
+          "send": {
+            "options": {
+              "num_gpu": 999
+            }
+          }
+        },
+        {
+          "value": "processor",
+          "label": "Processor only",
+          "send": {
+            "options": {
+              "num_gpu": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "processor_threads",
+      "label": "Processor threads",
+      "kind": "whole",
+      "min": 1,
+      "max": 256,
+      "send": "options.num_thread",
+      "hint": "Empty lets Ollama choose",
+      "more": true
+    }
+  ]
 }

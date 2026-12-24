@@ -32,3 +32,5 @@ flutter:
     - presets/connections/sglang.json
     - presets/engines/deepseek.json
     - presets/engines/ollama.json
+    - presets/engines/sglang.json
+    - presets/engines/other.json

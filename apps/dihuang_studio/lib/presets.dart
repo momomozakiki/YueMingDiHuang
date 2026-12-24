@@ -11,11 +11,14 @@ const connectionPresetFiles = [
   'presets/connections/sglang.json',
 ];
 
-/// What the app knows about each kind of server, such as where it tells the
-/// account's balance. Keep in step with `pubspec.yaml`.
+/// What the app knows about each kind of server: the settings its models take
+/// and where each goes in a request, where it tells the account's balance,
+/// and so on. Keep in step with `pubspec.yaml`.
 const engineProfileFiles = [
   'presets/engines/deepseek.json',
   'presets/engines/ollama.json',
+  'presets/engines/sglang.json',
+  'presets/engines/other.json',
 ];
 
 /// The profiles by engine. One that can't be read is left out: its

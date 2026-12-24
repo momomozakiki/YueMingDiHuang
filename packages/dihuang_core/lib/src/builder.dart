@@ -10,6 +10,7 @@ import 'graph.dart';
 import 'graph_file.dart';
 import 'key.dart';
 import 'model_list.dart' show ReadEnvironment;
+import 'model_setting.dart';
 import 'node_type.dart';
 import 'problem.dart';
 import 'run.dart';
@@ -395,7 +396,7 @@ Future<BuildResult> runBuild({
       connection,
       ChatRequest(
         messages: messages,
-        maxTokens: limits.maxOutputTokens,
+        maxTokens: longestReplyOf(connection, limits.maxOutputTokens),
         tools: chatTools,
       ),
       limits,
@@ -414,7 +415,7 @@ Future<BuildResult> runBuild({
     if (r.toolCalls.isEmpty) {
       final cut = r.finishReason == 'length'
           ? 'The reply stopped at the output token limit '
-                '(${limits.maxOutputTokens}). '
+                '(${longestReplyOf(connection, limits.maxOutputTokens)}). '
           : '';
       final p = plan();
       if (p.isEmpty) {

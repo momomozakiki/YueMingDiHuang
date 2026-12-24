@@ -8,6 +8,7 @@ import 'graph.dart';
 import 'host_node.dart';
 import 'key.dart';
 import 'model_list.dart' show ReadEnvironment, offMessage;
+import 'model_setting.dart';
 import 'node_type.dart';
 import 'problem.dart';
 import 'settings.dart';
@@ -99,8 +100,9 @@ const runSettings = [
     min: 16,
     max: 393216,
     description:
-        'Most tokens one agent call may write. A bigger number can cost more '
-        'on a paid service.',
+        'Most tokens one agent call may write, for a connection without a '
+        'longest reply of its own. A bigger number can cost more on a paid '
+        'service.',
   ),
   SettingDef.choice(
     'runs.cost_ask',
@@ -485,7 +487,7 @@ Future<RunResult> runGraph({
           c,
           ChatRequest(
             messages: gate.messages,
-            maxTokens: limits.maxOutputTokens,
+            maxTokens: longestReplyOf(c, limits.maxOutputTokens),
           ),
           limits,
           readEnvironment,
@@ -549,8 +551,8 @@ Future<RunResult> runGraph({
             label: gate.sent,
             message: r.hitLimit
                 ? 'Stopped at the output token limit '
-                      '(${limits.maxOutputTokens}). You can raise "Max output '
-                      'tokens" under Runs in Settings.'
+                      '(${longestReplyOf(c, limits.maxOutputTokens)}). '
+                      '${longestReplyAdvice(c)}'
                 : gate.redacted > 0
                 ? 'Sent with ${gate.redacted} part(s) left out, as '
                       '${c.name} only takes ${c.maxLabel.name} text.'

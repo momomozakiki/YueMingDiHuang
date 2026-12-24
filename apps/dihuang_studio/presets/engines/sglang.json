@@ -1,0 +1,132 @@
+{
+  "engine": "sglang",
+  "note": "The context size is fixed when the server starts, so it can't be changed here.",
+  "settings": [
+    {
+      "id": "thinking",
+      "label": "Thinking",
+      "kind": "choice",
+      "options": [
+        {
+          "value": "",
+          "label": "The model's own"
+        },
+        {
+          "value": "on",
+          "label": "On",
+          "send": {
+            "chat_template_kwargs": {
+              "enable_thinking": true
+            }
+          }
+        },
+        {
+          "value": "off",
+          "label": "Off",
+          "send": {
+            "chat_template_kwargs": {
+              "enable_thinking": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "longest_reply",
+      "label": "Longest reply, in tokens",
+      "kind": "whole",
+      "min": 16,
+      "max": 1048576,
+      "send": "max_tokens",
+      "start": 4096
+    },
+    {
+      "id": "temperature",
+      "label": "Randomness",
+      "kind": "number",
+      "min": 0,
+      "max": 2,
+      "send": "temperature",
+      "hint": "Empty uses the server's own"
+    },
+    {
+      "id": "top_p",
+      "label": "Word variety (top P)",
+      "kind": "number",
+      "min": 0,
+      "max": 1,
+      "send": "top_p",
+      "hint": "Empty uses the server's own"
+    },
+    {
+      "id": "top_k",
+      "label": "Shortlist size (top K)",
+      "kind": "whole",
+      "min": 0,
+      "max": 1000,
+      "send": "top_k",
+      "hint": "Usual value 40",
+      "more": true
+    },
+    {
+      "id": "min_p",
+      "label": "Cut unlikely words (min P)",
+      "kind": "number",
+      "min": 0,
+      "max": 1,
+      "send": "min_p",
+      "hint": "Usual value 0",
+      "more": true
+    },
+    {
+      "id": "repeat_penalty",
+      "label": "Repeat penalty",
+      "kind": "number",
+      "min": 0,
+      "max": 2,
+      "send": "repetition_penalty",
+      "hint": "1 is off",
+      "more": true
+    },
+    {
+      "id": "presence_penalty",
+      "label": "Push to new topics",
+      "kind": "number",
+      "min": -2,
+      "max": 2,
+      "send": "presence_penalty",
+      "hint": "0 is off",
+      "more": true
+    },
+    {
+      "id": "frequency_penalty",
+      "label": "Avoid the same words",
+      "kind": "number",
+      "min": -2,
+      "max": 2,
+      "send": "frequency_penalty",
+      "hint": "0 is off",
+      "more": true
+    },
+    {
+      "id": "seed",
+      "label": "Seed",
+      "kind": "whole",
+      "min": 0,
+      "max": 2147483647,
+      "send": "seed",
+      "hint": "SGLang ignores it unless it was started in fixed-result mode",
+      "more": true
+    },
+    {
+      "id": "stop",
+      "label": "Stop words, one on each line",
+      "kind": "lines",
+      "max_lines": 8,
+      "max_each": 64,
+      "unit": "characters",
+      "send": "stop",
+      "more": true
+    }
+  ]
+}

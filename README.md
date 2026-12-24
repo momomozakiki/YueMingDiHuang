@@ -13,7 +13,8 @@ open it again and change every setting on the Settings page (Tools > Settings, o
 side menu lists the sections and a search box finds any setting. File, Edit, View, Run, Tools and
 Help menus at the top hold every action with its shortcut. On the Connections page you add
 DeepSeek, Ollama, SGLang or any other service in the OpenAI style, paste its key once if it needs
-one, press Test connection and pick a model; a Connection
+one, press Test connection, pick a model and set how it answers (thinking, longest reply,
+randomness and more); a Connection
 node on the canvas picks a connection, and one click swaps it.
 
 A new graph is a Prompt and a Connection linked into an Agent, and the Agent into an Output.

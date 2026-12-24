@@ -21,6 +21,7 @@ export 'src/host_node.dart';
 export 'src/key.dart';
 export 'src/link_geometry.dart';
 export 'src/model_list.dart';
+export 'src/model_setting.dart';
 export 'src/node_layout.dart';
 export 'src/node_type.dart';
 export 'src/problem.dart';

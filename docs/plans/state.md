@@ -56,6 +56,7 @@ a connection is its own node; a light process.
 | 9 | Multi-agent runs | queued |
 | Chat 1 | Canvas borders that can be dragged | built, waits for the owner's yes |
 | Chat 2a | Connections page, kept keys and Test | built, waits for the owner's yes |
+| Chat 2b | Model settings sent with each message | built, waits for the owner's yes |
 
 ### Stage 0: Repository skeleton
 
@@ -1080,3 +1081,32 @@ Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
   nothing is sent at all; no file or log holds the key.
 - Not proven: the key store on a real Windows PC, the Windows build with the new package, and a
   test against the real DeepSeek. No paid message was sent.
+
+### Chat 2b: Model settings sent with each message
+
+Goal: each connection has its own model settings, and every message carries them.
+
+- [x] DeepSeek has 5 settings, Ollama 18, SGLang 11 and another service 4, each with its range.
+- [x] A value outside its range isn't saved, and one in a file edited by hand is refused before
+      anything is sent.
+- [x] A setting that does nothing now says so, such as randomness while DeepSeek is thinking.
+- [x] A setting left empty isn't sent, so the server uses its own. The longest reply is always
+      sent: the connection's own, else `runs.max_output_tokens`.
+- [x] Ollama is asked at its own chat address (`/api/chat`), because its OpenAI-style address can't
+      set the context size. Its replies come as one JSON object on each line.
+- [x] An older connection has nothing set, so its messages carry what they carried before.
+
+The settings, their ranges and where each goes in a request are data in
+`apps/dihuang_studio/presets/engines/`. A profile can't change the model, the messages, the tools
+or streaming.
+
+Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3; both packages and the example
+host also on Flutter 3.47.0, the lowest they claim):
+
+- `apps/dihuang_studio/test/engine_settings_test.dart`: both ends of every range and just past
+  them, every warning, and the exact request for each kind of server, with tools too.
+- `packages/dihuang_core/test/model_setting_test.dart`: streaming, tool calls, errors and a reply
+  that is cut off at an address that answers in lines; saving; a wrong shape or range.
+- `apps/dihuang_studio/test/connections_test.dart` and `saved_key_run_test.dart`: the settings on
+  the page, after a restart, and in the request of a run on the canvas.
+- Not proven: a real Ollama, SGLang or DeepSeek. The requests follow their documents.

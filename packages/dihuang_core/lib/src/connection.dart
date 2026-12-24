@@ -79,6 +79,7 @@ class Connection {
     this.sendThinkingBack = false,
     this.enabled = true,
     this.keyStored = false,
+    this.modelSettings = const {},
   }) : maxLabel = maxLabel ?? (hosted ? DataLabel.public : DataLabel.secret);
 
   /// Lower case letters, digits, `_` and `-`, starting with a letter.
@@ -117,6 +118,12 @@ class Connection {
   /// [origin]. An environment variable in [credentialRef] goes before it.
   final bool keyStored;
 
+  /// What the person set for its models, such as the longest reply, by the
+  /// setting's id: a number, a word or a list of texts. What each means, its
+  /// range and where it goes in a request is in the engine's profile. A
+  /// setting that isn't here is left to the server.
+  final Map<String, Object> modelSettings;
+
   /// True when the key comes from the app's own key store.
   bool get usesStoredKey => credentialRef == null && keyStored;
 
@@ -142,6 +149,7 @@ class Connection {
     'send_thinking_back',
     'enabled',
     'credential_stored',
+    'model_settings',
   };
 
   /// Field names that suggest someone put a key in the file.
@@ -173,6 +181,7 @@ class Connection {
     bool? sendThinkingBack,
     bool? enabled,
     bool? keyStored,
+    Map<String, Object>? modelSettings,
   }) => Connection(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -188,6 +197,7 @@ class Connection {
     sendThinkingBack: sendThinkingBack ?? this.sendThinkingBack,
     enabled: enabled ?? this.enabled,
     keyStored: keyStored ?? this.keyStored,
+    modelSettings: modelSettings ?? this.modelSettings,
   );
 
   Map<String, Object?> toJson() => {
@@ -207,6 +217,7 @@ class Connection {
     // file made before them stays as it was.
     if (!enabled) 'enabled': false,
     if (keyStored) 'credential_stored': true,
+    if (modelSettings.isNotEmpty) 'model_settings': modelSettings,
   };
 
   /// Reads one connection. Returns null with the problems when it can't be
@@ -304,6 +315,15 @@ class Connection {
         onExceed = o;
       }
     }
+    final settings = _modelSettings(json['model_settings']);
+    if (settings == null) {
+      p(
+        'bad_connection',
+        'The connection\'s "model_settings" must be names with a number, a '
+            'word or a list of texts.',
+        ids,
+      );
+    }
     ModelListSpec? models;
     final m = json['models'];
     if (m is Map<String, Object?> &&
@@ -345,12 +365,39 @@ class Connection {
       sendThinkingBack: thinkingBack,
       enabled: enabled,
       keyStored: keyStored,
+      modelSettings: settings ?? const {},
     );
     // The host rule depends on a setting that may change, so loading checks
     // the shape only; a call checks the host again.
     final shape = c.check(localAnyHost: true);
     if (shape.isNotEmpty) return (null, [...problems, ...shape]);
     return (c, problems);
+  }
+
+  static final _settingId = RegExp(r'^[a-z][a-z_]{0,39}$');
+
+  /// The model settings in a file, or null when their shape is wrong. Their
+  /// ranges are the engine's, so they are checked before a call instead.
+  static Map<String, Object>? _modelSettings(Object? json) {
+    if (json == null) return const {};
+    if (json is! Map<String, Object?> || json.length > 60) return null;
+    final out = <String, Object>{};
+    for (final MapEntry(:key, :value) in json.entries) {
+      if (!_settingId.hasMatch(key)) return null;
+      switch (value) {
+        case final num n when n.isFinite:
+          out[key] = n;
+        case final String s when s.length <= 64:
+          out[key] = s;
+        case final List<Object?> l
+            when l.length <= 64 &&
+                l.every((x) => x is String && x.length <= 2048):
+          out[key] = l.cast<String>().toList();
+        default:
+          return null;
+      }
+    }
+    return out;
   }
 
   static bool _holdsKey(Map<String, Object?> json) {

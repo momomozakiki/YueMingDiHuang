@@ -180,4 +180,78 @@ void main() {
       await other.stop();
     });
   });
+
+  testWidgets('a run on the canvas sends the connection\'s model settings, to '
+      'the engine\'s own chat address', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    rootBundle.clear();
+    final before = HttpOverrides.current;
+    HttpOverrides.global = _RealHttp();
+    addTearDown(() => HttpOverrides.global = before);
+    final seen = <(String, Map<String, Object?>)>[];
+    final server = (await tester.runAsync(
+      () => HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+    ))!;
+    server.listen((r) async {
+      final body = jsonDecode(await utf8.decodeStream(r));
+      seen.add((r.uri.path, (body as Map).cast()));
+      r.response.headers.contentType = ContentType('application', 'x-ndjson');
+      r.response
+        ..writeln('{"message":{"content":"Hello."},"done":false}')
+        ..writeln('{"done":true,"done_reason":"length","eval_count":9}');
+      await r.response.close();
+    });
+    await tester.pumpWidget(
+      DihuangStudio(storage: MemoryStorage(), mcpPort: 0),
+    );
+    await tester.pumpAndSettle();
+    final s = tester.state<DihuangStudioState>(find.byType(DihuangStudio));
+    final ollama = s.presets.firstWhere((p) => p.engine == 'ollama');
+    s.connections.add(
+      ollama.copyWith(
+        baseUrl: 'http://127.0.0.1:${server.port}',
+        model: 'm1',
+        modelSettings: {
+          'context': 16384,
+          'longest_reply': 900,
+          'thinking': 'off',
+          'keep_loaded': '30m',
+        },
+      ),
+      localAnyHost: false,
+    );
+    s.doc.editor.apply([
+      const SetSetting('n1', 'text', 'Say hello.'),
+      const SetSetting('n2', 'connection', 'ollama'),
+    ]);
+    RunResult? ran;
+    s.run().then((r) => ran = r);
+    for (var i = 0; i < 200 && ran == null; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(ran?.outcome, RunOutcome.done, reason: ran?.message);
+    expect(ran!.outputTokens, 9);
+    expect(seen.single.$1, '/api/chat');
+    expect(seen.single.$2, {
+      'model': 'm1',
+      'messages': [
+        {'role': 'user', 'content': 'Say hello.'},
+      ],
+      'stream': true,
+      'think': false,
+      'keep_alive': '30m',
+      'options': {'num_ctx': 16384, 'num_predict': 900},
+    });
+    expect(
+      s.allRunStates['n3']!.message,
+      'Stopped at the output token limit (900). You can raise "Longest reply" '
+      'on the Connections page.',
+    );
+    await tester.runAsync(() => server.close(force: true));
+  });
 }
