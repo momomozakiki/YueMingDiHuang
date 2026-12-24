@@ -295,6 +295,13 @@ void main() {
         'NAS.LAN',
         'nas.home.arpa',
         'gpu.corp.internal',
+        '0.0.0.0',
+        '[::]',
+        '100.64.0.1',
+        '[::ffff:127.0.0.1]',
+        'gpu-2',
+        'nas.fritz.box',
+        'nas.home',
       ]) {
         final c = local('http://$host:8000');
         expect(c.onInternet, isFalse, reason: host);
@@ -302,6 +309,32 @@ void main() {
       }
       final (cloud, _) = Connection.fromJson(json());
       expect(cloud!.onInternet, isTrue);
+    });
+
+    test('an address that isn\'t surely local counts as on the internet', () {
+      for (final host in [
+        '134744072', // 8.8.8.8 as one number
+        '0x08080808',
+        '0x7f000001',
+        '0.0.0.8',
+        '192.0.2.1',
+        '198.51.100.7',
+        '224.0.0.1',
+        '[64:ff9b::808:808]', // the same through NAT64
+        '[2002:808:808::1]', // and 6to4
+        '[::8.8.8.8]',
+        '[::ffff:8.8.8.8]',
+        '[2001:db8::1]',
+        '100.128.0.1',
+        '',
+      ]) {
+        expect(isPublicHost(host), isTrue, reason: host);
+      }
+      expect(isPublicHost('home'), isFalse);
+      for (final host in ['fe80::1%eth0', '[fe80::1%25eth0]', '::1%1']) {
+        expect(isPublicHost(host), isFalse, reason: host);
+      }
+      expect(isPublicHost('64:ff9b::808:808%eth0'), isTrue);
     });
 
     test('a local engine at a public address gets no secret text, also when '

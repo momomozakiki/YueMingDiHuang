@@ -17,6 +17,7 @@ export 'src/dashboard.dart';
 export 'src/document.dart';
 export 'src/editor.dart';
 export 'src/engine_profile.dart';
+export 'src/file_keys.dart' show fileWithoutKeys;
 export 'src/graph.dart';
 export 'src/graph_file.dart';
 export 'src/graph_format.dart';

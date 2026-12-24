@@ -158,5 +158,73 @@ void main() {
         file('connections.old.json').deleteSync();
       }
     });
+
+    String copyOf(String text) =>
+        utf8.decode(copyWithoutKeys(utf8.encode(text)));
+
+    test('every field that may hold a key is emptied, also in text that isn\'t '
+        'JSON', () {
+      for (final name in [
+        'key',
+        'private_key',
+        'apiKey',
+        'client_secret',
+        'password',
+        'passwd',
+        'Authorization',
+        'x-bearer',
+        'credential',
+        'access_token',
+      ]) {
+        for (final value in [
+          '"hunter2"',
+          r'"a\"hunter2"',
+          r'"a\\\"b, hunter2"',
+          '["x", "hunter2"]',
+          '{"a": {"b}": "hunter2"}}',
+        ]) {
+          final whole = '{"id": "mine", "$name": $value, "last": "kept"}';
+          for (final text in [
+            whole,
+            '$whole,,', // Not JSON.
+            '{"id": "mine, "$name": $value, "last": "kept"}', // A lost quote.
+          ]) {
+            final copy = copyOf(text);
+            expect(copy, isNot(contains('hunter2')), reason: text);
+            expect(copy, contains('mine'), reason: text);
+            expect(copy, contains('kept'), reason: text);
+          }
+          // Cut off in the middle.
+          final cut = whole.substring(0, whole.indexOf('hunter2') + 7);
+          expect(copyOf(cut), isNot(contains('hunter2')), reason: cut);
+        }
+      }
+      for (final text in [
+        '{"headers": ["Bearer hunter2"]}',
+        '{"headers": ["Bearer hunter2"]',
+        "{'api_key': 'hunter2'}",
+        'api_key = hunter2',
+        '{"note": "{\\"api_key\\": \\"hunter2\\"}"',
+        '{"api_k\\u0065y": "hunter2"',
+        '{"model": {"k": "${['-----BEGIN', 'PRIVATE KEY-----'].join(' ')}'
+            '\\nhunter2\\n"}}',
+        '{"models": {"path": "/m", "api_key": "hunter2"}}',
+      ]) {
+        expect(copyOf(text), isNot(contains('hunter2')), reason: text);
+      }
+    });
+
+    test('what is surely no key stays as it is', () {
+      for (final text in [
+        '{"credential_ref": "MY_API_KEY", "credential_stored": true}',
+        '{"credential": "required", "max_tokens": 4096, "tokens": null}',
+        '{"log": [{"key": "files.autosave", "old": true, "new": false}]}',
+        '{"own_prices": {"models": {"Keye-VL-8B": {"input": "1"}}}}',
+        '{"credential_ref": "MY_API_KEY", "credential_stored": true',
+        '{"credential": "optional", "max_tokens": 4096, "key": "mcp.enabled"',
+      ]) {
+        expect(copyOf(text), text);
+      }
+    });
   });
 }

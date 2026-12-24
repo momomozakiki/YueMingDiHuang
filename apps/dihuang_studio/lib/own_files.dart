@@ -16,12 +16,29 @@ class OwnFiles {
   /// Told once when a file can't be written, until a write works again.
   final void Function(OwnFile file, Object error) failed;
 
-  final _ready = <OwnFile>{}, _early = <OwnFile>{}, _failing = <OwnFile>{};
+  final _ready = <OwnFile>{}, _early = <OwnFile>{};
+
+  /// Why the last write of a file didn't work.
+  final _failing = <OwnFile, Object>{};
+
+  /// The files that aren't on disk as they should be now, each with the number
+  /// of its last write.
+  final _unsaved = <OwnFile, int>{};
+  int _writes = 0;
   final _saves = <Future<void>>{};
   OwnFile? _loading;
 
   /// Whether [file] was read, or couldn't be.
   bool isReady(OwnFile file) => _ready.contains(file);
+
+  /// The files whose last change isn't on disk, and why when that is known.
+  /// The recovery copy isn't one: it is only a copy.
+  Map<OwnFile, Object?> get unsaved => {
+    for (final f in OwnFile.values)
+      if (f != OwnFile.recovery &&
+          (_unsaved.containsKey(f) || _early.contains(f)))
+        f: _failing[f],
+  };
 
   /// Reads [file] with [read] and hands its text to [use], which returns
   /// whether all of it could be used. False when the file couldn't be read at
@@ -55,20 +72,35 @@ class OwnFiles {
       _early.add(file);
       return;
     }
+    final number = _unsaved[file] = ++_writes;
     late final Future<void> all;
     all = write(file)
         .then<void>(
-          (_) => _failing.remove(file),
+          (_) {
+            _failing.remove(file);
+            if (_unsaved[file] == number) _unsaved.remove(file);
+          },
           onError: (Object e) {
-            if (_failing.add(file)) failed(file, e);
+            final first = !_failing.containsKey(file);
+            _failing[file] = e;
+            if (first) failed(file, e);
           },
         )
         .whenComplete(() => _saves.remove(all));
     _saves.add(all);
   }
 
-  /// Done once every write asked for so far is over.
+  /// Done once everything is on disk, or didn't get there after a few more
+  /// tries: [unsaved] says which files.
   Future<void> flush() async {
-    await Future.wait(_saves.toList());
+    for (var tries = 1; ; tries++) {
+      while (_saves.isNotEmpty) {
+        await Future.wait(_saves.toList());
+      }
+      final again = unsaved.keys.where(isReady).toList();
+      if (again.isEmpty || tries == 3) return;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      again.forEach(save);
+    }
   }
 }

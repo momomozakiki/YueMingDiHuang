@@ -49,7 +49,10 @@ bool IsOnlyInstance() {
   do {
     if (mutex == nullptr) {
       ::Sleep(wait);
-    } else {
+      // That studio may have ended, and its mutex with it.
+      mutex = ::CreateMutexW(nullptr, FALSE, kMutexName);
+    }
+    if (mutex != nullptr) {
       const DWORD result = ::WaitForSingleObject(mutex, wait);
       // Abandoned: the owner has ended, as it always does without releasing.
       if (result == WAIT_OBJECT_0 || result == WAIT_ABANDONED) {

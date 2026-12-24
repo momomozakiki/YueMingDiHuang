@@ -35,19 +35,49 @@ const _localEndings = [
   '.localhost',
   '.local',
   '.lan',
+  '.home',
+  '.fritz.box',
   '.home.arpa',
   '.internal',
 ];
 
-/// True when [host], as written in an address, is on the open internet. The
+/// A name without a dot, as a home network gives them. One of digits only, or
+/// after 0x, is an address in disguise.
+final _oneWord = RegExp(r'^(?!0x)(?=[0-9_-]*[a-z])[a-z0-9_-]+$');
+
+/// True when [host], as written in an address, may be on the open internet.
+/// Not public means trusted with private text and free of charge, so only what
+/// is surely on this PC or its own network is not, and what is unclear is. The
 /// name is judged by how it looks and never looked up, so the answer is the
-/// same offline and nobody is told of it: a name with no dot or with a local
-/// ending is on the person's own network, any other name is not.
+/// same offline and nobody is told of it.
+///
+/// [isPublicAddress] is the other way round: there, what is unclear is refused
+/// by not being public.
 bool isPublicHost(String host) {
   var h = host.toLowerCase();
   if (h.startsWith('[') && h.endsWith(']')) h = h.substring(1, h.length - 1);
   if (h.endsWith('.')) h = h.substring(0, h.length - 1);
-  final ip = InternetAddress.tryParse(h);
-  if (ip != null) return isPublicAddress(ip);
-  return h.contains('.') && !_localEndings.any(h.endsWith);
+  // The part after % only names a network card of this PC.
+  final zone = h.contains(':') ? h.indexOf('%') : -1;
+  final ip = InternetAddress.tryParse(zone < 0 ? h : h.substring(0, zone));
+  if (ip != null) return !_isLocal(ip.rawAddress);
+  return !_oneWord.hasMatch(h) && !_localEndings.any(h.endsWith);
+}
+
+/// This PC, or a network of its own.
+bool _isLocal(List<int> b) {
+  if (b.length == 4) {
+    return switch ((b[0], b[1])) {
+      (10 || 127, _) || (169, 254) || (192, 168) => true,
+      (100, final x) => x >= 64 && x < 128,
+      (172, final x) => x >= 16 && x < 32,
+      _ => b.every((x) => x == 0),
+    };
+  }
+  if (b.take(10).every((x) => x == 0) && b[10] == 0xff && b[11] == 0xff) {
+    return _isLocal(b.sublist(12));
+  }
+  return b[0] & 0xfe == 0xfc ||
+      (b[0] == 0xfe && b[1] & 0xc0 == 0x80) ||
+      (b.take(15).every((x) => x == 0) && b[15] < 2);
 }

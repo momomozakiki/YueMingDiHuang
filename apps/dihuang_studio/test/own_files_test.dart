@@ -320,6 +320,66 @@ void main() {
     },
   );
 
+  testWidgets('an entry with a key doesn\'t keep the other damaged ones from '
+      'being kept', (tester) async {
+    final entry =
+        ((jsonDecode(connectionsText(['mine'])) as Map)['connections'] as List)
+                .single
+            as Map;
+    file('connections.json').writeAsStringSync(
+      jsonEncode({
+        'format': 'yueming_dihuang.connections',
+        'version': 1,
+        'connections': [
+          entry,
+          {...entry, 'id': 'leaky', 'api_key': 'hunter2'},
+          {...entry, 'id': 'damaged', 'engine': 5},
+        ],
+      }),
+    );
+    final s = await open(tester);
+    await said(tester);
+    expect([for (final c in s.connections.all) c.id], ['mine']);
+    add(s, 'connections');
+    await until(tester, () => written('connections'));
+    final copy = file('connections.old.json').readAsStringSync();
+    expect(copy, contains('"damaged"'));
+    expect(copy, isNot(contains('hunter2')));
+  });
+
+  testWidgets('closing tries the app\'s own files again, and asks about those '
+      'that can\'t be saved', (tester) async {
+    for (final n in ['', for (var i = 2; i <= 10; i++) '-$i']) {
+      file('servers.old$n.json').writeAsStringSync('copy $n');
+    }
+    file('servers.json').writeAsStringSync(broken);
+    final s = await open(tester);
+    await said(tester);
+    add(s, 'servers');
+    await aWhile(tester);
+    expect(await said(tester), contains('10 old copies'));
+    final ask = find.byKey(const ValueKey('chats-unsaved'));
+
+    var answer = tester.binding.handleRequestAppExit();
+    await until(tester, () => ask.evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('your MCP servers'), findsOneWidget);
+    expect(find.textContaining('10 old copies'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('chats-stay')));
+    await tester.pumpAndSettle();
+    expect(await answer, AppExitResponse.cancel);
+    expect(file('servers.json').readAsStringSync(), broken);
+
+    // With room for a copy again, closing alone saves it.
+    file('servers.old-10.json').deleteSync();
+    answer = tester.binding.handleRequestAppExit();
+    await until(tester, () => written('servers'));
+    await aWhile(tester);
+    expect(ask, findsNothing);
+    expect(await answer, AppExitResponse.exit);
+    expect(file('servers.old-10.json').readAsStringSync(), broken);
+  });
+
   testWidgets('closing with a chat that can\'t be saved asks first', (
     tester,
   ) async {
@@ -336,7 +396,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('chats-unsaved')), findsOneWidget);
-    expect(find.textContaining('lost: Trip.'), findsOneWidget);
+    expect(find.textContaining('lost: Trip'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('chats-stay')));
     await tester.pumpAndSettle();
     expect(await answer, AppExitResponse.cancel);

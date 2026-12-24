@@ -2,7 +2,7 @@ import 'dart:convert' show utf8;
 import 'dart:io';
 import 'dart:typed_data' show ByteData, Endian, Uint8List;
 
-import 'package:dihuang_core/dihuang_core.dart' show withoutKeys;
+import 'package:dihuang_core/dihuang_core.dart' show fileWithoutKeys;
 import 'package:file_selector/file_selector.dart';
 
 /// The files the studio reads once at start and writes over as things change.
@@ -329,19 +329,11 @@ class DiskStorage implements StudioStorage {
   Future<void> writeFile(String path, String text) => _write(File(path), text);
 }
 
-/// A field that holds a key by its name, in text that may not be whole JSON.
-final _keyInField = RegExp(
-  r'("[^"]*(?:api_?key|token|secret|passw|authori[sz]ation|bearer)[^"]*"\s*:\s*")'
-  r'[^"\r\n]+',
-  caseSensitive: false,
-);
-
 /// [bytes] as they are, or as text with the keys taken out when they hold
 /// any: a copy of a file must not become a second place for a key.
 Uint8List copyWithoutKeys(Uint8List bytes) {
   final text = _asText(bytes);
-  final clean = withoutKeys(text)
-      .replaceAllMapped(_keyInField, (m) => '${m[1]}•••');
+  final clean = fileWithoutKeys(text);
   return clean == text ? bytes : utf8.encode(clean);
 }
 
@@ -350,12 +342,15 @@ String _asText(Uint8List bytes) {
   final order = switch (bytes) {
     [0xff, 0xfe, ...] => Endian.little,
     [0xfe, 0xff, ...] => Endian.big,
+    // Without the mark at its start, each plain letter still has a zero.
+    [_, 0, ...] => Endian.little,
+    [0, _, ...] => Endian.big,
     _ => null,
   };
   if (order == null) return utf8.decode(bytes, allowMalformed: true);
   final data = ByteData.sublistView(bytes);
   return String.fromCharCodes([
-    for (var i = 2; i + 1 < bytes.length; i += 2) data.getUint16(i, order),
+    for (var i = 0; i + 1 < bytes.length; i += 2) data.getUint16(i, order),
   ]);
 }
 
@@ -433,7 +428,7 @@ class MemoryStorage implements StudioStorage {
     }
     _toKeep.remove(file);
     if (now == null || firstOnly && copies.containsKey(file)) return;
-    copies.putIfAbsent(file, () => []).add(now);
+    copies.putIfAbsent(file, () => []).add(fileWithoutKeys(now));
   }
 
   final files = <String, String>{};

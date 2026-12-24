@@ -647,6 +647,8 @@ Future<RunResult> runGraph({
                   NodeRunState(
                     NodeRunStatus.running,
                     message: 'Round $round: ${call.name}',
+                    // The model writes the name, and may put in it what it read.
+                    label: known,
                   ),
                 );
                 return belt == null

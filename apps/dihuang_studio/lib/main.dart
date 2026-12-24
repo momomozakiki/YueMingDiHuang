@@ -356,14 +356,16 @@ class DihuangStudioState extends State<DihuangStudio> {
     };
   }
 
+  static String _whyNotSaved(Object error) => error is NotKeptException
+      ? error.message
+      : 'The file couldn\'t be written. Check that the disk isn\'t full and '
+            'that no other program has the file open.';
+
   void _notSaved(OwnFile file, Object error) {
     if (!mounted) return;
     unawaited(
       _tell('${file.fileName} couldn\'t be saved', [
-        error is NotKeptException
-            ? error.message
-            : 'The file couldn\'t be written. Check that the disk isn\'t full '
-                  'and that no other program has the file open.',
+        _whyNotSaved(error),
         'Your changes are still here while the app is open. The next change '
             'tries again.',
       ]),
@@ -395,10 +397,6 @@ class DihuangStudioState extends State<DihuangStudio> {
     }
     return problems;
   }
-
-  /// A file with a key in it isn't copied: that would keep the key.
-  static bool _nothingToKeep(List<GraphProblem> problems) =>
-      problems.isEmpty || problems.any((p) => p.code == 'key_in_file');
 
   List<String> _settingProblems = const [];
 
@@ -707,7 +705,7 @@ class DihuangStudioState extends State<DihuangStudio> {
           // version can still use it.
           storage.keepBeforeWrite(OwnFile.connections, firstOnly: true);
         }
-        return _nothingToKeep(_connectionProblems);
+        return _connectionProblems.isEmpty;
       },
     );
     if (!read) {
@@ -731,7 +729,7 @@ class DihuangStudioState extends State<DihuangStudio> {
   Future<void> _loadServers() async {
     final read = await files.load(OwnFile.servers, storage.readServers, (text) {
       _serverProblems = _loadList(servers, text);
-      return _nothingToKeep(_serverProblems);
+      return _serverProblems.isEmpty;
     });
     if (!read) {
       _serverProblems = [
@@ -1041,24 +1039,35 @@ class DihuangStudioState extends State<DihuangStudio> {
     ),
   );
 
-  /// Waits for the chats to be saved and, when some can't be, asks what to do.
-  /// False means that the app stays open.
-  Future<bool> _chatsOnDisk() async {
+  /// Waits for the chats and the app's own files to be saved and, when some
+  /// can't be, asks what to do. False means that the app stays open.
+  Future<bool> _allOnDisk() async {
     while (true) {
-      await desk.finish().timeout(const Duration(seconds: 5), onTimeout: () {});
-      final names = chats.unsaved;
-      if (names.isEmpty || !mounted) return true;
+      await Future.wait([desk.finish(), files.flush()])
+          .timeout(const Duration(seconds: 5), onTimeout: () => const []);
+      final names = chats.unsaved, own = files.unsaved;
+      if (names.isEmpty && own.isEmpty || !mounted) return true;
+      final lines = [
+        if (names.isNotEmpty)
+          'The last messages of these chats are lost: ${names.join(', ')}.',
+        for (final MapEntry(key: file, value: error) in own.entries) ...[
+          'Your last changes to ${switch (file) {
+            OwnFile.settings => 'the settings',
+            OwnFile.connections => 'your connections',
+            OwnFile.servers => 'your MCP servers',
+            OwnFile.recovery => 'the copy of unsaved work',
+          }} are lost.',
+          if (error != null) _whyNotSaved(error),
+        ],
+        if (names.isNotEmpty) 'Check that the disk isn\'t full.',
+      ];
       final answer = await showDialog<String>(
         context: _dialogs,
         builder: (context) => AlertDialog(
           key: const ValueKey('chats-unsaved'),
-          title: const Text('Some chats couldn\'t be saved'),
+          title: const Text('Some things couldn\'t be saved'),
           content: SingleChildScrollView(
-            child: Text(
-              'If you close the app now, the last messages of these chats are '
-              'lost: ${names.join(', ')}. Check that the disk isn\'t full, '
-              'then try again.',
-            ),
+            child: Text(['If you close the app now:', ...lines].join('\n\n')),
           ),
           actions: [
             TextButton(
@@ -1086,12 +1095,11 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   Future<AppExitResponse> _exitRequested() async {
     if (!await _keepOrDrop()) return AppExitResponse.cancel;
-    // What has arrived of a reply is kept, and every chat is on disk.
+    // What has arrived of a reply is kept, and everything is on disk.
     _chatScreen.currentState?.saveBoxes();
-    if (!await _chatsOnDisk()) return AppExitResponse.cancel;
+    if (!await _allOnDisk()) return AppExitResponse.cancel;
     // Only now is it sure that the app closes.
     await _deleteRecovery();
-    await files.flush().timeout(const Duration(seconds: 5), onTimeout: () {});
     await ServerSession.closePrograms().timeout(
       const Duration(seconds: 5),
       onTimeout: () => const [],

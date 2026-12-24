@@ -131,8 +131,8 @@ installs it on a Windows machine, opens the studio and uninstalls it again befor
 
 The studio has one window: opening it again brings that window to the front. If one of its own files
 is damaged or can't be read, the studio says which one and, before it writes over it, keeps a copy
-next to it, such as `servers.old.json`, then `servers.old-2.json`, up to 10. A key found in such a
-file isn't copied.
+next to it, such as `servers.old.json`, then `servers.old-2.json`, up to 10. Anything in such
+a file that may be a key is left out of the copy.
 
 ## Run from source
 

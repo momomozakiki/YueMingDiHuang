@@ -1,6 +1,7 @@
 import 'dart:io' show InternetAddress;
 
 import 'address.dart';
+import 'file_keys.dart' show isKeyField;
 import 'graph.dart';
 import 'key.dart' show KeyUser, originOf;
 import 'key_shape.dart';
@@ -63,12 +64,6 @@ class ModelListSpec {
   }
 }
 
-/// Field names that suggest someone put a key in a file.
-final _keyField = RegExp(
-  r'key|token|secret|password|passwd|authori[sz]ation|bearer',
-  caseSensitive: false,
-);
-
 /// True when [json], read from a file, has a field or a value that looks like
 /// a key. The name of an environment variable (`credential_ref`) is none, and
 /// nor are the models in `own_prices`: a model may be called `Keye-VL-8B`, so
@@ -78,7 +73,7 @@ bool fileHoldsKey(Map<String, Object?> json) {
     String s => valueHoldsKey(s),
     Map<String, Object?> m => m.entries.any(
       (e) =>
-          (namesAreFields ? _keyField.hasMatch(e.key) : holdsKey(e.key)) ||
+          (namesAreFields ? isKeyField(e.key) : holdsKey(e.key)) ||
           inside(e.value),
     ),
     List<Object?> l => l.any(inside),

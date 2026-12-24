@@ -124,6 +124,7 @@ void main() {
     Approve? approve,
     StopSignal? stop,
     RunRequest? run,
+    void Function(NodeRunState)? onState,
     String id = 'n2',
   }) => runBuild(
     editor: editor,
@@ -135,6 +136,7 @@ void main() {
     run: run,
     readEnvironment: (_) => null,
     stop: stop,
+    onState: onState,
     wait: (_) async {},
     chat: script.call,
   );
@@ -538,6 +540,29 @@ void main() {
         expect(script.sent.last.last.content, gets);
       }
     }
+  });
+
+  test('a tool name the model wrote is as private as what it read', () async {
+    set('builder.may_run', true);
+    connections = [_local().copyWith(maxLabel: DataLabel.private)];
+    final rounds = <(String, DataLabel?)>[];
+    await build(
+      _Script([
+        _calls([('run_graph', {})]),
+        _calls([('my notes', {})]),
+        _say('Done.'),
+      ]),
+      run: (_) async => const ToolResult.ok({
+        'outputs': {'n9': 'my notes'},
+      }, label: DataLabel.private),
+      onState: (s) {
+        if (s.message.startsWith('Round ')) rounds.add((s.message, s.label));
+      },
+    );
+    expect(rounds, [
+      ('Round 1: run_graph', DataLabel.public),
+      ('Round 2: my notes', DataLabel.private),
+    ]);
   });
 
   test('nothing to do, and a failed call', () async {

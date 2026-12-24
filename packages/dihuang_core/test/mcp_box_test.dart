@@ -48,6 +48,14 @@ class FakeSession implements ToolSession {
   Future<void> close() async => closed = true;
 }
 
+/// Reads files on this PC, so what it gives is private.
+const _files = ToolServer(
+  id: 'docs',
+  name: 'Files',
+  kind: 'other',
+  address: 'http://127.0.0.1:9/mcp',
+);
+
 ChatResult says(String text) =>
     ChatResult.ok(content: text, outputTokens: 5, inputTokens: 10);
 ChatResult uses(String tool, [Object? args = const <String, Object?>{}]) =>
@@ -537,6 +545,20 @@ void main() {
       expect(w.told, '[redacted: private]');
       expect(w.requests.last.messages.last.toolCallId, 'c1');
       expect(w.requests.toString(), isNot(contains('says hi')));
+    });
+
+    test('a tool name the model wrote is as private as what it read', () async {
+      final w = World(server: _files);
+      w.replies = [uses('look'), uses('my diary'), says('ok')];
+      await w.run();
+      final rounds = [
+        for (final s in w.states['n3']!)
+          if (s.message.startsWith('Round ')) (s.message, s.label),
+      ];
+      expect(rounds, [
+        ('Round 1: look', DataLabel.public),
+        ('Round 2: my diary', DataLabel.private),
+      ]);
     });
   });
 

@@ -211,6 +211,9 @@ void main() {
       expect(holdsKey('Here: $key.'), isTrue, reason: key);
       expect(withoutKeys('Here: $key'), 'Here: •••', reason: key);
     }
+    // Right after a letter that JSON writes as its number.
+    expect(holdsKey('a\\u003d$fakeKey'), isTrue);
+    expect(withoutKeys('a\\u003d$fakeKey'), 'a\\u003d•••');
     for (final fine in [
       'The bearer of this letter may pass.',
       'Bearer authentication is described in the standard document.',

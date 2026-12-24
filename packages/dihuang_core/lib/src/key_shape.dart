@@ -2,9 +2,11 @@
 /// `flask-sqlalchemy-extension` aren't taken for one at their "sk-". A `-`,
 /// `_`, `/` or `\` before it does count as a start: a key in an address or
 /// after a label must be found, and a rare word such as `my-sk-learn-app-v2`
-/// is the lesser harm, as the person is told. The last two parts are for
-/// text inside other text, where `%3D` and `\n` end in a letter.
-const _start = r'(?:(?<![A-Za-z0-9])|(?<=%[0-9A-Fa-f]{2})|(?<=\\[nrt]))';
+/// is the lesser harm, as the person is told. The last three parts are for
+/// text inside other text, where `%3D`, `\n` and `\u003d` end in a letter.
+const _start =
+    r'(?:(?<![A-Za-z0-9])|(?<=%[0-9A-Fa-f]{2})|(?<=\\[nrt])|'
+    r'(?<=\\u[0-9A-Fa-f]{4}))';
 
 /// Text shaped like a key: the same shapes the repository's secret scan looks
 /// for, and a long word after "Bearer". A `sk-` word needs a digit, so names
