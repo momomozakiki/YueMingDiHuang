@@ -11,7 +11,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yueming_dihuang/yueming_dihuang.dart';
 
 import 'menu.dart';
-import 'run_test.dart' show FakeChat, fakeKey, localEngine, paidService;
+import 'run_test.dart'
+    show FakeChat, fakeKey, localEngine, paidLimit, paidService;
 
 /// The chat screen in the whole studio, with a pretend model.
 
@@ -141,6 +142,62 @@ void main() {
     expect(s.doc.editor.graph.nodes, hasLength(4));
   });
 
+  testWidgets('the right side shows cache, thinking, context and speed when '
+      'the server says', (tester) async {
+    final engine = localEngine.copyWith(modelSettings: {contextSizeId: 4096});
+    final s = await studio(tester, library: [engine]);
+    expect(find.text('Nothing sent yet.'), findsOneWidget);
+    await say(tester, 'One');
+    chat.finish(
+      const ChatResult.ok(
+        content: 'First.',
+        counts: ReplyCounts(
+          input: 1000,
+          cached: 0,
+          output: 200,
+          thinking: 150,
+          firstWord: Duration(milliseconds: 1240),
+          took: Duration(milliseconds: 9960),
+          speed: 22.94,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(said(tester, 'chat-tokens-cached'), '0', reason: 'it said 0');
+    expect(said(tester, 'chat-tokens-thinking'), '150');
+    // The thinking isn't sent back, so it takes no room.
+    expect(said(tester, 'chat-context'), '1,050 of 4,096');
+    expect(byKey('chat-context-bar'), findsOneWidget);
+    expect(said(tester, 'chat-first-word'), '1.2 s');
+    expect(said(tester, 'chat-took'), '10.0 s');
+    expect(said(tester, 'chat-speed'), '23 tokens a second');
+
+    await say(tester, 'Two');
+    chat.finish(
+      const ChatResult.ok(
+        content: 'Second.',
+        counts: ReplyCounts(input: 1100, cached: 900, output: 40, speed: 4.26),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(said(tester, 'chat-tokens-sent'), '2,100');
+    expect(said(tester, 'chat-tokens-cached'), '900');
+    expect(said(tester, 'chat-tokens-thinking'), '150 or more');
+    expect(said(tester, 'chat-context'), '1,140 of 4,096');
+    expect(said(tester, 'chat-speed'), '4.3 tokens a second');
+    expect(said(tester, 'chat-first-word'), 'not reported');
+
+    // A failed reply that brought nothing isn't one that wasn't counted.
+    await say(tester, 'Three');
+    chat.finish(const ChatResult.failed('not_running', 'Nobody there.'));
+    await tester.pumpAndSettle();
+    expect(said(tester, 'chat-tokens-sent'), '2,100');
+    // The figures are still there after a restart.
+    s.desk.create();
+    await studio(tester, library: [engine]);
+    expect(said(tester, 'chat-tokens-cached'), '900');
+  });
+
   testWidgets('a message is sent with Enter, streams in and is kept', (
     tester,
   ) async {
@@ -175,6 +232,11 @@ void main() {
     expect(find.text('Let me see.'), findsOneWidget);
     expect(said(tester, 'chat-tokens-sent'), '1,061');
     expect(said(tester, 'chat-tokens-written'), '188');
+    // Nobody counted these, so they aren't shown as 0.
+    expect(said(tester, 'chat-tokens-cached'), 'not reported');
+    expect(said(tester, 'chat-tokens-thinking'), 'not reported');
+    expect(said(tester, 'chat-speed'), 'not reported');
+    expect(byKey('chat-context'), findsNothing);
     // The second reply has no counts, so the sums say they may be more.
     await say(tester, 'And REVOKE?');
     expect(chat.calls.last.$2.messages, hasLength(3));
@@ -275,6 +337,7 @@ void main() {
 
   testWidgets('a paid message asks first; Cancel sends nothing and keeps '
       'the text', (tester) async {
+    disk.usageText = paidLimit();
     await studio(tester, library: [paidService]);
     expect(said(tester, 'chat-where'), 'Data leaves this PC');
     await say(tester, 'Hello');

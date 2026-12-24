@@ -1,6 +1,31 @@
+import 'dart:convert' show utf8;
 import 'dart:io';
+import 'dart:typed_data' show ByteData, Endian, Uint8List;
 
+import 'package:dihuang_core/dihuang_core.dart' show fileWithoutKeys;
 import 'package:file_selector/file_selector.dart';
+
+/// The files the studio reads once at start and writes over as things change.
+enum OwnFile {
+  settings,
+  connections,
+  servers,
+  recovery;
+
+  String get fileName => '$name.json';
+
+  /// The [n]th copy of an earlier file, from 1.
+  String copyName(int n) => n == 1 ? '$name.old.json' : '$name.old-$n.json';
+}
+
+/// Why a file wasn't written: what it held couldn't be kept first. [message]
+/// is for the owner to read.
+class NotKeptException implements Exception {
+  const NotKeptException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
 
 /// Where the studio keeps its own files (settings and the recovery copy)
 /// and how it reads and writes graph files. The app uses [DiskStorage];
@@ -18,9 +43,15 @@ abstract class StudioStorage {
   Future<String?> readConnections();
   Future<void> writeConnections(String text);
 
-  /// Keeps [text], the connections file as an earlier version wrote it, next
-  /// to the new one. A copy that is already there stays as it is.
-  Future<void> keepOldConnections(String text);
+  /// The MCP servers the person added, kept the same way.
+  Future<String?> readServers();
+  Future<void> writeServers(String text);
+
+  /// From now on, the next write over [file] (or its deletion) first keeps
+  /// what is on disk, under a name no earlier copy has. When that can't be
+  /// done, the write fails with a [NotKeptException] and the file stays as it
+  /// is. With [firstOnly], a file that has a copy already gets no other.
+  void keepBeforeWrite(OwnFile file, {bool firstOnly = false});
 
   /// The MCP token: in the studio's own folder, so an agent set up once
   /// keeps working. A new token replaces it.
@@ -32,6 +63,9 @@ abstract class StudioStorage {
   Future<List<ChatFile>> readChats();
   Future<void> writeChat(String id, String text);
   Future<void> deleteChat(String id);
+
+  /// The record of what paid calls cost, as a [UsageFile].
+  Future<bool> usage(int from, String? Function(List<int> more) next);
 }
 
 /// One chat's file: its name without `.json`, and its text, or null when it
@@ -42,6 +76,12 @@ typedef ChatFile = ({String id, String? text});
 abstract class FilePicker {
   Future<String?> pickOpen();
   Future<String?> pickSave(String suggestedName);
+
+  /// Where to save a file for a spreadsheet.
+  Future<String?> pickTable(String suggestedName);
+
+  /// A folder that a program may see.
+  Future<String?> pickFolder();
 }
 
 /// Files on this computer. The studio's own files go in
@@ -98,44 +138,124 @@ class DiskStorage implements StudioStorage {
     if (identical(_saving[key], save)) _saving.remove(key);
   }
 
-  Future<void> _writeNow(File f, String text) async {
+  /// Windows may refuse for a moment, while a virus scanner or a backup looks
+  /// at the file.
+  Future<void> _swapIn(File temp, String path) async {
+    for (var i = 1; ; i++) {
+      try {
+        await temp.rename(path);
+        return;
+      } on FileSystemException {
+        if (i == 5) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 50 * i));
+      }
+    }
+  }
+
+  /// [text] is a text, or the bytes of one.
+  Future<void> _writeNow(File f, Object text) async {
     await f.parent.create(recursive: true);
     final temp = File('${f.path}.${pid}_${_temps++}.writing');
     try {
-      await temp.writeAsString(text, flush: true);
-      await temp.rename(f.path);
+      if (text is String) {
+        await temp.writeAsString(text, flush: true);
+      } else {
+        await temp.writeAsBytes(text as List<int>, flush: true);
+      }
+      await _swapIn(temp, f.path);
     } on Object {
       if (await temp.exists()) await temp.delete();
       rethrow;
     }
   }
 
+  /// The files to keep before the next write, and whether only the first copy
+  /// counts.
+  final _toKeep = <OwnFile, bool>{};
+
+  /// More copies than this would fill the folder without anyone seeing it.
+  static const maxCopies = 10;
+
+  @override
+  void keepBeforeWrite(OwnFile file, {bool firstOnly = false}) =>
+      _toKeep[file] = firstOnly;
+
+  Future<void> _writeOwn(OwnFile file, String text) {
+    final f = _own(file.fileName);
+    return _inTurn(f, () async {
+      await _keep(file);
+      await _writeNow(f, text);
+    });
+  }
+
+  /// Copies [file] as it is on disk when [keepBeforeWrite] asked for it. Byte
+  /// for byte, as it may not even be text, except that a key in it isn't
+  /// copied.
+  Future<void> _keep(OwnFile file) async {
+    final firstOnly = _toKeep[file];
+    if (firstOnly == null) return;
+    try {
+      final now = _own(file.fileName);
+      if (await now.exists()) {
+        await _copy(file, copyWithoutKeys(await now.readAsBytes()), firstOnly);
+      }
+    } on FileSystemException {
+      throw NotKeptException(
+        '${file.fileName} couldn\'t be copied first, so it is left as it is.',
+      );
+    }
+    _toKeep.remove(file);
+  }
+
+  Future<void> _copy(OwnFile file, Uint8List bytes, bool firstOnly) async {
+    for (var n = 1; n <= maxCopies; n++) {
+      final copy = _own(file.copyName(n));
+      if (!await copy.exists()) return _writeNow(copy, bytes);
+      if (firstOnly) return;
+      if (_same(await copy.readAsBytes(), bytes)) return;
+    }
+    throw NotKeptException(
+      'There are $maxCopies old copies of ${file.fileName} already, so it is '
+      'left as it is. Move or delete the ones named ${file.copyName(1)}, '
+      '${file.copyName(2)} and so on.',
+    );
+  }
+
+  static bool _same(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
   @override
   Future<String?> readSettings() => _read(_own('settings.json'));
   @override
-  Future<void> writeSettings(String text) =>
-      _write(_own('settings.json'), text);
+  Future<void> writeSettings(String text) => _writeOwn(OwnFile.settings, text);
   @override
   Future<String?> readRecovery() => _read(_own('recovery.json'));
   @override
-  Future<void> writeRecovery(String text) =>
-      _write(_own('recovery.json'), text);
+  Future<void> writeRecovery(String text) => _writeOwn(OwnFile.recovery, text);
   @override
-  Future<void> deleteRecovery() async {
+  Future<void> deleteRecovery() {
     final f = _own('recovery.json');
-    if (await f.exists()) await f.delete();
+    return _inTurn(f, () async {
+      await _keep(OwnFile.recovery);
+      if (await f.exists()) await f.delete();
+    });
   }
 
   @override
   Future<String?> readConnections() => _read(_own('connections.json'));
   @override
   Future<void> writeConnections(String text) =>
-      _write(_own('connections.json'), text);
+      _writeOwn(OwnFile.connections, text);
+
   @override
-  Future<void> keepOldConnections(String text) async {
-    final copy = _own('connections.old.json');
-    if (!await copy.exists()) await _write(copy, text);
-  }
+  Future<String?> readServers() => _read(_own('servers.json'));
+  @override
+  Future<void> writeServers(String text) => _writeOwn(OwnFile.servers, text);
 
   @override
   Future<String?> readMcpToken() async =>
@@ -177,9 +297,61 @@ class DiskStorage implements StudioStorage {
   }
 
   @override
+  Future<bool> usage(int from, String? Function(List<int> more) next) async {
+    await folder.create(recursive: true);
+    // Locked from reading to writing, so another copy of the app (the same
+    // user signed in twice, say) waits and then sees what this one added.
+    final f = await _own('usage.jsonl').open(mode: FileMode.append);
+    try {
+      await f.lock(FileLock.blockingExclusive);
+      final length = await f.length();
+      if (from > length) return false;
+      await f.setPosition(from);
+      final add = next(await f.read(length - from));
+      if (add == null) return true;
+      await f.setPosition(length);
+      try {
+        await f.writeFrom(utf8.encode(add));
+        await f.flush();
+      } on Object {
+        await f.truncate(length);
+        rethrow;
+      }
+      return true;
+    } finally {
+      await f.close();
+    }
+  }
+
+  @override
   Future<String> readFile(String path) => File(path).readAsString();
   @override
   Future<void> writeFile(String path, String text) => _write(File(path), text);
+}
+
+/// [bytes] as they are, or as text with the keys taken out when they hold
+/// any: a copy of a file must not become a second place for a key.
+Uint8List copyWithoutKeys(Uint8List bytes) {
+  final text = _asText(bytes);
+  final clean = fileWithoutKeys(text);
+  return clean == text ? bytes : utf8.encode(clean);
+}
+
+/// Text in UTF-16, as Notepad can save it, or else in UTF-8.
+String _asText(Uint8List bytes) {
+  final order = switch (bytes) {
+    [0xff, 0xfe, ...] => Endian.little,
+    [0xfe, 0xff, ...] => Endian.big,
+    // Without the mark at its start, each plain letter still has a zero.
+    [_, 0, ...] => Endian.little,
+    [0, _, ...] => Endian.big,
+    _ => null,
+  };
+  if (order == null) return utf8.decode(bytes, allowMalformed: true);
+  final data = ByteData.sublistView(bytes);
+  return String.fromCharCodes([
+    for (var i = 0; i + 1 < bytes.length; i += 2) data.getUint16(i, order),
+  ]);
 }
 
 /// The system's open and save dialogs.
@@ -205,37 +377,109 @@ class SystemFilePicker implements FilePicker {
     final p = at.path;
     return p.toLowerCase().endsWith('.json') ? p : '$p.json';
   }
+
+  @override
+  Future<String?> pickFolder() =>
+      getDirectoryPath(confirmButtonText: 'Use this folder');
+
+  @override
+  Future<String?> pickTable(String suggestedName) async {
+    final at = await getSaveLocation(
+      suggestedName: suggestedName,
+      acceptedTypeGroups: const [
+        XTypeGroup(label: 'Spreadsheet (CSV)', extensions: ['csv']),
+      ],
+    );
+    if (at == null) return null;
+    final p = at.path;
+    return p.toLowerCase().endsWith('.csv') ? p : '$p.csv';
+  }
 }
 
 /// Everything in memory, for tests.
 class MemoryStorage implements StudioStorage {
-  String? settings, recovery, connections, oldConnections, mcpToken;
+  String? settings, recovery, connections, mcpToken;
+  String? servers;
+
+  /// The files that can't be read now, as when another program has them open.
+  /// They can't be copied either.
+  final unreadable = <OwnFile>{};
+
+  /// The copies kept of each file, the first one first.
+  final copies = <OwnFile, List<String>>{};
+  String? get oldConnections => copies[OwnFile.connections]?.first;
+  String? get oldServers => copies[OwnFile.servers]?.first;
+
+  final _toKeep = <OwnFile, bool>{};
+
+  @override
+  void keepBeforeWrite(OwnFile file, {bool firstOnly = false}) =>
+      _toKeep[file] = firstOnly;
+
+  String? _readOwn(OwnFile file, String? text) => unreadable.contains(file)
+      ? throw FileSystemException('Can\'t read', file.fileName)
+      : text;
+
+  void _keep(OwnFile file, String? now) {
+    final firstOnly = _toKeep[file];
+    if (firstOnly == null) return;
+    if (unreadable.contains(file)) {
+      throw NotKeptException('${file.fileName} couldn\'t be copied first.');
+    }
+    _toKeep.remove(file);
+    if (now == null || firstOnly && copies.containsKey(file)) return;
+    copies.putIfAbsent(file, () => []).add(fileWithoutKeys(now));
+  }
+
   final files = <String, String>{};
 
   /// The chats by id; null stands for a file that can't be read.
   final chats = <String, String?>{};
+
+  /// The usage record.
+  String usageText = '';
   int recoveryWrites = 0;
 
   @override
-  Future<String?> readSettings() async => settings;
+  Future<String?> readSettings() async => _readOwn(OwnFile.settings, settings);
   @override
-  Future<void> writeSettings(String text) async => settings = text;
+  Future<void> writeSettings(String text) async {
+    _keep(OwnFile.settings, settings);
+    settings = text;
+  }
+
   @override
-  Future<String?> readRecovery() async => recovery;
+  Future<String?> readRecovery() async => _readOwn(OwnFile.recovery, recovery);
   @override
   Future<void> writeRecovery(String text) async {
+    _keep(OwnFile.recovery, recovery);
     recovery = text;
     recoveryWrites++;
   }
 
   @override
-  Future<void> deleteRecovery() async => recovery = null;
+  Future<void> deleteRecovery() async {
+    _keep(OwnFile.recovery, recovery);
+    recovery = null;
+  }
+
   @override
-  Future<String?> readConnections() async => connections;
+  Future<String?> readConnections() async =>
+      _readOwn(OwnFile.connections, connections);
   @override
-  Future<void> writeConnections(String text) async => connections = text;
+  Future<void> writeConnections(String text) async {
+    _keep(OwnFile.connections, connections);
+    connections = text;
+  }
+
   @override
-  Future<void> keepOldConnections(String text) async => oldConnections ??= text;
+  Future<String?> readServers() async => _readOwn(OwnFile.servers, servers);
+  @override
+  Future<void> writeServers(String text) async {
+    _keep(OwnFile.servers, servers);
+    servers = text;
+  }
+
   @override
   Future<String?> readMcpToken() async => mcpToken;
   @override
@@ -249,6 +493,14 @@ class MemoryStorage implements StudioStorage {
   @override
   Future<void> deleteChat(String id) async => chats.remove(id);
   @override
+  Future<bool> usage(int from, String? Function(List<int> more) next) async {
+    final bytes = utf8.encode(usageText);
+    if (from > bytes.length) return false;
+    usageText += next(bytes.sublist(from)) ?? '';
+    return true;
+  }
+
+  @override
   Future<String> readFile(String path) async =>
       files[path] ?? (throw FileSystemException('No such file', path));
   @override
@@ -257,7 +509,7 @@ class MemoryStorage implements StudioStorage {
 
 /// Answers the dialogs with set paths, for tests.
 class FakeFilePicker implements FilePicker {
-  String? open, save;
+  String? open, save, folder;
   String? lastSuggested;
 
   @override
@@ -267,4 +519,9 @@ class FakeFilePicker implements FilePicker {
     lastSuggested = suggestedName;
     return save;
   }
+
+  @override
+  Future<String?> pickTable(String suggestedName) => pickSave(suggestedName);
+  @override
+  Future<String?> pickFolder() async => folder;
 }

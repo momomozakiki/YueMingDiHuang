@@ -1,6 +1,7 @@
 import 'author.dart';
 import 'builder.dart' show builderSettings;
 import 'dashboard.dart' show dashboardSettings;
+import 'mcp_box.dart' show toolSettings;
 import 'run.dart' show runSettings;
 import 'saved_chat.dart' show chatSettings;
 import 'tools.dart' show mcpSettings;
@@ -500,6 +501,7 @@ const coreSettings = [
   ...fileSettings,
   ...connectionSettings,
   ...runSettings,
+  ...toolSettings,
   ...chatSettings,
   ...mcpSettings,
   ...builderSettings,
@@ -532,7 +534,8 @@ const connectionSettings = [
     description:
         'Let a local engine connection reach another computer. Local engines '
         'have no password, so this is off: a local connection only talks to '
-        'this machine.',
+        'this machine. One at a public address counts as a service on the '
+        'internet: it needs a price and a spending limit.',
   ),
 ];
 

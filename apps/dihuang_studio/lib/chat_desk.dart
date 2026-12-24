@@ -41,11 +41,13 @@ class ChatDesk extends ChangeNotifier {
     this.readEnvironment,
     this.keyProblem,
     this.contextOf,
+    this.spend,
     this.wait = realRetryWait,
     this.keepEvery = const Duration(seconds: 5),
   }) {
     library.addListener(_changed);
     connections.addListener(_changed);
+    spend?.addListener(_changed);
   }
 
   final ChatLibrary library;
@@ -63,6 +65,9 @@ class ChatDesk extends ChangeNotifier {
 
   /// How many tokens the picked model of a connection holds, if known.
   final int? Function(Connection c)? contextOf;
+
+  /// Keeps what paid messages cost under the limit of their service.
+  final SpendGuard? spend;
   final RetryWait wait;
 
   /// How often a reply on its way is written to disk.
@@ -72,6 +77,10 @@ class ChatDesk extends ChangeNotifier {
   final _work = <Future<void>>{};
   final _asking = <String>{};
   final _notices = <String, String>{};
+
+  /// The chats and services whose cost the owner said yes to, while the app is
+  /// open; for the setting that asks on the first message only.
+  final _costYes = <String>{};
 
   /// What is typed but not sent yet, by chat.
   final drafts = <String, String>{};
@@ -322,12 +331,32 @@ class ChatDesk extends ChangeNotifier {
           'sent. Send a shorter part.',
         );
       }
-      final asks = approvals.needed([c], limits);
+      final noMoney = await spend?.refusal(
+        c,
+        ChatRequest(
+          messages: toSend(change(before)).messages,
+          maxTokens: longest,
+        ),
+      );
+      if (noMoney != null) return _refuse(id, noMoney);
+      final paid = '$id ${c.id} ${c.baseUrl.trim()}';
+      final asked =
+          settings.value('chat.cost_ask') == 'first_message' &&
+          _costYes.contains(paid);
+      final asks = [
+        for (final a in approvals.needed([c], limits))
+          if (a.reasons.difference({if (asked) AskReason.costsMoney})
+              case final left when left.isNotEmpty)
+            ApprovalAsk(a.who, left),
+      ];
       if (asks.isNotEmpty) {
         if (!await approve(asks)) {
           return _refuse(id, 'Cancelled. Nothing was sent.');
         }
         approvals.grant(asks);
+        if (asks.any((a) => a.reasons.contains(AskReason.costsMoney))) {
+          _costYes.add(paid);
+        }
       }
       // The chat as it is now: it may have changed while the owner was asked.
       final now = library.byId(id);
@@ -369,8 +398,7 @@ class ChatDesk extends ChangeNotifier {
       connection: withoutKeys(c.name),
       model: withoutKeys(c.model),
       finishReason: r.finishReason,
-      inputTokens: r.inputTokens,
-      outputTokens: r.outputTokens,
+      counts: r.counts,
       problemCode: r.code,
       problem: r.code == null ? null : withoutKeys(r.message ?? ''),
       leftOut: live.leftOut,
@@ -404,7 +432,7 @@ class ChatDesk extends ChangeNotifier {
         readEnvironment,
         live.stop,
         wait,
-        chat,
+        spend?.guard(chat, () => UsagePlace.chat(id)) ?? chat,
         live._show,
       );
     } on Object {
@@ -446,6 +474,7 @@ class ChatDesk extends ChangeNotifier {
     _closed = true;
     library.removeListener(_changed);
     connections.removeListener(_changed);
+    spend?.removeListener(_changed);
     for (final l in _live.values) {
       l.stop.stop();
     }

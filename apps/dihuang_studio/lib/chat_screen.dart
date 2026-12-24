@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:dihuang_core/dihuang_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -449,6 +451,9 @@ class ChatScreenState extends State<ChatScreen> {
                   icon: Icons.error_outline,
                   bad: true,
                 ),
+              if (notice == null)
+                if (_nearLimit(chat) case final near?)
+                  _strip('chat-near-limit', near, icon: Icons.info_outline),
               if (notice != null)
                 _strip(
                   'chat-notice',
@@ -624,7 +629,9 @@ class ChatScreenState extends State<ChatScreen> {
             ),
           ),
         ]),
-        _section('Tokens', _tokens(chat)),
+        _section('Tokens', _tokens(chat, c)),
+        _section('Cost', _cost(chat, c, p)),
+        _section('Last reply', _lastReply(chat)),
         _section('How it answers', [
           SavingBox(
             key: ValueKey('chat-instructions-${chat.id}'),
@@ -728,46 +735,193 @@ class ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  List<Widget> _tokens(SavedChat chat) {
-    final replies = [
+  List<Widget> _tokens(SavedChat chat, Connection? c) {
+    final all = [
       for (final m in chat.messages)
-        if (m.isReply && !m.failed) m,
+        if (m.isReply &&
+            (!m.failed || m.text.isNotEmpty || m.counts.input != null))
+          m.counts,
     ];
-    if (replies.isEmpty) return [Text('Nothing sent yet.', style: _muted)];
+    if (all.isEmpty) return [Text('Nothing sent yet.', style: _muted)];
     return [
-      _figure('Sent', 'chat-tokens-sent', [
-        for (final m in replies) m.inputTokens,
-      ]),
-      const SizedBox(height: 6),
-      _figure('Written', 'chat-tokens-written', [
-        for (final m in replies) m.outputTokens,
-      ]),
+      _figure('Sent', 'chat-tokens-sent', all.map((m) => m.input)),
+      _figure(
+        'from cache',
+        'chat-tokens-cached',
+        all.map((m) => m.cached),
+        part: true,
+      ),
+      _figure('Written', 'chat-tokens-written', all.map((m) => m.output)),
+      _figure(
+        'thinking',
+        'chat-tokens-thinking',
+        all.map((m) => m.thinking),
+        part: true,
+      ),
+      ...?_context(all.last, c),
     ];
   }
 
+  /// How full the model is, as the last reply left it. Shown only when both
+  /// that and the most the model holds are known.
+  List<Widget>? _context(ReplyCounts last, Connection? c) {
+    final most = c == null
+        ? null
+        : contextSizeOf(c, says: _desk.contextOf?.call(c));
+    final (sent, written) = (last.input, last.output);
+    if (most == null || sent == null || written == null) return null;
+    final used = sent + written - (last.thinking ?? 0);
+    return [
+      const SizedBox(height: 8),
+      _line(
+        'In context now',
+        'chat-context',
+        '${ModelSetting.show(used)} of ${ModelSetting.show(most)}',
+      ),
+      LinearProgressIndicator(
+        key: const ValueKey('chat-context-bar'),
+        value: math.min(1, used / most),
+        semanticsLabel: 'How full the model is',
+      ),
+    ];
+  }
+
+  /// What this chat cost, and how its service stands against its limit.
+  List<Widget> _cost(SavedChat chat, Connection? c, EngineProfile? p) {
+    final spend = _desk.spend;
+    final sum = UsageSum(spend?.callsOfChat(chat.id) ?? const []);
+    final paid = spend != null && c != null && SpendGuard.costs(c);
+    final state = paid ? spend.stateOf(c, p) : null;
+    final limit = state?.limit;
+    final scheme = Theme.of(context).colorScheme;
+    return [
+      if (sum.calls > 0 || paid)
+        _line('This chat', 'chat-cost', showMoney(sum.counted)),
+      if (sum.held > 0)
+        _line(
+          'not known yet, counted at the most',
+          'chat-cost-held',
+          showMoney(sum.held),
+          part: true,
+        ),
+      if (sum.likely != sum.counted)
+        _line(
+          'likely on the bill',
+          'chat-cost-likely',
+          showMoney(sum.likely),
+          part: true,
+        ),
+      if (!paid)
+        Text(
+          'No cost. You run this model yourself.',
+          key: const ValueKey('chat-no-cost'),
+          style: _muted,
+        )
+      else ...[
+        _line(
+          '${c.name} limit',
+          'chat-limit',
+          limit == null
+              ? 'none set yet'
+              : '${showMoney(state!.counted)} of ${showMoney(limit)}',
+        ),
+        if (limit != null)
+          LinearProgressIndicator(
+            key: const ValueKey('chat-limit-bar'),
+            value: state!.share,
+            color: state.near ? scheme.error : null,
+            semanticsLabel: 'How much of the limit is used',
+          ),
+        if (SpendGuard.pricesOf(c, p)?.offPeak.isNotEmpty ?? false) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Counted at the peak price, so the bill can be lower.',
+            style: _muted,
+          ),
+        ],
+      ],
+    ];
+  }
+
+  /// A word once most of the limit is used, or null.
+  String? _nearLimit(SavedChat chat) {
+    final spend = _desk.spend;
+    final c = _desk.connectionOf(chat);
+    if (spend == null || c == null || !SpendGuard.costs(c)) return null;
+    final s = spend.stateOf(c, widget.profiles[c.engine]);
+    if (!s.near) return null;
+    return s.counted >= s.limit!
+        ? 'Your ${showMoney(s.limit!)} limit for ${c.name} is reached, so paid '
+              'messages stop. You can raise it on the Connections page.'
+        : '${(s.share * 100).floor()}% of your ${showMoney(s.limit!)} limit '
+              'for ${c.name} is used.';
+  }
+
+  List<Widget> _lastReply(SavedChat chat) {
+    final last = chat.messages.where((m) => m.isReply).lastOrNull?.counts;
+    if (last == null) return [Text('Nothing yet.', style: _muted)];
+    String time(Duration? d) => d == null
+        ? _notSaid
+        : '${(d.inMilliseconds / 1000).toStringAsFixed(1)} s';
+    return [
+      _line('First word', 'chat-first-word', time(last.firstWord)),
+      _line('Whole reply', 'chat-took', time(last.took)),
+      _line('Speed', 'chat-speed', switch (last.speed) {
+        null => _notSaid,
+        final s when s < 10 => '${s.toStringAsFixed(1)} tokens a second',
+        final s => '${ModelSetting.show(s.round())} tokens a second',
+      }),
+    ];
+  }
+
+  static const _notSaid = 'not reported';
+
   /// The sum of what the server counted. A count it left out is never shown
   /// as 0.
-  Widget _figure(String label, String key, List<int?> counts) {
+  Widget _figure(
+    String label,
+    String key,
+    Iterable<int?> counts, {
+    bool part = false,
+  }) {
     final said = counts.nonNulls;
     final sum = ModelSetting.show(said.fold(0, (a, b) => a + b));
-    return Row(
-      children: [
-        Expanded(child: Text(label, style: _muted)),
-        Text(
-          said.isEmpty
-              ? 'not reported'
-              : said.length < counts.length
-              ? '$sum or more'
-              : sum,
-          key: ValueKey(key),
-          style: const TextStyle(
-            fontFeatures: [FontFeature.tabularFigures()],
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-      ],
+    return _line(
+      label,
+      key,
+      said.isEmpty
+          ? _notSaid
+          : said.length < counts.length
+          ? '$sum or more'
+          : sum,
+      part: part,
     );
   }
+
+  /// A figure with its name; [part] of the one above it stands further in.
+  Widget _line(String label, String key, String value, {bool part = false}) =>
+      Padding(
+        padding: EdgeInsets.only(left: part ? 12 : 0, bottom: 6),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: Text(label, style: _muted)),
+            const SizedBox(width: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 180),
+              child: Text(
+                value,
+                key: ValueKey(key),
+                textAlign: TextAlign.end,
+                style: TextStyle(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  fontWeight: part ? FontWeight.w400 : FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
 
   /// One model setting for this chat only. Empty follows the connection.
   Widget _setting(

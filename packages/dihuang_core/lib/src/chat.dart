@@ -120,18 +120,50 @@ class StopSignal {
   }
 }
 
+/// What a server said of one reply, and how long it took. A figure nobody
+/// gave is null, never 0.
+class ReplyCounts {
+  const ReplyCounts({
+    this.input,
+    this.cached,
+    this.output,
+    this.thinking,
+    this.firstWord,
+    this.took,
+    this.speed,
+  });
+
+  /// Tokens sent, and how many of them the server had kept from before.
+  final int? input, cached;
+
+  /// Tokens written, and how many of them were thinking.
+  final int? output, thinking;
+
+  /// From sending to the first text, and to the end.
+  final Duration? firstWord, took;
+
+  /// Tokens written in a second, once the first text was there.
+  final double? speed;
+
+  static const none = ReplyCounts();
+}
+
 /// How a chat call ended: the whole reply, or one plain problem.
 class ChatResult {
   const ChatResult.ok({
     required this.content,
     this.thinking = '',
     this.finishReason = '',
-    this.inputTokens,
-    this.outputTokens,
+    int? inputTokens,
+    int? outputTokens,
+    this._counts,
     this.toolCalls = const [],
-  }) : code = null,
+  }) : _input = inputTokens,
+       _output = outputTokens,
+       code = null,
        message = null,
-       retryable = false;
+       retryable = false,
+       notCharged = false;
 
   const ChatResult.failed(
     this.code,
@@ -139,9 +171,11 @@ class ChatResult {
     this.retryable = false,
     this.content = '',
     this.thinking = '',
+    this.notCharged = false,
+    this._counts,
   }) : finishReason = '',
-       inputTokens = null,
-       outputTokens = null,
+       _input = null,
+       _output = null,
        toolCalls = const [];
 
   final String content;
@@ -154,8 +188,23 @@ class ChatResult {
   /// server said; empty when it said nothing.
   final String finishReason;
 
+  final int? _input, _output;
+  final ReplyCounts? _counts;
+
+  /// What the server counted, and how long it took.
+  ReplyCounts get counts =>
+      _counts ??
+      (_input == null && _output == null
+          ? ReplyCounts.none
+          : ReplyCounts(input: _input, output: _output));
+
   /// Token counts when the server sent them; null when it didn't.
-  final int? inputTokens, outputTokens;
+  int? get inputTokens => counts.input;
+  int? get outputTokens => counts.output;
+
+  /// True for a problem that surely cost nothing: the request never left, or
+  /// the server refused it. A reply that broke off may have been charged.
+  final bool notCharged;
 
   /// A short stable name, such as `not_running` or `key_refused`.
   final String? code;
@@ -174,14 +223,18 @@ class ChatResult {
 
   ChatResult _replaceKey(String key) {
     if (ok || !message!.contains(key)) return this;
-    return ChatResult.failed(
-      code!,
-      message!.replaceAll(key, '•••'),
-      retryable: retryable,
-      content: content,
-      thinking: thinking,
-    );
+    return _failedAs(message!.replaceAll(key, '•••'), notCharged);
   }
+
+  ChatResult _failedAs(String message, bool notCharged) => ChatResult.failed(
+    code!,
+    message,
+    retryable: retryable,
+    content: content,
+    thinking: thinking,
+    notCharged: notCharged,
+    counts: counts,
+  );
 
   @override
   String toString() => ok ? 'reply: $content' : '$code: $message';
@@ -216,15 +269,22 @@ Future<ChatResult> streamChat(
   ReadStoredKey? storedKey,
   EngineProfile? profile,
 }) async {
-  if (!c.enabled) return ChatResult.failed('off', offMessage(c));
+  if (!c.enabled) {
+    return ChatResult.failed('off', offMessage(c), notCharged: true);
+  }
   final problems = c.check(localAnyHost: limits.localAnyHost);
   if (problems.isNotEmpty) {
-    return ChatResult.failed(problems.first.code, problems.first.message);
+    return ChatResult.failed(
+      problems.first.code,
+      problems.first.message,
+      notCharged: true,
+    );
   }
   if (c.model.trim().isEmpty) {
     return ChatResult.failed(
       'no_model',
       '${c.name} has no model picked. Pick one on the Connections page.',
+      notCharged: true,
     );
   }
   final wrong = profile?.problem(c);
@@ -232,6 +292,7 @@ Future<ChatResult> streamChat(
     return ChatResult.failed(
       'bad_setting',
       '$wrong Change it on the Connections page.',
+      notCharged: true,
     );
   }
   final base = c.uri!;
@@ -244,7 +305,7 @@ Future<ChatResult> streamChat(
     storedKey: storedKey,
   );
   if (found.code != null) {
-    return ChatResult.failed(found.code, found.message);
+    return ChatResult.failed(found.code, found.message, notCharged: true);
   }
   final key = found.key;
 
@@ -270,6 +331,7 @@ Future<ChatResult> streamChat(
           'Stopped.',
           content: reader.content.toString(),
           thinking: reader.thinking.toString(),
+          counts: reader.counts,
         )
       : ChatResult.failed(
           'timed_out',
@@ -281,6 +343,7 @@ Future<ChatResult> streamChat(
           retryable: !reader.started,
           content: reader.content.toString(),
           thinking: reader.thinking.toString(),
+          counts: reader.counts,
         );
 
   ChatResult result;
@@ -337,6 +400,9 @@ Future<ChatResult> streamChat(
   } finally {
     timer.cancel();
     client.close(force: true);
+  }
+  if (!result.ok && !reader.sent) {
+    result = result._failedAs(result.message!, true);
   }
   final k = key;
   return k == null || k.isEmpty ? result : result._replaceKey(k);
@@ -434,11 +500,14 @@ Future<ChatResult> _call(
     request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $key');
   }
   request.add(utf8.encode(jsonEncode(chatBody(c, r, profile))));
+  reader.sending();
   final response = await request.close();
   final status = response.statusCode;
   if (status != 200) {
     final said = await _errorText(response);
-    return _statusProblem(status, said, c, where, path);
+    final problem = _statusProblem(status, said, c, where, path);
+    // A request the server refused isn't charged; one it failed on may be.
+    return status < 500 ? problem._failedAs(problem.message!, true) : problem;
   }
   final type = response.headers.contentType?.mimeType ?? '';
   if (type == 'application/json') {
@@ -625,9 +694,63 @@ class _StreamReader {
   final content = StringBuffer();
   final thinking = StringBuffer();
   String finishReason = '';
-  int? inputTokens, outputTokens;
+  int? _input, _cached, _output, _thinking;
+
+  /// How long the server says it wrote for.
+  int? _writingNanos;
+  final _clock = Stopwatch();
+  Duration? _first;
+
+  /// True when the text came in more than one piece, so its speed shows.
+  bool _streamed = false;
+
+  /// True once the request has left.
+  bool sent = false;
   bool started = false;
   bool finished = false;
+
+  void sending() {
+    sent = true;
+    _clock.start();
+  }
+
+  void _arrived() {
+    started = true;
+    if (_first == null) {
+      _first = _clock.elapsed;
+    } else {
+      _streamed = true;
+    }
+  }
+
+  ReplyCounts get counts {
+    final took = _clock.elapsed;
+    // A count of 0 next to text that is there means it wasn't counted.
+    final thought = _thinking == 0 && thinking.isNotEmpty ? null : _thinking;
+    final input = _input, output = _output;
+    final first = _streamed ? _first : null;
+    final writing = switch (_writingNanos) {
+      final int n when n > 0 => n / 1e9,
+      _ when first != null => (took - first).inMicroseconds / 1e6,
+      _ => 0.0,
+    };
+    return ReplyCounts(
+      input: input,
+      cached: input != null && _cached != null && _cached! > input
+          ? null
+          : _cached,
+      output: output,
+      thinking: output != null && thought != null && thought > output
+          ? null
+          : thought,
+      firstWord: first,
+      took: sent ? took : null,
+      // Too short a time to say anything of the speed.
+      speed: output != null && output > 1 && writing >= .02
+          ? output / writing
+          : null,
+    );
+  }
 
   /// Tool calls by their index; their parts arrive in pieces.
   final _calls =
@@ -653,7 +776,7 @@ class _StreamReader {
         // Some servers send the arguments as an object, not as text.
         call.args.write(a is Map || a is List ? jsonEncode(a) : _text(a));
       }
-      started = true;
+      _arrived();
     }
   }
 
@@ -668,7 +791,7 @@ class _StreamReader {
 
   void add(ChatPiece piece) {
     if (piece.isEmpty) return;
-    started = true;
+    _arrived();
     content.write(piece.content);
     thinking.write(piece.thinking);
     onPiece?.call(piece);
@@ -676,10 +799,24 @@ class _StreamReader {
 
   void usage(Object? u) {
     if (u is! Map<String, Object?>) return;
-    if (u['prompt_tokens'] is int) inputTokens = u['prompt_tokens'] as int;
-    if (u['completion_tokens'] is int) {
-      outputTokens = u['completion_tokens'] as int;
-    }
+    int? at(Object? map, String field) => switch (map) {
+      final Map<Object?, Object?> m =>
+        m[field] is int && (m[field]! as int) >= 0 ? m[field]! as int : null,
+      _ => null,
+    };
+    _input = at(u, 'prompt_tokens') ?? _input;
+    _output = at(u, 'completion_tokens') ?? _output;
+    // The usual place first, then where some servers put it as well.
+    final sent = u['prompt_tokens_details'];
+    _cached =
+        at(sent, 'cached_tokens') ??
+        at(sent, 'prompt_cache_hit_tokens') ??
+        at(u, 'prompt_cache_hit_tokens') ??
+        _cached;
+    _thinking =
+        at(u['completion_tokens_details'], 'reasoning_tokens') ??
+        at(u, 'reasoning_tokens') ??
+        _thinking;
   }
 
   /// Reads one line; a problem ends the call.
@@ -767,8 +904,10 @@ class _StreamReader {
       finished = true;
       final reason = _text(json['done_reason']);
       finishReason = reason.length <= 40 ? reason : reason.substring(0, 40);
-      if (json['prompt_eval_count'] case final int n) inputTokens = n;
-      if (json['eval_count'] case final int n) outputTokens = n;
+      if (json['prompt_eval_count'] case final int n) _input = n;
+      if (json['prompt_eval_cached_count'] case final int n) _cached = n;
+      if (json['eval_count'] case final int n) _output = n;
+      if (json['eval_duration'] case final int n) _writingNanos = n;
     }
     return null;
   }
@@ -790,6 +929,7 @@ class _StreamReader {
     retryable: !started,
     content: content.toString(),
     thinking: thinking.toString(),
+    counts: counts,
   );
 
   ChatResult cutOff(String where) => ChatResult.failed(
@@ -797,6 +937,7 @@ class _StreamReader {
     'The reply from $where stopped before it was finished.',
     content: content.toString(),
     thinking: thinking.toString(),
+    counts: counts,
   );
 
   ChatResult result(String where) {
@@ -805,8 +946,7 @@ class _StreamReader {
       content: content.toString(),
       thinking: thinking.toString(),
       finishReason: finishReason,
-      inputTokens: inputTokens,
-      outputTokens: outputTokens,
+      counts: counts,
       toolCalls: calls,
     );
   }
