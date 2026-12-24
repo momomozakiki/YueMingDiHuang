@@ -8,15 +8,18 @@ import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import 'package:mcp_dart/mcp_dart.dart' hide ToolAnnotations;
 
+import 'program_shelf.dart' show ProgramStart;
+
 /// The most tools of one server that the app lists.
 const serverToolsMax = 500;
 
 /// An open line to a tool server. It talks to exactly the address of its
-/// [ToolServer], and closing it ends whatever is under way.
+/// [ToolServer], or to a program that it starts, and closing it ends whatever
+/// is under way, the program too.
 class ServerSession implements ToolSession {
-  ServerSession._(this._door, this._client, this.title, this._tools);
+  ServerSession._(this._way, this._client, this.title, this._tools);
 
-  final _Door _door;
+  final _Way _way;
   final McpClient _client;
 
   /// The server's own name and version.
@@ -39,15 +42,18 @@ class ServerSession implements ToolSession {
   /// How many tools the server listed that the app can't use.
   int get skipped => _skipped;
   int _skipped = 0;
-  bool get usedKey => _door.key != null;
+  bool get usedKey => _way.key != null;
 
   /// Opens a line to [s] and lists its tools, within the time and size of
-  /// [limits]. Runs none of them. Throws a [ServerProblem].
+  /// [limits]. Runs none of them. [headers] go with every request, and
+  /// [program] starts one that is a program. Throws a [ServerProblem].
   static Future<ServerSession> open(
     ToolServer s, {
     ConnectionLimits limits = const ConnectionLimits(),
     ReadEnvironment? readEnvironment,
     ReadStoredKey? storedKey,
+    Map<String, String> headers = const {},
+    ProgramStart? program,
   }) async {
     // The package writes errors, which can hold what a server sent, to the
     // console.
@@ -61,6 +67,17 @@ class ServerSession implements ToolSession {
     if (s.key == KeyNeed.required && !s.usesKey) {
       throw ServerProblem('key_missing', noKeyMessage(s));
     }
+    if (s.isProgram != (program != null)) {
+      throw const ServerProblem('not_ready', 'Its program isn\'t set up.');
+    }
+    if (program != null) {
+      final end = DateTime.now().add(Duration(seconds: limits.seconds));
+      try {
+        return await _open(_Pipe(s, program, limits), end, McpProtocol.stable);
+      } on _TryOlder {
+        return _open(_Pipe(s, program, limits), end, McpProtocol.legacy);
+      }
+    }
     final found = await findKey(
       s,
       readEnvironment: readEnvironment ?? (name) => Platform.environment[name],
@@ -69,42 +86,45 @@ class ServerSession implements ToolSession {
     if (found.code != null) throw ServerProblem(found.code!, found.message!);
     final end = DateTime.now().add(Duration(seconds: limits.seconds));
     try {
-      return await _open(s, found.key, limits, end, McpProtocol.stable);
+      return await _open(
+        _Door(s, found.key, headers, limits),
+        end,
+        McpProtocol.stable,
+      );
     } on _TryOlder {
       // It turned the newest way of starting away, as an older server may.
-      return _open(s, found.key, limits, end, McpProtocol.legacy);
+      return _open(
+        _Door(s, found.key, headers, limits),
+        end,
+        McpProtocol.legacy,
+      );
     }
   }
 
   static Future<ServerSession> _open(
-    ToolServer s,
-    String? key,
-    ConnectionLimits limits,
+    _Way way,
     DateTime end,
     McpProtocol protocol,
   ) async {
-    final door = _Door(s, key, limits);
     final client = McpClient(
       const Implementation(name: 'YueMingDiHuang Studio', version: '1'),
       options: McpClientOptions(protocol: protocol),
-    )..onerror = (_) {};
+    )..onerror = way.note;
     var left = end.difference(DateTime.now());
     if (left < Duration.zero) left = Duration.zero;
     Future<ServerSession> start() async {
-      await client.connect(
-        http.runWithClient(
-          () => StreamableHttpClientTransport(s.uri!),
-          () => door,
-        ),
-      );
+      final transport = way.transport();
+      client.onclose = way.ended;
+      await client.connect(transport);
       final v = client.getServerVersion();
       final session = ServerSession._(
-        door,
+        way,
         client,
         KnownTool.line('${v?.name ?? ''} ${v?.version ?? ''}', 80),
         [],
       );
       await session._list();
+      if (way is _Pipe) _programs.add(session);
       return session;
     }
 
@@ -114,10 +134,11 @@ class ServerSession implements ToolSession {
     } on Object catch (e) {
       // What fails later, once the line is closed, was said already.
       starting.ignore();
+      final problem = way.problemFor(e);
+      final older = protocol == McpProtocol.stable && way.mayBeOlder;
       unawaited(client.close().catchError((_) {}));
-      door.close();
-      if (protocol == McpProtocol.stable && door.mayBeOlder) throw _TryOlder();
-      throw door.problemFor(e);
+      way.close();
+      throw older ? _TryOlder() : problem;
     }
   }
 
@@ -158,7 +179,7 @@ class ServerSession implements ToolSession {
       throw const ServerProblem('stopped', 'Stopped.');
     }
     final abort = BasicAbortController();
-    final failed = _door.startCall(answerMostKb);
+    final failed = _way.startCall(answerMostKb);
     // The package's own time limit is only a net under this one.
     final asked = _client.callTool(
       CallToolRequest(name: name, arguments: args),
@@ -181,23 +202,32 @@ class ServerSession implements ToolSession {
       // The server's own words for what went wrong go to the model as a tool's
       // answer does: they are never shown as the app's own.
       if (e is McpError &&
-          _door.working &&
+          _way.working &&
           e.code != ErrorCode.connectionClosed.value &&
           e.code != ErrorCode.requestTimeout.value) {
         return ToolAnswer(e.message, failed: true);
       }
-      throw _door.problemFor(e, calling: time);
+      throw _way.problemFor(e, calling: time);
     }
   }
 
+  /// The programs that run now.
+  static final _programs = <ServerSession>{};
+
+  /// Stops every program, as when the app closes. One that the app can't stop
+  /// any more, after a crash, ends by itself once its line is gone.
+  static Future<void> closePrograms() =>
+      Future.wait([for (final s in _programs.toList()) s.close()]);
+
   @override
   Future<void> close() async {
+    _programs.remove(this);
     try {
       await _client.close();
     } on Object {
       // It is closed either way.
     }
-    _door.close();
+    _way.close();
   }
 }
 
@@ -255,6 +285,8 @@ Future<ServerReport> testServer(
   ConnectionLimits limits = const ConnectionLimits(),
   ReadEnvironment? readEnvironment,
   ReadStoredKey? storedKey,
+  Map<String, String> headers = const {},
+  ProgramStart? program,
 }) async {
   try {
     final session = await ServerSession.open(
@@ -262,6 +294,8 @@ Future<ServerReport> testServer(
       limits: limits,
       readEnvironment: readEnvironment,
       storedKey: storedKey,
+      headers: headers,
+      program: program,
     );
     unawaited(session.close());
     return ServerReport.ok(
@@ -281,10 +315,130 @@ class _TooBig implements Exception {}
 
 class _Stopped implements Exception {}
 
+/// How a session reaches its server.
+abstract interface class _Way {
+  Transport transport();
+  String? get key;
+
+  /// True when it answered, but not to the newest way of starting.
+  bool get mayBeOlder;
+
+  /// False once an answer was no success.
+  bool get working;
+
+  /// Gets ready for a call whose answer may be up to [mostKb]. What it gives
+  /// back completes when the way fails under it.
+  Future<Object> startCall(int mostKb);
+
+  /// [e] in a plain sentence. [calling] is how long a tool was waited for.
+  ServerProblem problemFor(Object e, {Duration? calling});
+
+  /// Hears of an error, and that the line has ended.
+  void note(Error e);
+  void ended();
+  void close();
+}
+
+/// A program on this PC, which speaks over its own input and output. What it
+/// writes besides is thrown away.
+class _Pipe implements _Way {
+  _Pipe(this.server, this.start, this.limits);
+  final ToolServer server;
+  final ProgramStart start;
+  final ConnectionLimits limits;
+
+  bool _ended = false, _tooBig = false, _open = false;
+  Completer<Object>? _failed;
+
+  @override
+  Transport transport() => StdioClientTransport(
+    StdioServerParameters(
+      command: start.command,
+      args: start.args,
+      environment: start.environment,
+      includeParentEnvironment: false,
+      workingDirectory: start.folder,
+      stderrMode: ProcessStartMode.normal,
+      restartOnUnexpectedExit: false,
+      maxIncomingMessageBytes: ServerSession.answerMostKb * 1024,
+    ),
+  );
+
+  @override
+  String? get key => null;
+  @override
+  bool get mayBeOlder => !_open && _ended;
+  @override
+  bool get working => !_ended && !_tooBig;
+
+  @override
+  Future<Object> startCall(int mostKb) {
+    _open = true;
+    final f = _failed = Completer();
+    if (_ended) f.complete(_Ended());
+    return f.future;
+  }
+
+  @override
+  void note(Error e) {
+    if ('$e'.contains('exceeds the limit')) _tooBig = true;
+  }
+
+  @override
+  void ended() {
+    _ended = true;
+    final f = _failed;
+    if (f != null && !f.isCompleted) f.complete(_Ended());
+  }
+
+  @override
+  void close() {}
+
+  @override
+  ServerProblem problemFor(Object e, {Duration? calling}) {
+    if (e is ServerProblem) return e;
+    final name = server.name;
+    if (_tooBig) {
+      return ServerProblem(
+        'too_big',
+        'What $name sent is over ${ServerSession.answerMostKb ~/ 1024} MB, so '
+            'it wasn\'t read.',
+      );
+    }
+    if (e is TimeoutException) {
+      return ServerProblem(
+        'timed_out',
+        'No answer from $name within ${calling?.inSeconds ?? limits.seconds} '
+            'seconds.',
+      );
+    }
+    if (_ended || e is _Ended) {
+      return ServerProblem(
+        'program_stopped',
+        calling == null
+            ? 'The program of $name stopped while it was starting.'
+            : 'The program of $name stopped by itself. Run it again.',
+      );
+    }
+    if (e is StateError) {
+      return ServerProblem(
+        'not_running',
+        'The program of $name couldn\'t be started.',
+      );
+    }
+    return ServerProblem(
+      'not_mcp',
+      'The program of $name answered, but not the way an MCP server does.',
+    );
+  }
+}
+
+class _Ended implements Exception {}
+
 /// The only way out to a server: one address, the key for it, no redirects,
 /// no proxy for a server on this PC, and answers of a limited size.
-class _Door extends http.BaseClient {
-  _Door(this.server, this.key, this.limits)
+class _Door extends http.BaseClient implements _Way {
+  _Door(this.server, this.key, this.headers, this.limits)
     : _inner = IOClient(
         HttpClient()
           ..connectionTimeout = Duration(seconds: limits.seconds)
@@ -294,7 +448,9 @@ class _Door extends http.BaseClient {
       );
 
   final ToolServer server;
+  @override
   final String? key;
+  final Map<String, String> headers;
   final ConnectionLimits limits;
   final http.Client _inner;
 
@@ -306,8 +462,18 @@ class _Door extends http.BaseClient {
   late int _mostKb = limits.answerKb;
   Completer<Object>? _failed;
 
-  /// Gets ready for a call whose answer may be up to [mostKb]. What it gives
-  /// back completes when the way out fails under it.
+  @override
+  Transport transport() => http.runWithClient(
+    () => StreamableHttpClientTransport(server.uri!),
+    () => this,
+  );
+
+  @override
+  void note(Error e) {}
+  @override
+  void ended() {}
+
+  @override
   Future<Object> startCall(int mostKb) {
     _mostKb = mostKb;
     _status = null;
@@ -315,7 +481,7 @@ class _Door extends http.BaseClient {
     return (_failed = Completer()).future;
   }
 
-  /// False once an answer was no success.
+  @override
   bool get working => _status == null && !_tooBig;
 
   void _fail(Object e) {
@@ -327,7 +493,7 @@ class _Door extends http.BaseClient {
       ? '${server.uri!.host}:${server.uri!.port}'
       : server.uri!.host;
 
-  /// True when the server answered, but not to the newest way of starting.
+  @override
   bool get mayBeOlder {
     final s = _status;
     return !_worked &&
@@ -347,7 +513,9 @@ class _Door extends http.BaseClient {
       throw const ServerProblem('redirect', 'Another address was asked for.');
     }
     request.followRedirects = false;
-    request.headers.removeWhere((k, _) => k.toLowerCase() == 'authorization');
+    request.headers
+      ..removeWhere((k, _) => k.toLowerCase() == 'authorization')
+      ..addAll(headers);
     if (key != null) request.headers['authorization'] = 'Bearer $key';
     final http.StreamedResponse r;
     try {
@@ -390,7 +558,7 @@ class _Door extends http.BaseClient {
   @override
   void close() => _inner.close();
 
-  /// [e] in a plain sentence. [calling] is how long a tool was waited for.
+  @override
   ServerProblem problemFor(Object e, {Duration? calling}) {
     if (e is ServerProblem) return e;
     if (_tooBig && calling != null) {

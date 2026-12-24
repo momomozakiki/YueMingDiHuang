@@ -105,6 +105,20 @@ void main() {
     expect((saved()['tools']! as List).length, 2);
   });
 
+  testWidgets('tools that could not be read back are not saved, and the owner '
+      'is told', (tester) async {
+    await studio(tester);
+    await addFromPreset(tester, 'server-context7');
+    await tapKey(tester, 'test-context7');
+    final before = disk.servers;
+    found = ServerReport.ok(tools: [tool('sk-${'a1b2c3d4' * 3}')]);
+    await tapKey(tester, 'test-context7');
+    expect(find.textContaining('Not saved: "tools"'), findsOneWidget);
+    expect(disk.servers, before);
+    final again = await studio(tester);
+    expect(again.servers.all.single.tools, hasLength(2));
+  });
+
   testWidgets('changing tools are left out until the owner says so', (
     tester,
   ) async {
@@ -119,6 +133,27 @@ void main() {
     expect(textOf(tester, 'mark-context7-write'), 'Changes things');
     expect(saved()['read_only'], false);
     expect(s.servers.all.single.allowed, hasLength(2));
+  });
+
+  testWidgets('GitHub needs its token, and its own switch follows Access', (
+    tester,
+  ) async {
+    final s = await studio(tester);
+    await addFromPreset(tester, 'server-github');
+    expect(textOf(tester, 'key-hint-github'), contains('fine-grained token'));
+    expect(
+      find.textContaining('own read-only switch is on too'),
+      findsOneWidget,
+    );
+    expect(saved()['address'], 'https://api.githubcopilot.com/mcp/');
+    expect(saved()['label'], 'private');
+    await tapKey(tester, 'test-github');
+    expect(resultText(tester, 'github'), contains('answers'));
+    await tester.tap(find.text('Read and change'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Press Test to list them'), findsOneWidget);
+    expect(byKey('result-github'), findsNothing, reason: 'it may list more');
+    expect(s.servers.byId('github')!.readOnly, isFalse);
   });
 
   testWidgets('a tool that is new or has changed is pointed out', (

@@ -19,6 +19,7 @@ dependencies:
   mcp_dart: 2.4.5
   http: ^1.6.0
   crypto: ^3.0.6
+  html: ^0.15.6
   flutter_secure_storage: ^11.2.0
 
 dev_dependencies:
@@ -37,4 +38,8 @@ flutter:
     - presets/engines/sglang.json
     - presets/engines/other.json
     - presets/servers/context7.json
+    - presets/servers/files.json
+    - presets/servers/github.json
+    - presets/servers/web.json
+    - presets/programs/files/
     - presets/servers/other.json

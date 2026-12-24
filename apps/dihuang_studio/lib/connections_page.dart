@@ -346,9 +346,10 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
     return switch (r.code) {
       'key_refused' => ('Key refused', false),
       'no_balance' => ('No balance left', false),
-      'not_running' ||
-      'timed_out' ||
-      'wrong_address' => (c.hosted ? 'Not answering' : 'Not running', false),
+      'not_running' || 'timed_out' || 'wrong_address' => (
+        c.onInternet ? 'Not answering' : 'Not running',
+        false,
+      ),
       _ => ('Test failed', false),
     };
   }
@@ -470,7 +471,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
       name: c.name,
       words: words,
       good: good,
-      place: c.hosted ? 'Internet' : 'This PC',
+      place: c.onInternet ? 'Internet' : 'This PC',
       picked: !_addingOther && c.id == _picked?.id,
       onTap: () => _pick(c.id),
     );
@@ -570,7 +571,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
   Widget _head(Connection c) => PartHead(
     id: c.id,
     name: c.name,
-    leavesPc: c.hosted,
+    leavesPc: c.onInternet,
     on: c.enabled,
     switchLabel: 'Use this connection',
     onSwitch: (on) => _change(_now(c).copyWith(enabled: on)),
@@ -591,7 +592,11 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
         'address',
         'Address',
         c.baseUrl,
-        help: c.hosted ? 'Starts with https://' : 'On this PC',
+        help: c.hosted
+            ? 'Starts with https://'
+            : c.onInternet
+            ? 'A service on the internet'
+            : 'On this PC',
         hint: c.hosted ? 'https://api.example.com' : 'http://127.0.0.1:11434',
         problem: (t) => _addressProblem(c, t),
         onSave: (t) =>
@@ -609,7 +614,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
     user: c,
     keys: _keys,
     problem: widget.keyProblem(c),
-    without: c.hosted
+    without: c.onInternet
         ? ('No key', 'Add one if the service asks for it.')
         : ('Not needed', 'Add one only if your server asks for it.'),
     open: _keyNext,
@@ -644,7 +649,7 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
           help: models.isEmpty
               ? 'Press Test connection to list the models, or type one.'
               : 'Pick one below, or type one.',
-          problem: (t) => looksLikeKey(t) && Connection.keyShape.hasMatch(t)
+          problem: (t) => valueHoldsKey(t)
               ? 'This looks like a key. Paste it under Key, not here.'
               : null,
           onSave: (t) => _change(_now(c).copyWith(model: t.trim())),
@@ -836,10 +841,11 @@ class _ConnectionsPageState extends State<ConnectionsPage> {
         buttonsKey: ValueKey('label-${c.id}'),
         label: 'Most private data it may get',
         value: c.maxLabel,
-        all: const {
+        all: {
           DataLabel.public: 'Public',
           DataLabel.private: 'Private',
-          DataLabel.secret: 'Secret',
+          // A local engine at a public address can't be given secret text.
+          if (c.hosted || !c.onInternet) DataLabel.secret: 'Secret',
         },
         onPick: (v) => _change(_now(c).copyWith(maxLabel: v)),
       ),

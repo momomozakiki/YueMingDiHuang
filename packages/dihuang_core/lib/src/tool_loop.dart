@@ -119,6 +119,18 @@ Future<ToolLoopResult> toolLoop({
     sent = higherLabel(sent, gate.sent);
     redacted = gate.redacted;
     rounds++;
+    // What a server says of a refused call can repeat what it was sent.
+    final label = sent;
+    void tellLabelled(NodeRunState s) => tell(
+      NodeRunState(
+        s.status,
+        text: s.text,
+        thinking: s.thinking,
+        message: s.message,
+        outputTokens: s.outputTokens,
+        label: label,
+      ),
+    );
     final r = last = await chatWithRetries(
       c,
       ChatRequest(
@@ -131,7 +143,7 @@ Future<ToolLoopResult> toolLoop({
       stop,
       wait,
       chat,
-      tell,
+      tellLabelled,
     );
     if (r.thinking.trim().isNotEmpty) {
       if (thinking.isNotEmpty) thinking.write('\n\n');
