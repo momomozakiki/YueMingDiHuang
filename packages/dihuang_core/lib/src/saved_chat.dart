@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'author.dart';
 import 'chat.dart';
 import 'connection.dart';
 import 'settings.dart';
@@ -31,6 +32,16 @@ const chatSettings = [
     description:
         'Show the model, tokens and settings to the right of the open chat.',
   ),
+  SettingDef.toggle(
+    'chat.agent_access',
+    group: SettingGroup.safety,
+    defaultValue: false,
+    description:
+        'Lets agents see the titles of your chats and rename them. They never '
+        'see the messages, but a chat you haven\'t named has the first words '
+        'of its first message as its title. For Claude Code and other agents '
+        'outside the studio, "MCP server" has to be on too.',
+  ),
 ];
 
 /// The file of one chat.
@@ -42,6 +53,60 @@ const newChatName = 'New chat';
 
 /// The longest name a chat may have, in characters.
 const chatNameMaxLength = 80;
+
+/// [typed] as the name of a chat: on one line, without the ends.
+String cleanChatName(String typed) =>
+    typed.replaceAll(RegExp(r'[\s\p{Cc}]+', unicode: true), ' ').trim();
+
+/// Why [typed] can't be the name of a chat, or null when it can. The same
+/// rules hold for the person and for an agent.
+String? chatNameProblem(String typed) {
+  final t = cleanChatName(typed);
+  if (holdsKey(t)) return 'This looks like a key.';
+  if (t.length > chatNameMaxLength) {
+    return 'Use at most $chatNameMaxLength characters.';
+  }
+  return null;
+}
+
+/// That an agent gave a chat the name it has now, and what it was before.
+class AgentRename {
+  const AgentRename({
+    required this.by,
+    required this.name,
+    required this.named,
+  });
+
+  final Author by;
+
+  /// The name before, and whether the person had given it.
+  final String name;
+  final bool named;
+
+  Map<String, Object?> toJson() => {
+    'by': by.toJson(),
+    'from': name,
+    'named': named,
+  };
+
+  static AgentRename _read(Object? json) {
+    final m = _map(json, 'its new name');
+    final Author by;
+    try {
+      by = Author.fromJson(_map(m['by'], 'its new name'));
+    } on Object {
+      throw const ChatFormatException(
+        'bad_format',
+        'It is damaged at its new name.',
+      );
+    }
+    return AgentRename(
+      by: by,
+      name: _string(m, 'from'),
+      named: m['named'] == true,
+    );
+  }
+}
 
 /// One message of a saved chat: what the person typed (`user`) or the
 /// model's reply (`assistant`).
@@ -156,6 +221,7 @@ class SavedChat {
     DateTime? updated,
     this.name = newChatName,
     this.named = false,
+    this.agentRename,
     this.connection = '',
     this.model = '',
     this.instructions = '',
@@ -170,8 +236,12 @@ class SavedChat {
   final DateTime created, updated;
   final String name;
 
-  /// True once the person named the chat; until then its first message does.
+  /// True once the chat was given a name; until then its first message does.
   final bool named;
+
+  /// Set while the name is one that an agent gave and the person has neither
+  /// kept nor undone.
+  final AgentRename? agentRename;
 
   /// The [Connection.id] it uses, and the model when it isn't the one picked
   /// for the connection.
@@ -205,6 +275,7 @@ class SavedChat {
     updated: updated ?? this.updated,
     name: name ?? this.name,
     named: named ?? this.named,
+    agentRename: agentRename,
     connection: connection ?? this.connection,
     model: model ?? this.model,
     instructions: instructions ?? this.instructions,
@@ -212,6 +283,60 @@ class SavedChat {
     switches: switches ?? this.switches,
     messages: messages ?? this.messages,
   );
+
+  SavedChat _called(String name, bool named, [AgentRename? by]) => SavedChat(
+    id: id,
+    created: created,
+    updated: updated,
+    name: name,
+    named: named,
+    agentRename: by,
+    connection: connection,
+    model: model,
+    instructions: instructions,
+    modelSettings: modelSettings,
+    switches: switches,
+    messages: messages,
+  );
+
+  /// The name its first message gives it.
+  String get _ownName =>
+      messages.isEmpty ? newChatName : nameFromMessage(messages.first.text);
+
+  /// This chat named [typed], which has no [chatNameProblem]. An empty name
+  /// takes the one from its first message again. A new name from an agent is
+  /// remembered as [agentRename] with the last name that wasn't an agent's. A
+  /// new name doesn't count as using the chat, so [updated] stays.
+  SavedChat renamed(String typed, {Author by = Author.owner}) {
+    final t = cleanChatName(typed);
+    final named = t.isNotEmpty;
+    final name = named ? t : _ownName;
+    if (!by.isAgent) return _called(name, named);
+    if (name == this.name) return this;
+    final before =
+        agentRename ?? AgentRename(by: by, name: this.name, named: this.named);
+    if (name == before.name) return _called(name, before.named);
+    // The agent chose its own name, so it is kept short and free of keys.
+    final who = withoutKeys(cleanChatName(by.name));
+    return _called(
+      name,
+      named,
+      AgentRename(
+        by: Author(by.kind, String.fromCharCodes(who.runes.take(40))),
+        name: before.name,
+        named: before.named,
+      ),
+    );
+  }
+
+  /// This chat with the name it had before an agent renamed it.
+  SavedChat renameUndone() => switch (agentRename) {
+    null => this,
+    final r => _called(r.named ? r.name : _ownName, r.named),
+  };
+
+  /// This chat with the agent's name kept for good.
+  SavedChat renameKept() => _called(name, named);
 
   /// [c] as this chat uses it: with the chat's own model and settings.
   Connection use(Connection c) => c.copyWith(
@@ -226,6 +351,7 @@ class SavedChat {
     'version': chatFormatVersion,
     'name': name,
     'named': named,
+    'renamed': ?agentRename?.toJson(),
     'created': created.toUtc().toIso8601String(),
     'updated': updated.toUtc().toIso8601String(),
     'connection': connection,
@@ -297,6 +423,9 @@ class SavedChat {
       updated: _time(json['updated'], 'the chat'),
       name: _string(json, 'name'),
       named: json['named'] == true,
+      agentRename: json['renamed'] == null
+          ? null
+          : AgentRename._read(json['renamed']),
       connection: _string(json, 'connection', or: ''),
       model: _string(json, 'model', or: ''),
       instructions: _string(json, 'instructions', or: ''),

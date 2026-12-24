@@ -3,9 +3,11 @@
 /// can use it too.
 library;
 
+export 'src/agent_tools.dart';
 export 'src/author.dart';
 export 'src/builder.dart';
 export 'src/chat.dart';
+export 'src/chat_tools.dart';
 export 'src/clip.dart';
 export 'src/commands.dart';
 export 'src/connection.dart';

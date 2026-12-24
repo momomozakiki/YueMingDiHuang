@@ -36,6 +36,10 @@ Agents on this PC, such as Claude Code, can build on the open canvas through MCP
 Bearer <token>"`). Each change an agent makes shows on the canvas at once as its own undo step,
 and a run it asks for waits for your yes.
 
+The same agents can tidy up your chats once you turn on "Agent access" under Chat in Settings. They
+get two tools: one lists your chats by title and date, never their messages, and one renames a
+chat. The chat's box then says which agent renamed it, with Undo.
+
 A Builder node does the same from inside a graph. Add one from the node list, link a Connection
 into it, type what you want in Request ("add an agent that checks the reply") and press Build.
 Its model uses the same tools on a copy of the graph; you see a list of what it would add,

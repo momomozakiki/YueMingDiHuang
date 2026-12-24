@@ -1168,3 +1168,34 @@ Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
 - `apps/dihuang_studio/test/chat_text_test.dart`: how a reply is read and drawn.
 - Not proven: a real Windows PC, a Chinese input method there, and a real Ollama, SGLang or
   DeepSeek. No paid message was sent.
+
+### Chat 4b: Rename on the box, and chats for agents
+
+Goal: a chat is renamed where it is listed, by the person or by an agent the person lets in.
+
+- [x] A double-click on a chat's box, its pencil or F2 renames it in place. Enter or a click
+      elsewhere saves, Esc leaves the old name. A single click still opens the chat at once.
+- [x] Two tools: `list_chats` gives each chat's id, title and when it was last used, never a message;
+      `rename_chat` gives one a new title.
+- [x] One set of rules for every rename, in the core: one line, at most 80 characters, no key, and
+      an empty name goes back to the first message.
+- [x] The box says which agent renamed the chat, with Undo and Keep, also after a restart. With
+      several, one line above the list undoes or keeps them all. Undo goes back to the person's own
+      name, however many agents renamed it since.
+- [x] Chats have a switch of their own, off at first (`chat.agent_access`). MCP access set to read
+      only leaves just the list. The calls count towards the same limit a minute as the canvas's.
+- [x] Agents outside the app come in through MCP and those inside it call the same `ChatTools`. No
+      agent inside uses them yet: a Builder gets the canvas tools only, as before.
+
+`AgentTools` in the core now holds the checks that every set of tools shares, and `ToolGroup` puts
+the canvas's and the chats' tools behind one server.
+
+Proof (run on Linux with `tool/check.sh`'s steps, Flutter 3.50.3):
+
+- `packages/dihuang_core/test/saved_chat_tools_test.dart`: what an agent gets and doesn't, every rule, the
+  switch, the shared limit, undo, and the chat's file.
+- `apps/dihuang_studio/test/studio_mcp_test.dart`: a real MCP client on a real socket is refused,
+  then lists and renames once the switch is on, and the owner undoes it on the box.
+- `apps/dihuang_studio/test/chat_screen_test.dart` and `chat_desk_test.dart`: renaming with mouse
+  and keys, while a reply comes in, and while an agent renames the same chat.
+- Not proven: a real Windows PC, and Claude Code itself.

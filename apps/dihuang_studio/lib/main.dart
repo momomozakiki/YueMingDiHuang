@@ -310,7 +310,7 @@ class DihuangStudioState extends State<DihuangStudio> {
   Future<void> _mcpSync = Future.value();
 
   late final mcp = StudioMcpServer(
-    tools: workspace.tools(),
+    tools: ToolGroup([workspace.tools(), desk.tools]),
     limits: () => McpLimits.of(settings),
     token: () => mcpToken,
     onChange: () {

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math' show max;
 
+import 'agent_tools.dart';
 import 'author.dart';
 import 'chat.dart';
 import 'commands.dart';

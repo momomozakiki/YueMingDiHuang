@@ -229,9 +229,59 @@ void main() {
     chat.answer('Like $fakeKey', thinking: fakeKey);
     await settle();
     expect(desk.current.messages.last.text, 'Like •••');
-    desk.rename(id, 'About $fakeKey');
+    expect(desk.rename(id, 'About $fakeKey'), 'This looks like a key.');
     expect(disk.chats[id], isNot(contains(fakeKey)));
-    expect(SavedChat.fromText(id, disk.chats[id]!).name, 'About •••');
+    expect(SavedChat.fromText(id, disk.chats[id]!).name, 'Make up a key');
+  });
+
+  test('an agent lists and renames chats only when it may', () async {
+    const agent = Author.mcp('claude-code');
+    final id = desk.current.id;
+    await desk.send(id, 'Plan the trip to Penang');
+    Future<ToolResult> call(
+      String name,
+      Map<String, Object?> args, [
+      Author by = agent,
+    ]) => desk.tools.call(name, args, author: by);
+    expect((await call('list_chats', {})).code, 'chats_off');
+    expect(
+      (await call('rename_chat', {'id': id, 'title': 'Mine'})).code,
+      'chats_off',
+    );
+    // An agent can't open them by itself.
+    expect(
+      settings.change('chat.agent_access', true, author: agent).status,
+      'needs_owner',
+    );
+    settings.change('chat.agent_access', true, author: Author.owner);
+    final was = desk.current.updated;
+    // While its reply comes in, which then goes to the same chat.
+    final r = await call('rename_chat', {'id': id, 'title': 'Penang'});
+    expect(r.data!['title_before'], 'Plan the trip to Penang');
+    expect(desk.current.updated, was);
+    chat.answer('Take the train.');
+    await settle();
+    final kept = SavedChat.fromText(id, disk.chats[id]!);
+    expect(kept.name, 'Penang');
+    expect(kept.agentRename!.by, agent);
+    expect(kept.messages.last.text, 'Take the train.');
+    // An agent inside the app uses the same tools without MCP.
+    const inside = Author.builder('n3');
+    await call('rename_chat', {'id': id, 'title': 'Trip'}, inside);
+    expect(desk.renamedByAgents.single.agentRename!.by, inside);
+    desk.undoRename(id);
+    expect(desk.current.name, 'Plan the trip to Penang');
+    expect(desk.renamedByAgents, isEmpty);
+    await call('rename_chat', {'id': id, 'title': 'Trip'});
+    desk.keepRename(id);
+    expect(desk.current.name, 'Trip');
+    expect(desk.renamedByAgents, isEmpty);
+    // A deleted chat isn't there for an agent.
+    desk.remove(id);
+    expect(
+      (await call('rename_chat', {'id': id, 'title': 'Back'})).code,
+      'no_chat',
+    );
   });
 
   test('a long chat leaves out its start and says how much', () async {

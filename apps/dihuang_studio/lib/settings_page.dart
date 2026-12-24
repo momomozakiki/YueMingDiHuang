@@ -110,7 +110,9 @@ const settingsSections = [
     Icons.chat_outlined,
     group: 'Workspace',
     prefixes: ['chat'],
-    about: 'The chat screen, and how much of a long chat is sent.',
+    about:
+        'The chat screen, how much of a long chat is sent, and what agents '
+        'may do.',
   ),
   SettingsSection(
     'connections',
@@ -144,7 +146,9 @@ const settingsSections = [
     Icons.hub_outlined,
     group: 'Agents',
     prefixes: ['mcp'],
-    about: 'The server that lets agents on this PC use the canvas.',
+    about:
+        'The server that lets agents on this PC use the canvas, and your '
+        'chats if you switch that on under Chat.',
   ),
   approvalsSection,
   logSection,

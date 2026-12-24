@@ -52,6 +52,7 @@ tuned once measured. The stage that builds each feature implements its settings.
 | How much of a chat goes with each message (`chat.send_tokens`): the oldest messages are left out past it, and a line in the chat says so. A model's own context size, when it is known, goes before it | Safety | About 12,000 tokens | 500 to 1,000,000 | Chat 4 |
 | Start on the chat screen (`chat.open_first`) | Ordinary | Off (the canvas) | On | Chat 4 |
 | Right side of the chat screen (`chat.side`) | Ordinary | Shown | Hidden | Chat 4 |
+| Agents may list and rename chats (`chat.agent_access`), never read one. A chat without a name of its own shows its first words as its title. Agents outside the studio also need the MCP server on | Safety | Off | On | Chat 4b |
 | Runs at the same time | Safety | 1 local (one GPU), 4 cloud | Any number per connection | 9 |
 | MCP server (`mcp.enabled`) | Safety | Off | On | 4 |
 | MCP access (`mcp.access`) | Safety | Read and edit (`read_edit`) | Read only (`read_only`, stricter) | 4 |
@@ -70,4 +71,5 @@ a plan is never applied to a graph that changed after it was made; builders get 
 tools; a Subgraph holds a copy of its inside, never a reference, so a graph can't hold itself.
 A chat's file never holds a key: a message with what looks like one isn't sent, and one in a reply
 is left out. A chat can send the whole of itself again with each message, so a paid message asks as
-a run does. A reply is only shown: its links aren't opened and its pictures aren't fetched.
+a run does. An agent never gets a message of a chat, and a name it gives one says which agent did
+it until you keep or undo it. A reply is only shown: its links aren't opened and its pictures aren't fetched.

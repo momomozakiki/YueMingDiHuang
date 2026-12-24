@@ -158,16 +158,32 @@ class ChatDesk extends ChangeNotifier {
   SavedChat? _removed(String id) =>
       library.removed?.id == id ? library.removed : null;
 
-  /// Names a chat. An empty name takes the one from its first message again.
-  void rename(String id, String name) => _put(id, (c) {
-    final t = withoutKeys(name).trim();
-    if (t.isNotEmpty) return c.copyWith(name: t, named: true);
-    final first = c.messages.firstOrNull;
-    return c.copyWith(
-      name: first == null ? newChatName : nameFromMessage(first.text),
-      named: false,
-    );
-  });
+  /// Names a chat, for the person or for an agent, and gives back why it
+  /// couldn't, or null. An empty name takes the one from its first message
+  /// again.
+  String? rename(String id, String name, {Author by = Author.owner}) {
+    final problem = chatNameProblem(name);
+    if (problem == null) _put(id, (c) => c.renamed(name, by: by));
+    return problem;
+  }
+
+  /// The chats that have a name an agent gave them, which the person has
+  /// neither kept nor undone.
+  List<SavedChat> get renamedByAgents => [
+    for (final c in library.all)
+      if (c.agentRename != null) c,
+  ];
+
+  void undoRename(String id) => _put(id, (c) => c.renameUndone());
+  void keepRename(String id) => _put(id, (c) => c.renameKept());
+
+  /// The chat tools for agents. MCP brings them to those outside the app; one
+  /// inside it calls them here.
+  late final tools = ChatTools(
+    chats: () => library.all,
+    rename: (id, title, by) => rename(id, title, by: by),
+    allowed: () => settings.value('chat.agent_access') == true,
+  );
 
   void setInstructions(String id, String text) =>
       _put(id, (c) => c.copyWith(instructions: text.trim()));

@@ -2,6 +2,7 @@ import 'package:dihuang_core/dihuang_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'chat_box.dart';
 import 'chat_desk.dart';
 import 'chat_text.dart';
 import 'saving_box.dart';
@@ -36,6 +37,7 @@ class ChatScreenState extends State<ChatScreen> {
   final _say = TextEditingController();
   final _sayFocus = FocusNode();
   final _boxes = <SavingBoxState>{};
+  final _boxKeys = <String, GlobalKey<ChatBoxState>>{};
 
   /// The chat [_say] holds the draft of.
   String? _saying;
@@ -86,6 +88,19 @@ class ChatScreenState extends State<ChatScreen> {
     for (final b in _boxes.toList()) {
       b.save();
     }
+    for (final k in _boxKeys.values) {
+      k.currentState?.finishRename();
+    }
+  }
+
+  /// Renames the open chat on its box in the list, or in its heading when a
+  /// search has taken the box away.
+  void renameOpen() {
+    final id = _desk.current.id;
+    final box = _boxKeys[id]?.currentState;
+    box != null
+        ? box.rename()
+        : _boxes.where((b) => b.widget.name == 'chat-name').firstOrNull?.edit();
   }
 
   void focusMessage() => _sayFocus.requestFocus();
@@ -123,29 +138,32 @@ class ChatScreenState extends State<ChatScreen> {
     return Material(
       key: const ValueKey('chat-screen'),
       color: scheme.surface,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(
-            width: 272,
-            child: ColoredBox(
-              color: scheme.surfaceContainerLow,
-              child: _left(chat),
-            ),
-          ),
-          const VerticalDivider(width: 1),
-          Expanded(child: _middle(chat)),
-          if (_side) ...[
-            const VerticalDivider(width: 1),
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.f2): renameOpen},
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             SizedBox(
-              width: 312,
+              width: 272,
               child: ColoredBox(
                 color: scheme.surfaceContainerLow,
-                child: _right(chat),
+                child: _left(chat),
               ),
             ),
+            const VerticalDivider(width: 1),
+            Expanded(child: _middle(chat)),
+            if (_side) ...[
+              const VerticalDivider(width: 1),
+              SizedBox(
+                width: 312,
+                child: ColoredBox(
+                  color: scheme.surfaceContainerLow,
+                  child: _right(chat),
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -158,6 +176,7 @@ class ChatScreenState extends State<ChatScreen> {
       for (final c in _desk.library.all)
         if (q.isEmpty || _holds(c, q)) c,
     ];
+    final renamed = _desk.renamedByAgents;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -203,6 +222,7 @@ class ChatScreenState extends State<ChatScreen> {
           ),
         ),
         const SizedBox(height: 8),
+        if (renamed.length > 1) _renamedMany(renamed),
         Expanded(
           child: found.isEmpty
               ? Padding(
@@ -213,6 +233,13 @@ class ChatScreenState extends State<ChatScreen> {
                   key: const ValueKey('chat-list'),
                   padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
                   itemCount: found.length,
+                  // Keeps a box, and what is typed in it, when it moves.
+                  findChildIndexCallback: (key) {
+                    final i = found.indexWhere(
+                      (c) => key == ValueKey('chat-row-${c.id}'),
+                    );
+                    return i < 0 ? null : i;
+                  },
                   itemBuilder: (_, i) =>
                       _box(found[i], on: found[i].id == open.id),
                 ),
@@ -225,73 +252,52 @@ class ChatScreenState extends State<ChatScreen> {
       c.name.toLowerCase().contains(q) ||
       c.messages.any((m) => m.text.toLowerCase().contains(q));
 
-  Widget _box(SavedChat c, {required bool on}) {
-    final t = Theme.of(context);
-    final scheme = t.colorScheme;
-    final live = _desk.liveOf(c.id) != null;
-    final sub = TextStyle(
-      fontSize: 13,
-      color: on ? scheme.onSecondaryContainer : scheme.onSurfaceVariant,
-    );
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Material(
-        color: on ? scheme.secondaryContainer : scheme.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
-          side: BorderSide(
-            color: on ? scheme.secondaryContainer : scheme.outlineVariant,
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Semantics(
-          selected: on,
-          child: InkWell(
-            key: ValueKey('chat-${c.id}'),
-            onTap: () => _open(c.id),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    c.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 3),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          _desk.connections.byId(c.connection)?.name ??
-                              'No model picked',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: sub,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        live ? 'Answering' : _when(c.updated),
-                        style: live
-                            ? sub.copyWith(
-                                color: scheme.primary,
-                                fontWeight: FontWeight.w600,
-                              )
-                            : sub,
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+  Widget _box(SavedChat c, {required bool on}) => Padding(
+    key: ValueKey('chat-row-${c.id}'),
+    padding: const EdgeInsets.only(bottom: 6),
+    child: ChatBox(
+      key: _boxKeys.putIfAbsent(c.id, GlobalKey<ChatBoxState>.new),
+      chat: c,
+      on: on,
+      live: _desk.liveOf(c.id) != null,
+      model: _desk.connections.byId(c.connection)?.name ?? 'No model picked',
+      when: _when(c.updated),
+      onOpen: () => _open(c.id),
+      onRename: (name) => _desk.rename(c.id, name),
+      onRenameDone: focusMessage,
+      onUndo: () => _desk.undoRename(c.id),
+      onKeep: () => _desk.keepRename(c.id),
+    ),
+  );
+
+  /// Said once more above the list when agents renamed several chats, to undo
+  /// or keep them all.
+  Widget _renamedMany(List<SavedChat> all) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 0, 4, 6),
+    child: Row(
+      key: const ValueKey('chat-renamed-many'),
+      children: [
+        Expanded(child: Text('${all.length} chats renamed', style: _muted)),
+        for (final (key, label, act) in [
+          ('chat-undo-all', 'Undo all', _desk.undoRename),
+          ('chat-keep-all', 'Keep all', _desk.keepRename),
+        ])
+          TextButton(
+            key: ValueKey(key),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              minimumSize: const Size(0, 32),
             ),
+            onPressed: () {
+              for (final c in all) {
+                act(c.id);
+              }
+            },
+            child: Text(label),
           ),
-        ),
-      ),
-    );
-  }
+      ],
+    ),
+  );
 
   /// The time today, else Yesterday, the day of the week, or the date.
   String _when(DateTime at) {
@@ -341,11 +347,7 @@ class ChatScreenState extends State<ChatScreen> {
                 hint: 'Chat name',
                 title: true,
                 value: chat.name,
-                problem: (t) => holdsKey(t)
-                    ? 'This looks like a key.'
-                    : t.trim().length > chatNameMaxLength
-                    ? 'Use at most $chatNameMaxLength characters.'
-                    : null,
+                problem: chatNameProblem,
                 onSave: (t) => _desk.rename(chat.id, t),
               ),
             ),
