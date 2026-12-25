@@ -1380,3 +1380,73 @@ Left out for now: Tavily as a paid backup, as it needs an account and a key.
 
 Proof: `apps/dihuang_studio/test/web_tools_test.dart` with pretend sites and a pretend SearXNG, and
 `web_page_test.dart`. Not proven: a real page, a real SearXNG, and Windows.
+
+## The browser steps (25 Dec 2026)
+
+Step 0, 12 proofs, is in [the results](../findings/2026-12-25-browser-proofs.md), with its trial
+code in `tool/browser_proof/trial/`.
+
+### Browser 1: The gate, before there is a browser
+
+Goal: the rules for what an agent may do on a website, and questions the owner can trust, are in
+place before any browser is.
+
+- [x] The rules refuse, ask or allow each action (`site.dart`, `site_gate.dart`, `run_memory.dart`
+      in the core): addresses are read strictly, a signed-in site is look only or asks each time,
+      card numbers and one-time codes are never typed, passwords only into an app on this PC and
+      after a yes each time, and after three noes websites are off for the rest of the run.
+- [x] Characters that can't be seen are written out as codes in questions.
+- [x] A graph that this studio didn't save as it is, unsaved work brought back, and nodes pasted
+      from elsewhere ask before their ticked tools count.
+- [x] An agent can't copy a ticked box, or bring ticks back by undo or redo.
+- [x] A plan made after a Builder read private text waits for the owner, and says why. A plan shows
+      changes inside subgraphs too, and any long setting in full.
+- [x] A node remembers which of its multi-line texts an agent wrote, and the question before an
+      outside agent's run lists them and the ticked tools it can use.
+- [x] No edit can nest a graph deeper than a file may be, so what is saved opens again.
+- [x] The yes button that sends, runs or keeps ticks works after one second. A long text to be
+      sent shows its start, its end and its length. What a page says is kept apart and marked as
+      possibly false.
+
+Left out: the browser, the program that drives it, its network filter and any settings for sites.
+Nothing about websites is offered in the app yet.
+
+Proof: in `packages/dihuang_core/test/`, `site_test.dart`, `site_gate_test.dart`,
+`site_run_test.dart` (with a pretend browser), `unseen_test.dart`, `ticks_test.dart`,
+`written_by_test.dart`, `subgraph_test.dart` and `builder_test.dart`;
+`packages/yueming_dihuang/test/paste_ticks_test.dart`; in `apps/dihuang_studio/test/`,
+`studio_ticks_test.dart`, `trusted_graphs_test.dart` and `tool_ask_dialog_test.dart`. Not proven: a
+real browser, a real website, and how the new windows look on a real screen.
+
+### Before later steps
+
+Before a Browser box exists:
+
+- [ ] An agent must not be able to move or link a ticked box to another agent (today only more
+      ticks are refused).
+- [ ] The network filter must check the resolved IP address, as a public name such as
+      `127.0.0.1.nip.io` can lead to this PC.
+- [ ] Password fields named in other languages must be caught.
+- [ ] The agent's window must not take the keyboard: one trial run saw a key press that the helper
+      didn't send, most likely from the keyboard (see
+      [the trial notes](../../tool/browser_proof/trial/README.md)).
+- [ ] Page text given to a model must lose Unicode tag characters too (not those in flags): they can
+      hold orders that the owner can't see.
+- [ ] `site_gate.dart`, over 500 lines, is to be split.
+- [ ] The program that drives the browser must report facts truthfully, as the rules can't check
+      them.
+
+Before a real sign-in:
+
+- [ ] A session is tied to one kind of site from its start.
+- [ ] A file this studio doesn't know shows its texts' writer as unknown, as a file can leave the
+      mark out.
+
+Before "Acts freely":
+
+- [ ] The owner decides how a yes for repeated requests works.
+
+Also open:
+
+- [ ] An agent's edit made while the app closes and writes its files can be lost.
+- [ ] Apply on a Builder's plan works at once, so a click meant for something else can land on it.

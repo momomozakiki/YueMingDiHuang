@@ -43,7 +43,7 @@ tuned once measured. The stage that builds each feature implements its settings.
 | Nodes of any kind a builder may add in one build, inside Subgraphs too (`builder.nodes_per_build`) | Safety | 40 | 1 to 500 | 5 |
 | Agent and Builder nodes a builder may leave in the whole file, inside Subgraphs too (`builder.agent_nodes_per_graph`) | Safety | 50 | 1 to 1,000 | 5 |
 | Builders that create builders (`builder.make_builders`) | Safety | Off | On (Sub-graph depth limits how deep they go) | 5 |
-| Builder applies its plan (`builder.apply`) | Safety | After the owner's OK (`after_owner_ok`) | At once within the caps (`within_caps`); undo still takes it back | 5 |
+| Builder applies its plan (`builder.apply`) | Safety | After the owner's OK (`after_owner_ok`) | At once within the caps (`within_caps`); undo still takes it back. A plan made after reading private text always waits for the owner | 5 |
 | Builder may ask to run the graph (`builder.may_run`) | Safety | Off | On (every run still asks the owner, and cost and data rules apply) | 5 |
 | Runs that may cost money: a hosted service (`runs.cost_ask`) | Safety | Ask every run | Once per connection each time the app is open (`once_per_session`); the spending limit of a service is on the Connections page | 3a |
 | Runs that send text off this PC: hosted, or a local engine on another computer (`runs.data_ask`) | Safety | Ask the first time for each connection each time the app is open (`first_time`) | Ask every run (`every_run`, stricter) | 3a |
@@ -56,7 +56,7 @@ tuned once measured. The stage that builds each feature implements its settings.
 | Times an agent with tools may ask its model in one run (`tools.rounds`) | Safety | 8 | 1 to 100 | MCP 2 |
 | Most text one tool may give back, in KB (`tools.answer_kb`) | Safety | 32 | 1 to 1,024 | MCP 2 |
 | Longest one use of a tool may take, in seconds (`tools.call_seconds`) | Ordinary | 60 | 5 to 600 | MCP 2 |
-| The tools an agent may use: ticked on its MCP server box, not in Settings | Owner only | Those that only read, up to 12; else none | Any the server's access allows | MCP 2 |
+| The tools an agent may use: ticked on its MCP server box, not in Settings. A graph or pasted nodes from elsewhere ask before their ticks count | Owner only | Those that only read, up to 12; else none | Any the server's access allows | MCP 2 |
 | Start on the chat screen (`chat.open_first`) | Ordinary | Off (the canvas) | On | Chat 4 |
 | Right side of the chat screen (`chat.side`) | Ordinary | Shown | Hidden | Chat 4 |
 | Agents may list and rename chats (`chat.agent_access`), never read one. A chat without a name of its own shows its first words as its title. Agents outside the studio also need the MCP server on | Safety | Off | On | Chat 4b |
