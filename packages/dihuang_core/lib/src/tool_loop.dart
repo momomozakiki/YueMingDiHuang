@@ -6,6 +6,7 @@ import 'host_node.dart' show higherLabel;
 import 'model_list.dart' show ReadEnvironment;
 import 'model_setting.dart';
 import 'run.dart';
+import 'saved_chat.dart' show guessTokens;
 
 enum ToolLoopOutcome {
   /// The model answered without calling another tool.
@@ -82,6 +83,10 @@ typedef CarryOut = Future<(String, DataLabel)?> Function(
 /// [labels] says how private each of [messages] is. Before each round they
 /// are checked against what [c] may get, so what a tool read can't reach a
 /// model that may not have it.
+///
+/// With [room], about the most tokens that may be sent at once, the oldest
+/// answers of tools are left out when a round would be longer. Those of the
+/// newest round always stay.
 Future<ToolLoopResult> toolLoop({
   required Connection connection,
   required List<ChatMessage> messages,
@@ -95,6 +100,7 @@ Future<ToolLoopResult> toolLoop({
   required void Function(NodeRunState) tell,
   ReadEnvironment? readEnvironment,
   StopSignal? stop,
+  int? room,
 }) async {
   final c = connection;
   final talk = [...messages], marks = [...labels];
@@ -121,6 +127,7 @@ Future<ToolLoopResult> toolLoop({
   while (true) {
     if (stop?.stopped ?? false) return end(ToolLoopOutcome.stopped, 'Stopped.');
     if (rounds >= maxRounds) return end(ToolLoopOutcome.roundsUsed);
+    if (room != null) _makeRoom(talk, tools, room);
     final gate = gateLabels(c, talk, marks);
     if (gate.blocked != null) {
       return end(ToolLoopOutcome.failed, gate.blocked!);
@@ -204,5 +211,29 @@ Map<String, Object?>? toolArguments(String text) {
     return v is Map ? v.cast<String, Object?>() : null;
   } on FormatException {
     return null;
+  }
+}
+
+/// What stands in for a tool's answer that was left out.
+const answerLeftOut =
+    '[Left out to make room. Use the tool again if you still need this.]';
+
+void _makeRoom(List<ChatMessage> talk, List<ChatTool> tools, int room) {
+  int size(ChatMessage m) => [
+    m.content,
+    for (final c in m.toolCalls) c.arguments,
+  ].fold(4, (a, t) => a + guessTokens(t));
+  var used = [
+    for (final m in talk) size(m),
+    for (final t in tools) guessTokens(jsonEncode(t.toJson())),
+  ].fold(0, (a, b) => a + b);
+  final newest = talk.lastIndexWhere((m) => m.toolCalls.isNotEmpty);
+  for (var i = 0; i < newest && used > room; i++) {
+    final m = talk[i];
+    if (m.toolCallId == null || m.content.length <= answerLeftOut.length) {
+      continue;
+    }
+    talk[i] = ChatMessage.tool(m.toolCallId!, answerLeftOut);
+    used += size(talk[i]) - size(m);
   }
 }

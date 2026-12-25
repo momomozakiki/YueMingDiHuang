@@ -1415,3 +1415,21 @@ Goal: one line says what an agent does now, and a click shows all it did.
 
 Proof: `packages/dihuang_core/test/activity_test.dart` and
 `packages/yueming_dihuang/test/activity_view_test.dart`.
+
+### Agent 3: What a chat remembers of its tools
+
+Goal: the next message can build on what the tools gave back, and nothing private leaks by it.
+
+- [x] A reply keeps its steps, how private it is, and the tokens of its earlier rounds. A chat keeps the
+      tools ticked for it.
+- [x] A chat with any of these is a version 2 file. One without stays version 1, so an older app still
+      opens it. An older app refuses a version 2 file, because it would lose the labels.
+- [x] A tool's name or argument that is called `key` or `password` doesn't make a chat unreadable.
+- [x] With tools on, earlier calls go along with their answers, always in pairs. When a chat is too long,
+      the oldest replies lose their tool answers first, and then the oldest questions go.
+- [x] In a long run the oldest answers of tools are left out when the model has no room for them.
+- [x] Every message is sent with its label, so a private reply can't reach an online model that may not
+      have it, also when the model of the chat is changed later.
+- [x] `chat.keep_tool_text` off keeps only which tools ran, when and how it went.
+
+Proof: `packages/dihuang_core/test/chat_memory_test.dart`.

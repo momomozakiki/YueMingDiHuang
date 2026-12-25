@@ -59,6 +59,7 @@ tuned once measured. The stage that builds each feature implements its settings.
 | The tools an agent may use: ticked on its MCP server box, not in Settings | Owner only | Those that only read, up to 12; else none | Any the server's access allows | MCP 2 |
 | Start on the chat screen (`chat.open_first`) | Ordinary | Off (the canvas) | On | Chat 4 |
 | Right side of the chat screen (`chat.side`) | Ordinary | Shown | Hidden | Chat 4 |
+| Keep what a chat's tools were sent and gave back (`chat.keep_tool_text`), in the chat's file on this PC. Off keeps only which tools ran, when and how it went, and the model can't build on them in the next message | Safety | On | Off | Agent 3 |
 | Agents may list and rename chats (`chat.agent_access`), never read one. A chat without a name of its own shows its first words as its title. Agents outside the studio also need the MCP server on | Safety | Off | On | Chat 4b |
 | Runs at the same time | Safety | 1 local (one GPU), 4 cloud | Any number per connection | 9 |
 | MCP server (`mcp.enabled`) | Safety | Off | On | 4 |
