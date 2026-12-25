@@ -40,6 +40,7 @@ export 'src/spend.dart';
 export 'src/subgraph.dart';
 export 'src/tool_loop.dart';
 export 'src/tool_server.dart';
+export 'src/tool_step.dart';
 export 'src/tools.dart';
 export 'src/usage.dart';
 export 'src/viewport.dart';

@@ -30,6 +30,7 @@ class ToolLoopResult {
     this.thinking = '',
     this.rounds = 0,
     this.outputTokens,
+    this.counts = const [],
     this.sent = DataLabel.public,
     this.redacted = 0,
   });
@@ -50,6 +51,9 @@ class ToolLoopResult {
   final int rounds;
   final int? outputTokens;
 
+  /// What the server counted for each round, in order.
+  final List<ReplyCounts> counts;
+
   /// The highest label of what the model was sent, and how many messages were
   /// left out for it.
   final DataLabel sent;
@@ -58,7 +62,9 @@ class ToolLoopResult {
 
 /// Carries out one tool call. [args] is null when the model wrote no JSON
 /// object, and [cutOff] says that the reply's limit is why. [known] is the
-/// highest label of what the model has been sent so far. Gives back what to
+/// highest label of what the model has been sent so far, and [note] what the
+/// model said before the calls of this round, on the first of them only. Gives
+/// back what to
 /// tell the model and how private that is, or null to end the loop.
 typedef CarryOut = Future<(String, DataLabel)?> Function(
   ChatToolCall call,
@@ -66,6 +72,7 @@ typedef CarryOut = Future<(String, DataLabel)?> Function(
   required int round,
   required bool cutOff,
   required DataLabel known,
+  required String note,
 });
 
 /// Asks a model with tools until it answers: each round is one call to the
@@ -94,6 +101,7 @@ Future<ToolLoopResult> toolLoop({
   final thinking = StringBuffer();
   var rounds = 0;
   int? tokens = 0;
+  final counts = <ReplyCounts>[];
   var sent = DataLabel.public;
   var redacted = 0;
   ChatResult? last;
@@ -105,6 +113,7 @@ Future<ToolLoopResult> toolLoop({
         thinking: '$thinking',
         rounds: rounds,
         outputTokens: tokens,
+        counts: List.unmodifiable(counts),
         sent: sent,
         redacted: redacted,
       );
@@ -145,6 +154,7 @@ Future<ToolLoopResult> toolLoop({
       chat,
       tellLabelled,
     );
+    counts.add(r.counts);
     if (r.thinking.trim().isNotEmpty) {
       if (thinking.isNotEmpty) thinking.write('\n\n');
       thinking.write(r.thinking.trim());
@@ -177,6 +187,7 @@ Future<ToolLoopResult> toolLoop({
         round: rounds,
         cutOff: r.finishReason == 'length' && i == r.toolCalls.length - 1,
         known: sent,
+        note: i == 0 ? r.content : '',
       );
       if (answer == null) return end(ToolLoopOutcome.halted);
       talk.add(ChatMessage.tool(call.id, answer.$1));

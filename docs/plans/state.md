@@ -1380,3 +1380,21 @@ Left out for now: Tavily as a paid backup, as it needs an account and a key.
 
 Proof: `apps/dihuang_studio/test/web_tools_test.dart` with pretend sites and a pretend SearXNG, and
 `web_page_test.dart`. Not proven: a real page, a real SearXNG, and Windows.
+
+### Agent 1: The record of each step
+
+Goal: every use of a tool is on record, whatever way it ends.
+
+- [x] `ToolStep` (`tool_step.dart`) holds the server, the tool, what was sent and came back, how private
+      that is, the owner's answer, the status, the time and what the model said before the call.
+- [x] A step is told before its tool is used, and the tool waits until the host has kept it. So a stop
+      or a crash can't hide a change.
+- [x] A tool that may change things and gives no answer is `unknown`, never `failed`: it may have been
+      done. A step that a rule, a no or a stop kept back is `notRun`, with why.
+- [x] What looks like a key is taken out, and what was sent and came back is cut to `tools.answer_kb`.
+- [x] An agent on the canvas carries its steps in its `NodeRunState`. A Builder doesn't: its plan shows
+      what it did.
+- [x] The question before a tool now also writes out Unicode tag characters, variation selectors and
+      blanks such as U+3164.
+
+Proof: `packages/dihuang_core/test/tool_step_test.dart` and `mcp_box_test.dart`.

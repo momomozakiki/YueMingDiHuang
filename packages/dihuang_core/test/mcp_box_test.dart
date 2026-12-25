@@ -251,6 +251,36 @@ void main() {
       expect(w.asked, isEmpty, reason: 'it only reads public text');
     });
 
+    test('its states carry each step, with what it said before', () async {
+      final w = World()
+        ..replies = [
+          ChatResult.ok(
+            content: 'I will look twice.',
+            toolCalls: const [
+              ChatToolCall('a', 'look', '{"q":1}'),
+              ChatToolCall('b', 'look', '{"q":2}'),
+            ],
+          ),
+          uses('gone'),
+          says('Done'),
+        ];
+      await w.run();
+      final all = w.states['n3']!;
+      expect(all.first.steps, isEmpty);
+      expect(
+        all.any((s) => s.steps.lastOrNull?.status == StepStatus.running),
+        isTrue,
+      );
+      final last = all.last.steps;
+      expect(last.map((s) => (s.id, s.round, s.tool, s.status)), [
+        (1, 1, 'look', StepStatus.done),
+        (2, 1, 'look', StepStatus.done),
+        (3, 2, 'gone', StepStatus.notRun),
+      ]);
+      expect(last.map((s) => s.note), ['I will look twice.', '', '']);
+      expect(w.states['n4']!.last.steps, isEmpty);
+    });
+
     test('without a box nothing changes', () async {
       final w = World();
       w.editor.applyOne(const RemoveItems(nodes: ['n5']));
@@ -551,14 +581,15 @@ void main() {
       final w = World(server: _files);
       w.replies = [uses('look'), uses('my diary'), says('ok')];
       await w.run();
-      final rounds = [
+      // Told again each time a step changes.
+      final rounds = {
         for (final s in w.states['n3']!)
           if (s.message.startsWith('Round ')) (s.message, s.label),
-      ];
-      expect(rounds, [
+      };
+      expect(rounds, {
         ('Round 1: look', DataLabel.public),
         ('Round 2: my diary', DataLabel.private),
-      ]);
+      });
     });
   });
 

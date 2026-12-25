@@ -407,7 +407,14 @@ Future<BuildResult> runBuild({
     chat: chat,
     tell: tell,
     carryOut:
-        (call, args, {required round, required cutOff, required known}) async {
+        (
+          call,
+          args, {
+          required round,
+          required cutOff,
+          required known,
+          required note,
+        }) async {
           tell(
             NodeRunState(
               NodeRunStatus.running,

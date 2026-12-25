@@ -6,9 +6,6 @@ was reproduced by running the app. "Unproven" marks what the reviewer could not 
 
 ## Privacy and keys
 
-- **Approval dialog hides some characters.** `_unseen` in `packages/dihuang_core/lib/src/mcp_box.dart`
-  misses Unicode tag characters (U+E0000 to U+E007F), variation selectors (U+FE00 to U+FE0F) and
-  blanks such as U+3164. Fix: escape them too, by whole code point.
 - **Ticks in an opened graph file are trusted.** `open()` in `apps/dihuang_studio/lib/main.dart`: a
   graph from someone else can arrive with tools already ticked. Fix: list them and ask, or clear them.
 - **A Builder can turn private text into a node setting.** With `builder.may_run` on, it could write

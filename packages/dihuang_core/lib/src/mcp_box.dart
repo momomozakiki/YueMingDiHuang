@@ -5,12 +5,14 @@ import 'agent_tools.dart';
 import 'chat.dart';
 import 'connection.dart';
 import 'graph.dart';
+import 'host_node.dart' show higherLabel;
 import 'key_shape.dart';
 import 'node_type.dart';
 import 'run.dart' show NodeRunState, NodeRunStatus;
 import 'settings.dart';
 import 'subgraph.dart';
 import 'tool_server.dart';
+import 'tool_step.dart';
 
 const mcpBoxNodeTypeId = 'core.mcp_server';
 
@@ -217,16 +219,7 @@ class ToolAsk {
 
   /// [args] for a person to read. Characters that can't be seen, or that
   /// turn the direction of text around, are written out.
-  String get argsText => const JsonEncoder.withIndent('  ')
-      .convert(args)
-      .replaceAllMapped(
-        _unseen,
-        (m) => '\\u${m[0]!.codeUnitAt(0).toRadixString(16).padLeft(4, '0')}',
-      );
-  static final _unseen = RegExp(
-    '[\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e'
-    '\u2060-\u206f\ufeff\ufff9-\ufffb]',
-  );
+  String get argsText => argumentsText(args);
 }
 
 /// Asks the owner; true means go ahead, this once. A [stop] takes the
@@ -353,13 +346,23 @@ String changedText(ToolServer s, String name) =>
 /// The tools of an agent for one run: opens its servers, and lets each call
 /// through only when all the rules for it hold.
 class ToolBelt {
-  ToolBelt._(this._access, this._limits, this._agent, this._tell, this._stop);
+  ToolBelt._(
+    this._access,
+    this._limits,
+    this._agent,
+    this._tell,
+    this._stop,
+    this._ask,
+    this._onStep,
+  );
 
   final ServerAccess _access;
   final ToolLimits _limits;
   final String _agent;
   final void Function(String nodeId, NodeRunState state) _tell;
   final StopSignal? _stop;
+  final AskTool _ask;
+  final OnToolStep? _onStep;
 
   final _sessions = <(McpBox, ToolSession)>[];
 
@@ -367,6 +370,10 @@ class ToolBelt {
   final _byName = <String, (McpBox, ToolSession, OfferedTool)>{};
   final _refused = <(String, String)>{};
   final _used = <String, int>{};
+  final _steps = <ToolStep>[];
+
+  /// Every use of a tool so far, in order, also those that were kept back.
+  List<ToolStep> get steps => List.unmodifiable(_steps);
 
   /// What the model may call.
   List<ChatTool> get tools => [
@@ -380,7 +387,9 @@ class ToolBelt {
       : 'Used ${[for (final e in _used.entries) e.value == 1 ? e.key : '${e.key} ${e.value} times'].join(', ')}.';
 
   /// Opens the servers of [boxes] for the agent [agent]. Throws a
-  /// [ServerProblem] when one can't be used as the owner ticked it.
+  /// [ServerProblem] when one can't be used as the owner ticked it. [onStep]
+  /// hears of every use of a tool, and [ask] stands in for the question of
+  /// [access].
   static Future<ToolBelt> open(
     ServerAccess access,
     List<McpBox> boxes, {
@@ -388,8 +397,18 @@ class ToolBelt {
     required String agent,
     required void Function(String nodeId, NodeRunState state) tell,
     StopSignal? stop,
+    AskTool? ask,
+    OnToolStep? onStep,
   }) async {
-    final belt = ToolBelt._(access, limits, agent, tell, stop);
+    final belt = ToolBelt._(
+      access,
+      limits,
+      agent,
+      tell,
+      stop,
+      ask ?? access.ask,
+      onStep,
+    );
     try {
       for (final box in boxes) {
         await belt._add(box);
@@ -452,26 +471,54 @@ class ToolBelt {
     if (_stop != null) _stop.whenStopped.then<T?>((_) => null),
   ]);
 
+  /// Keeps [step] as it is now and tells the host, which may want to have it
+  /// on disk before the tool is used. A host that can't doesn't stop a run.
+  Future<ToolStep> _note(ToolStep step) async {
+    final i = _steps.indexWhere((s) => s.id == step.id);
+    i < 0 ? _steps.add(step) : _steps[i] = step;
+    try {
+      await _onStep?.call(step);
+    } on Object {
+      // The host says itself what it couldn't keep.
+    }
+    return step;
+  }
+
   /// Carries out one call that a model asks for. [known] is the highest label
-  /// of what the model has been sent. Gives back what to tell the model and
-  /// how private that is, or null when the owner pressed Stop.
+  /// of what the model has been sent, and [note] what it said before the
+  /// calls of this [round]. Gives back what to tell the model and how private
+  /// that is, or null when the owner pressed Stop.
   Future<(String, DataLabel)?> call(
     ChatToolCall call,
     Map<String, Object?>? args, {
     required bool cutOff,
     required DataLabel known,
+    int round = 1,
+    String note = '',
   }) async {
     final found = _byName[call.name];
-    final r = found == null
-        ? const ToolUse.no('no_tool', 'There is no such tool.')
-        : args == null
-        ? ToolUse.no(
-            'bad_arguments',
-            cutOff
-                ? 'The arguments were cut off by the output token limit.'
-                : 'The arguments are not a JSON object.',
-          )
-        : await _use(found, args, known);
+    final step = _stepOf(
+      call.name,
+      found,
+      args == null ? call.arguments : argumentsText(args),
+      known,
+      round,
+      note,
+    );
+    final ToolUse? r;
+    if (found == null) {
+      r = await _keptBack(step, 'no_tool', 'There is no such tool.');
+    } else if (args == null) {
+      r = await _keptBack(
+        step,
+        'bad_arguments',
+        cutOff
+            ? 'The arguments were cut off by the output token limit.'
+            : 'The arguments are not a JSON object.',
+      );
+    } else {
+      r = await _use(found, args, known, step);
+    }
     if (r == null) return null;
     final code = r.code;
     return (
@@ -488,25 +535,75 @@ class ToolBelt {
     Map<String, Object?> Function(OfferedTool tool) args, {
     required DataLabel known,
   }) {
-    final only = _byName.values.single;
-    return _use(only, args(only.$3), known);
+    final MapEntry(key: name, value: only) = _byName.entries.single;
+    final made = args(only.$3);
+    return _use(
+      only,
+      made,
+      known,
+      _stepOf(name, only, argumentsText(made), known, 1, ''),
+    );
+  }
+
+  ToolStep _stepOf(
+    String name,
+    (McpBox, ToolSession, OfferedTool)? found,
+    String sent,
+    DataLabel known,
+    int round,
+    String note,
+  ) => ToolStep(
+    id: _steps.length + 1,
+    round: round,
+    // The model writes the name when there is no such tool.
+    name: found == null ? withoutKeys(KnownTool.line(name, 80)) : name,
+    at: _access._clock(),
+    server: found?.$1.server.name ?? '',
+    tool: found?.$3.known.name ?? '',
+    note: note.trim(),
+    sent: cutToSize(sent, _limits.answerKb),
+    label: known,
+    status: StepStatus.notRun,
+    changes: found != null && !found.$3.known.readOnly,
+    online: found?.$1.server.hosted ?? false,
+  );
+
+  Future<ToolUse> _keptBack(
+    ToolStep step,
+    String code,
+    String why, {
+    StepAnswer? answer,
+  }) async {
+    await _note(
+      step.copyWith(
+        status: StepStatus.notRun,
+        code: code,
+        returned: why,
+        answer: answer,
+      ),
+    );
+    return ToolUse.no(code, why);
   }
 
   Future<ToolUse?> _use(
     (McpBox, ToolSession, OfferedTool) found,
     Map<String, Object?> args,
     DataLabel known,
+    ToolStep asStep,
   ) async {
     final (box, session, tool) = found;
     final s = box.server, t = tool.known;
+    var step = asStep;
     if (jsonHoldsKey(args)) {
-      return ToolUse.no(
+      return _keptBack(
+        step,
         'holds_key',
         'The arguments hold what looks like a key, so nothing was sent.',
       );
     }
     if (s.hosted && known == DataLabel.secret) {
-      return ToolUse.no(
+      return _keptBack(
+        step,
         'too_private',
         'This text is marked secret, so nothing may be sent to ${s.name}.',
       );
@@ -522,11 +619,12 @@ class ToolBelt {
       // A no holds for the rest of the run, so a model can't wear the owner
       // down by asking again.
       if (_refused.contains((s.id, t.name))) {
-        return const ToolUse.no('refused', refusal);
+        return _keptBack(step, 'refused', refusal, answer: StepAnswer.no);
       }
       _say(box, '${t.name}: waiting for your yes');
+      step = await _note(step.copyWith(status: StepStatus.asking));
       final yes = await _orStop(
-        _access.ask(
+        _ask(
           ToolAsk(
             server: s,
             tool: t,
@@ -537,21 +635,41 @@ class ToolBelt {
           _stop,
         ),
       );
-      if (yes == null || (_stop?.stopped ?? false)) return null;
+      if (yes == null || (_stop?.stopped ?? false)) {
+        await _keptBack(step, 'stopped', 'You stopped it before it was sent.');
+        return null;
+      }
       if (!yes) {
         _refused.add((s.id, t.name));
         _say(box, '${t.name}: you said no');
-        return ToolUse.no('refused', refusal);
+        return _keptBack(step, 'refused', refusal, answer: StepAnswer.no);
       }
+      step = step.copyWith(answer: StepAnswer.yes);
     }
     if (!_access._take(s)) {
-      return ToolUse.no(
+      return _keptBack(
+        step,
         'too_many_calls',
         '${s.name} takes at most ${s.perMinute} calls a minute, and it has '
             'had them.',
       );
     }
     _say(box, 'Using ${t.name}…');
+    step = await _note(step.copyWith(status: StepStatus.running));
+    if (_stop?.stopped ?? false) {
+      await _keptBack(step, 'stopped', 'You stopped it before it was sent.');
+      return null;
+    }
+    final watch = Stopwatch()..start();
+    // No answer came. A tool that may change things may have done so.
+    Future<void> lost(String code, String why) => _note(
+      step.copyWith(
+        status: t.readOnly ? StepStatus.failed : StepStatus.unknown,
+        code: code,
+        returned: why,
+        took: watch.elapsed,
+      ),
+    );
     try {
       final a = await session.call(
         t.name,
@@ -559,21 +677,33 @@ class ToolBelt {
         time: Duration(seconds: _limits.callSeconds),
         stop: _stop,
       );
+      final took = watch.elapsed;
       _used[t.name] = (_used[t.name] ?? 0) + 1;
       _say(box, a.failed ? '${t.name} didn\'t work' : '${t.name} is done');
       final text = cutToSize(a.text, _limits.answerKb);
+      await _note(
+        step.copyWith(
+          status: a.failed ? StepStatus.failed : StepStatus.done,
+          code: a.failed ? 'tool_failed' : null,
+          returned: text,
+          label: higherLabel(known, s.label),
+          took: took,
+        ),
+      );
       return a.failed
           ? ToolUse.failed('The tool failed: $text', s.label)
           : ToolUse(text, s.label);
     } on ServerProblem catch (e) {
+      final said = t.readOnly
+          ? e.message
+          : '${e.message} It may or may not have been done.';
+      await lost(e.code, said);
       if (e.code == 'stopped') return null;
       _say(box, '${t.name}: ${e.message}');
-      return ToolUse.no(
-        e.code,
-        t.readOnly
-            ? e.message
-            : '${e.message} It may or may not have been done.',
-      );
+      return ToolUse.no(e.code, said);
+    } on Object {
+      await lost('broke', 'Something went wrong in the app.');
+      rethrow;
     }
   }
 
