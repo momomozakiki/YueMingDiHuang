@@ -196,7 +196,11 @@ enum AskReason {
 
 /// One connection or MCP server a run wants to use, and why it asks first.
 class ApprovalAsk {
-  const ApprovalAsk(this.who, this.reasons);
+  const ApprovalAsk(this.who, this.reasons, {this.calls = 1});
+
+  /// The most calls to its model that one yes can lead to; more than one when
+  /// tools are in use.
+  final int calls;
   final KeyUser who;
   final Set<AskReason> reasons;
 

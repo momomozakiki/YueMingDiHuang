@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:dihuang_core/dihuang_core.dart';
 import 'package:flutter/foundation.dart';
@@ -8,7 +9,12 @@ import 'chat_library.dart';
 /// A reply that is still coming in. It tells its own listeners of each new
 /// piece, so the rest of the screen isn't drawn again for one.
 class LiveReply extends ChangeNotifier {
-  LiveReply(this.leftOut);
+  LiveReply(this.leftOut, this._asked) {
+    stop.whenStopped.then((_) => answer(false));
+  }
+
+  /// Told when a question comes or goes, as the list of chats shows it too.
+  final VoidCallback _asked;
 
   final stop = StopSignal();
 
@@ -18,7 +24,51 @@ class LiveReply extends ChangeNotifier {
   /// All that has arrived so far, and what the server is doing.
   String text = '', thinking = '', message = '';
 
+  /// The tools used for it so far, in order.
+  List<ToolStep> steps = const [];
+
+  /// The use of a tool that waits for the owner's yes, or null.
+  ToolAsk? get ask => _ask;
+  ToolAsk? _ask;
+  Completer<bool>? _answer;
+
+  /// Answers [ask]. The yes is for this once.
+  void answer(bool yes) {
+    final waiting = _answer;
+    if (waiting == null) return;
+    _ask = _answer = null;
+    waiting.complete(yes);
+    if (_gone) return;
+    notifyListeners();
+    _asked();
+  }
+
+  Future<bool> _question(ToolAsk ask, StopSignal? _) {
+    if (_gone || stop.stopped) return Future.value(false);
+    _ask = ask;
+    final waiting = _answer = Completer();
+    notifyListeners();
+    _asked();
+    return waiting.future;
+  }
+
+  void _used(List<ToolStep> now) {
+    steps = now;
+    // What was said before a tool stands on its step from here on.
+    text = '';
+    if (!_gone) notifyListeners();
+  }
+
+  bool _gone = false;
+
+  @override
+  void dispose() {
+    _gone = true;
+    super.dispose();
+  }
+
   void _show(NodeRunState s) {
+    if (_gone) return;
     text = s.text;
     thinking = s.thinking;
     message = s.message;
@@ -42,12 +92,14 @@ class ChatDesk extends ChangeNotifier {
     this.keyProblem,
     this.contextOf,
     this.spend,
+    this.servers,
     this.wait = realRetryWait,
     this.keepEvery = const Duration(seconds: 5),
   }) {
     library.addListener(_changed);
     connections.addListener(_changed);
     spend?.addListener(_changed);
+    servers?.library.addListener(_changed);
   }
 
   final ChatLibrary library;
@@ -68,6 +120,10 @@ class ChatDesk extends ChangeNotifier {
 
   /// Keeps what paid messages cost under the limit of their service.
   final SpendGuard? spend;
+
+  /// The MCP servers whose tools a chat may be given. Its own question isn't
+  /// used: a chat asks in the chat.
+  final ServerAccess? servers;
   final RetryWait wait;
 
   /// How often a reply on its way is written to disk.
@@ -226,6 +282,43 @@ class ChatDesk extends ChangeNotifier {
     ),
   );
 
+  /// Ticks a tool of [server] for this chat, or takes the tick away. Only the
+  /// owner does this; no tool for agents can.
+  void setTool(String id, String server, KnownTool tool, {required bool on}) =>
+      _put(id, (c) {
+        final picks = {...?c.tools[server]};
+        on ? picks[tool.name] = tool.digest : picks.remove(tool.name);
+        return c.copyWith(
+          tools: {
+            for (final e in c.tools.entries)
+              if (e.key != server) e.key: e.value,
+            if (picks.isNotEmpty) server: picks,
+          },
+        );
+      });
+
+  /// The servers of [c] with their ticked tools, and why one can't be used.
+  (List<McpBox>, String?) _boxesOf(SavedChat c) {
+    final boxes = <McpBox>[];
+    for (final MapEntry(key: id, value: picks) in c.tools.entries) {
+      if (servers?.library.byId(id) == null) {
+        return (
+          const [],
+          'This chat has tools of a server that is gone. Untick them on the '
+              'right.',
+        );
+      }
+      final name = servers!.library.byId(id)!.name;
+      final (box, wrong) = readMcpBox(name, {
+        'server': id,
+        'tools': picks,
+      }, servers);
+      if (box == null) return (const [], wrong.first);
+      boxes.add(box);
+    }
+    return (boxes, null);
+  }
+
   /// The connection a chat uses, with the chat's own model and settings; null
   /// when it was deleted or never picked.
   Connection? connectionOf(SavedChat c) {
@@ -271,12 +364,37 @@ class ChatDesk extends ChangeNotifier {
         : c.copyWith(messages: c.messages.sublist(0, c.messages.length - 1));
   }
 
-  /// True when [tryAgain] has something to ask for.
+  /// True when [tryAgain] has something to ask for. Not when a tool may have
+  /// changed something for the reply: it could be done twice.
   bool canTryAgain(SavedChat c) {
     if (_live.containsKey(c.id) || c.messages.isEmpty) return false;
     final last = c.messages.last;
-    return !last.isReply || last.failed;
+    return !last.isReply ||
+        last.failed && last.problemCode != roundsUsed && !last.mayHaveChanged;
   }
+
+  /// The [SavedMessage.problemCode] of a reply that was still using tools when
+  /// its rounds ran out.
+  static const roundsUsed = 'rounds_used';
+
+  /// True when a reply ended early and what its tools gave is still there to
+  /// go on from.
+  bool canGoOn(SavedChat c) {
+    if (_live.containsKey(c.id)) return false;
+    final last = c.messages.lastOrNull;
+    return last != null && last.failed && last.steps.isNotEmpty;
+  }
+
+  /// Lets the model go on from where a reply ended early.
+  Future<bool> goOn(String id) => _ask(
+    id,
+    (c) => c.copyWith(
+      messages: [
+        ...c.messages,
+        SavedMessage.user('Go on from where you stopped.', at: library.clock()),
+      ],
+    ),
+  );
 
   bool _refuse(String id, String why) {
     _notices[id] = why;
@@ -317,26 +435,37 @@ class ChatDesk extends ChangeNotifier {
       }
       final noKey = keyProblem?.call(c);
       if (noKey != null) return _refuse(id, noKey);
+      final (boxes, noTools) = _boxesOf(before);
+      if (noTools != null) return _refuse(id, noTools);
       final longest = longestReplyOf(c, limits.maxOutputTokens);
+      final context = contextSizeOf(c, says: contextOf?.call(c));
       ChatToSend toSend(SavedChat chat) => chatToSend(
-        chat,
+        boxes.isEmpty
+            ? chat
+            : chat.copyWith(
+                instructions: [
+                  chat.instructions.trim(),
+                  toolRules,
+                ].where((t) => t.isNotEmpty).join('\n\n'),
+              ),
         limit: settings.value('chat.send_tokens') as int,
-        context: contextSizeOf(c, says: contextOf?.call(c)),
+        context: context,
         longestReply: longest,
+        tools: boxes.isNotEmpty,
       );
-      if (toSend(change(before)).tooLong) {
+      final first = toSend(change(before));
+      if (first.tooLong) {
         return _refuse(
           id,
           'This is longer than ${c.model} can read at once, so it wasn\'t '
           'sent. Send a shorter part.',
         );
       }
+      final tooPrivate = gateLabels(c, first.messages, first.labels).blocked;
+      if (tooPrivate != null) return _refuse(id, tooPrivate);
       final noMoney = await spend?.refusal(
         c,
-        ChatRequest(
-          messages: toSend(change(before)).messages,
-          maxTokens: longest,
-        ),
+        ChatRequest(messages: first.messages, maxTokens: longest),
       );
       if (noMoney != null) return _refuse(id, noMoney);
       final paid = '$id ${c.id} ${c.baseUrl.trim()}';
@@ -344,10 +473,20 @@ class ChatDesk extends ChangeNotifier {
           settings.value('chat.cost_ask') == 'first_message' &&
           _costYes.contains(paid);
       final asks = [
-        for (final a in approvals.needed([c], limits))
+        for (final a in approvals.needed(
+          [c],
+          limits,
+          servers: [for (final b in boxes) b.server],
+        ))
           if (a.reasons.difference({if (asked) AskReason.costsMoney})
               case final left when left.isNotEmpty)
-            ApprovalAsk(a.who, left),
+            ApprovalAsk(
+              a.who,
+              left,
+              calls: a.connection == null || boxes.isEmpty
+                  ? 1
+                  : ToolLimits.of(settings).rounds,
+            ),
       ];
       if (asks.isNotEmpty) {
         if (!await approve(asks)) {
@@ -365,7 +504,7 @@ class ChatDesk extends ChangeNotifier {
       final out = toSend(next);
       _notices.remove(id);
       sent?.call();
-      final live = _live[id] = LiveReply(out.leftOut);
+      final live = _live[id] = LiveReply(out.leftOut, _changed);
       library.put(next);
       late final Future<void> work;
       work = _reply(
@@ -375,6 +514,8 @@ class ChatDesk extends ChangeNotifier {
         out,
         longest,
         limits,
+        boxes,
+        context,
       ).whenComplete(() => _work.remove(work));
       _work.add(work);
       return true;
@@ -390,26 +531,50 @@ class ChatDesk extends ChangeNotifier {
     ChatToSend out,
     int longest,
     RunLimits limits,
+    List<McpBox> boxes,
+    int? context,
   ) async {
-    SavedMessage reply(ChatResult r) => SavedMessage.reply(
-      withoutKeys(r.content),
-      at: library.clock(),
-      thinking: withoutKeys(r.thinking),
-      connection: withoutKeys(c.name),
-      model: withoutKeys(c.model),
-      finishReason: r.finishReason,
-      counts: r.counts,
-      problemCode: r.code,
-      problem: r.code == null ? null : withoutKeys(r.message ?? ''),
-      leftOut: live.leftOut,
-    );
+    SavedMessage reply(
+      ChatResult r, {
+      DataLabel? label,
+      ReplyCounts earlier = ReplyCounts.none,
+    }) {
+      final steps = [for (final s in live.steps) s.settled()];
+      final keep = settings.value('chat.keep_tool_text') == true;
+      return SavedMessage.reply(
+        withoutKeys(r.content),
+        at: library.clock(),
+        thinking: withoutKeys(r.thinking),
+        connection: withoutKeys(c.name),
+        model: withoutKeys(c.model),
+        finishReason: r.finishReason,
+        counts: r.counts,
+        problemCode: r.code,
+        problem: r.code == null ? null : withoutKeys(r.message ?? ''),
+        leftOut: live.leftOut,
+        steps: keep ? steps : [for (final s in steps) s.withoutContents()],
+        // Without a word on it, it is as private as all that went into it.
+        label:
+            label ??
+            [
+              ...out.labels,
+              for (final s in steps) s.label,
+            ].fold<DataLabel>(DataLabel.public, higherLabel),
+        earlier: earlier,
+      );
+    }
+
     SavedChat with_(SavedChat chat, SavedMessage m) =>
         chat.copyWith(messages: [...chat.messages, m]);
 
-    final keep = Timer.periodic(keepEvery, (_) {
+    /// Writes the reply as it is now, in case the app stops here.
+    Future<void> keepNow() async {
       final chat = library.byId(id);
-      if (chat == null || (live.text.isEmpty && live.thinking.isEmpty)) return;
-      library.keepCopy(
+      if (chat == null ||
+          (live.text.isEmpty && live.thinking.isEmpty && live.steps.isEmpty)) {
+        return;
+      }
+      await library.keepCopy(
         with_(
           chat,
           reply(
@@ -422,19 +587,72 @@ class ChatDesk extends ChangeNotifier {
           ),
         ),
       );
-    });
+    }
+
+    final keep = Timer.periodic(keepEvery, (_) => unawaited(keepNow()));
+    ToolBelt? belt;
+    ToolLoopResult? ran;
     ChatResult r;
     try {
-      r = await chatWithRetries(
-        c,
-        ChatRequest(messages: out.messages, maxTokens: longest),
-        limits,
-        readEnvironment,
-        live.stop,
-        wait,
-        spend?.guard(chat, () => UsagePlace.chat(id)) ?? chat,
-        live._show,
+      final tools = ToolLimits.of(settings);
+      if (boxes.isNotEmpty) {
+        live._show(
+          const NodeRunState(
+            NodeRunStatus.running,
+            message: 'Connecting to its tools…',
+          ),
+        );
+        belt = await ToolBelt.open(
+          servers!,
+          boxes,
+          limits: tools,
+          agent: id,
+          tell: (_, _) {},
+          stop: live.stop,
+          ask: live._question,
+          onStep: (step) {
+            live._used(belt!.steps);
+            // On disk before the tool is used, so a crash can't hide it.
+            return step.status == StepStatus.running ? keepNow() : null;
+          },
+        );
+      }
+      final int? room = context == null
+          ? null
+          : context - math.min<int>(longest, context ~/ 2);
+      ran = await toolLoop(
+        connection: c,
+        messages: out.messages,
+        labels: out.labels,
+        tools: belt?.tools ?? const [],
+        maxRounds: belt == null ? 1 : tools.rounds,
+        carryOut:
+            (
+              call,
+              args, {
+              required round,
+              required cutOff,
+              required known,
+              required note,
+            }) async => await belt?.call(
+              call,
+              args,
+              cutOff: cutOff,
+              known: known,
+              round: round,
+              note: note,
+            ),
+        limits: limits,
+        readEnvironment: readEnvironment,
+        stop: live.stop,
+        wait: wait,
+        chat: spend?.guard(chat, () => UsagePlace.chat(id)) ?? chat,
+        tell: live._show,
+        room: belt == null ? null : room,
       );
+      r = _resultOf(ran, usedTools: belt != null, rounds: tools.rounds);
+    } on ServerProblem catch (e) {
+      r = ChatResult.failed(e.code, e.message);
     } on Object {
       // Never the details: they may hold what was sent.
       r = ChatResult.failed(
@@ -446,14 +664,100 @@ class ChatDesk extends ChangeNotifier {
     } finally {
       keep.cancel();
     }
-    _live.remove(id);
-    _put(
-      id,
-      (chat) => with_(chat, reply(r)).copyWith(updated: library.clock()),
+    final done = reply(
+      r,
+      label: ran?.sent,
+      earlier: ran == null ? ReplyCounts.none : _earlier(ran.counts),
     );
+    _live.remove(id);
+    _put(id, (chat) => with_(chat, done).copyWith(updated: library.clock()));
+    if (ran != null && ran.redacted > 0) {
+      _notices[id] =
+          'Sent with ${ran.redacted} part(s) left out, as ${c.name} only takes '
+          '${c.maxLabel.name} text.';
+    }
     if (!_closed) notifyListeners();
     live.dispose();
+    await belt?.close(NodeRunStatus.done);
   }
+
+  /// How a run of rounds ended, as the one reply that the person sees.
+  static ChatResult _resultOf(
+    ToolLoopResult ran, {
+    required bool usedTools,
+    required int rounds,
+  }) {
+    final last = ran.reply;
+    ChatResult failed(String code, String message) => ChatResult.failed(
+      code,
+      message,
+      thinking: ran.thinking,
+      counts: last?.counts,
+    );
+    switch (ran.outcome) {
+      case ToolLoopOutcome.halted when usedTools:
+      case ToolLoopOutcome.stopped when last == null || last.ok:
+        return failed('stopped', 'Stopped.');
+      case ToolLoopOutcome.roundsUsed when usedTools:
+        return failed(
+          roundsUsed,
+          'It used all $rounds of its rounds and was still using tools. You '
+          'can let it go on, or raise "Rounds" under Tools in Settings.',
+        );
+      case ToolLoopOutcome.failed when last == null || last.ok:
+        return failed('too_private', ran.message);
+      default:
+        if (last!.code != null) {
+          return ran.rounds < 2
+              ? last
+              : ChatResult.failed(
+                  last.code,
+                  last.message,
+                  content: last.content,
+                  thinking: ran.thinking,
+                  counts: last.counts,
+                );
+        }
+        // Without tools a model can still ask for one; its words are the
+        // answer then.
+        return ran.rounds < 2
+            ? last
+            : ChatResult.ok(
+                content: last.content,
+                thinking: ran.thinking,
+                finishReason: last.finishReason,
+                counts: ReplyCounts(
+                  input: last.counts.input,
+                  cached: last.counts.cached,
+                  output: last.counts.output,
+                  thinking: last.counts.thinking,
+                  firstWord: ran.counts.first.firstWord,
+                  took: _sum([
+                    for (final n in ran.counts) n.took,
+                  ], (a, b) => a + b),
+                  speed: last.counts.speed,
+                ),
+              );
+    }
+  }
+
+  /// The tokens of every round but the last. A count that a server left out
+  /// makes its sum unknown.
+  static ReplyCounts _earlier(List<ReplyCounts> all) {
+    if (all.length < 2) return ReplyCounts.none;
+    final before = all.sublist(0, all.length - 1);
+    int? sum(int? Function(ReplyCounts n) of) =>
+        _sum<int>([for (final n in before) of(n)], (a, b) => a + b);
+    return ReplyCounts(
+      input: sum((n) => n.input),
+      cached: sum((n) => n.cached),
+      output: sum((n) => n.output),
+      thinking: sum((n) => n.thinking),
+    );
+  }
+
+  static T? _sum<T extends Object>(List<T?> all, T Function(T a, T b) add) =>
+      all.contains(null) ? null : all.cast<T>().reduce(add);
 
   void stop(String id) => _live[id]?.stop.stop();
 
@@ -475,6 +779,7 @@ class ChatDesk extends ChangeNotifier {
     library.removeListener(_changed);
     connections.removeListener(_changed);
     spend?.removeListener(_changed);
+    servers?.library.removeListener(_changed);
     for (final l in _live.values) {
       l.stop.stop();
     }

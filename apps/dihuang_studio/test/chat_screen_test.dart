@@ -826,4 +826,104 @@ void main() {
     expect(byKey('chat-send').hitTestable(), findsOneWidget);
     expect(find.byType(ChatScreen), findsOneWidget);
   });
+
+  group('tools', () {
+    ToolStep step(
+      int id, {
+      StepStatus status = StepStatus.done,
+      String? code,
+    }) => ToolStep(
+      id: id,
+      round: id,
+      name: 'look',
+      server: 'Store',
+      sent: '{"q":"rows"}',
+      returned: 'three rows',
+      label: DataLabel.private,
+      status: status,
+      code: code,
+      took: const Duration(milliseconds: 20),
+      at: now,
+    );
+    void kept(SavedMessage reply) => disk.chats['a'] = SavedChat(
+      id: 'a',
+      created: now,
+      connection: 'local',
+      messages: [
+        SavedMessage.user('How many?', at: now),
+        reply,
+      ],
+    ).toText();
+
+    testWidgets('a reply shows one line, which opens the transcript in place '
+        'of the right side', (tester) async {
+      kept(SavedMessage.reply('Three.', at: now, steps: [step(1), step(2)]));
+      await studio(tester);
+      expect(find.text('2 tool calls'), findsOneWidget);
+      expect(find.text('This chat'), findsOneWidget);
+      await tapKey(tester, 'chat-activity-1');
+      expect(byKey('chat-transcript'), findsOneWidget);
+      expect(find.text('This chat'), findsNothing);
+      await tapKey(tester, 'activity-open-1');
+      expect(find.text('three rows'), findsOneWidget);
+      await tapKey(tester, 'activity-close');
+      expect(byKey('chat-transcript'), findsNothing);
+      expect(find.text('This chat'), findsOneWidget);
+      expect(byKey('chat-go-on'), findsNothing);
+    });
+
+    testWidgets('one that ran out of rounds can go on', (tester) async {
+      kept(
+        SavedMessage.reply(
+          '',
+          at: now,
+          steps: [step(1)],
+          problemCode: 'rounds_used',
+          problem: 'It used all 8 of its rounds.',
+        ),
+      );
+      await studio(tester);
+      expect(byKey('chat-again'), findsNothing);
+      await tapKey(tester, 'chat-go-on');
+      expect(chat.calls.single.$2.messages.last.content, contains('Go on'));
+      await hear(tester, 'Three.');
+      expect(find.text('Three.'), findsOneWidget);
+    });
+
+    testWidgets('the tools of a server are ticked for this chat only', (
+      tester,
+    ) async {
+      final s = await studio(tester);
+      await tester.ensureVisible(byKey('chat-no-tools'));
+      s.servers.add(
+        ToolServer(
+          id: 'store',
+          name: 'Store',
+          kind: 'other',
+          address: 'http://127.0.0.1:9/mcp',
+          tools: [
+            KnownTool(name: 'look', readOnly: true, digest: 'a' * 64),
+            KnownTool(name: 'save', readOnly: false, digest: 'b' * 64),
+          ],
+        ),
+        localAnyHost: false,
+      );
+      await tester.pumpAndSettle();
+      expect(said(tester, 'chat-server-count-store'), 'none');
+      await tester.ensureVisible(byKey('chat-server-store'));
+      await tapKey(tester, 'chat-server-store');
+      await tester.ensureVisible(byKey('chat-tool-store-save'));
+      // The server is read only, so what may change things can't be ticked.
+      await tapKey(tester, 'chat-tool-store-save');
+      expect(s.desk.current.tools, isEmpty);
+      await tapKey(tester, 'chat-tool-store-look');
+      expect(s.desk.current.tools, {
+        'store': {'look': 'a' * 64},
+      });
+      expect(said(tester, 'chat-server-count-store'), '1 of 2');
+      expect(tester.takeException(), isNull);
+      await tapKey(tester, 'chat-tool-store-look');
+      expect(s.desk.current.tools, isEmpty);
+    });
+  });
 }

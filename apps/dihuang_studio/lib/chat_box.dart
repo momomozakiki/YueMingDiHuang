@@ -14,6 +14,7 @@ class ChatBox extends StatefulWidget {
     required this.chat,
     required this.on,
     required this.live,
+    this.asks = false,
     required this.model,
     required this.when,
     required this.onOpen,
@@ -27,6 +28,9 @@ class ChatBox extends StatefulWidget {
 
   /// Whether it is the open chat, and whether a reply is coming in.
   final bool on, live;
+
+  /// Whether that reply waits for a yes or a no.
+  final bool asks;
 
   /// The connection it uses, and when it was last used.
   final String model, when;
@@ -185,7 +189,11 @@ class ChatBoxState extends State<ChatBox> {
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            widget.live ? 'Answering' : widget.when,
+                            widget.asks
+                                ? 'Waiting for you'
+                                : widget.live
+                                ? 'Answering'
+                                : widget.when,
                             style: widget.live
                                 ? sub.copyWith(
                                     color: scheme.primary,

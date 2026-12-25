@@ -3,15 +3,18 @@ import 'dart:math' as math;
 import 'package:dihuang_core/dihuang_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yueming_dihuang/yueming_dihuang.dart'
+    show ActivityLine, ActivityStyle, ActivityTranscript;
 
 import 'chat_box.dart';
 import 'chat_desk.dart';
 import 'chat_text.dart';
 import 'saving_box.dart';
+import 'tool_ask_dialog.dart' show ToolAskText;
 
 /// The chat screen: the chats on the left, the open one in the middle, and
-/// its model, tokens and settings on the right. The three widths are fixed;
-/// the right side can be folded away.
+/// its model, tools, tokens and settings on the right. The right side can be
+/// folded away, and gives its place to the transcript of a reply's tools.
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
     super.key,
@@ -40,6 +43,13 @@ class ChatScreenState extends State<ChatScreen> {
   final _sayFocus = FocusNode();
   final _boxes = <SavingBoxState>{};
   final _boxKeys = <String, GlobalKey<ChatBoxState>>{};
+
+  /// The reply whose transcript is open: its chat, and its place among the
+  /// messages. A reply that is coming in has the place it will get.
+  (String, int)? _transcript;
+
+  /// The servers whose tools are shown on the right.
+  final _openServers = <String>{};
 
   /// The chat [_say] holds the draft of.
   String? _saying;
@@ -142,33 +152,72 @@ class ChatScreenState extends State<ChatScreen> {
       color: scheme.surface,
       child: CallbackShortcuts(
         bindings: {const SingleActivator(LogicalKeyboardKey.f2): renameOpen},
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(
-              width: 272,
-              child: ColoredBox(
-                color: scheme.surfaceContainerLow,
-                child: _left(chat),
-              ),
-            ),
-            const VerticalDivider(width: 1),
-            Expanded(child: _middle(chat)),
-            if (_side) ...[
-              const VerticalDivider(width: 1),
+        child: LayoutBuilder(
+          builder: (context, box) => Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
               SizedBox(
-                width: 312,
+                width: 272,
                 child: ColoredBox(
                   color: scheme.surfaceContainerLow,
-                  child: _right(chat),
+                  child: _left(chat),
                 ),
               ),
+              const VerticalDivider(width: 1),
+              Expanded(child: _middle(chat)),
+              if (_transcriptOf(chat) case final shown?) ...[
+                const VerticalDivider(width: 1),
+                SizedBox(
+                  key: const ValueKey('chat-transcript'),
+                  // Wider than the side it replaces, as far as there is room.
+                  width: (box.maxWidth * 0.34).clamp(312, 460),
+                  child: ColoredBox(
+                    color: scheme.surfaceContainerLow,
+                    child: shown,
+                  ),
+                ),
+              ] else if (_side) ...[
+                const VerticalDivider(width: 1),
+                SizedBox(
+                  width: 312,
+                  child: ColoredBox(
+                    color: scheme.surfaceContainerLow,
+                    child: _right(chat),
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
   }
+
+  /// The transcript that is open, or null when there is none for this chat.
+  Widget? _transcriptOf(SavedChat chat) {
+    final at = _transcript;
+    if (at == null || at.$1 != chat.id) return null;
+    final live = at.$2 == chat.messages.length ? _desk.liveOf(chat.id) : null;
+    Widget view(List<ToolStep> steps) => ActivityTranscript(
+      key: ValueKey('chat-transcript-${chat.id}-${at.$2}'),
+      steps: steps,
+      live: live != null,
+      style: chatActivityStyle(context),
+      onClose: () => setState(() => _transcript = null),
+    );
+    if (live != null) {
+      return ListenableBuilder(
+        listenable: live,
+        builder: (_, _) => view(live.steps),
+      );
+    }
+    final m = chat.messages.elementAtOrNull(at.$2);
+    return m == null || m.steps.isEmpty ? null : view(m.steps);
+  }
+
+  void _openTranscript(String chat, int at) => setState(
+    () => _transcript = _transcript == (chat, at) ? null : (chat, at),
+  );
 
   // ---- left: the chats ----------------------------------------------------------
 
@@ -262,6 +311,7 @@ class ChatScreenState extends State<ChatScreen> {
       chat: c,
       on: on,
       live: _desk.liveOf(c.id) != null,
+      asks: _desk.liveOf(c.id)?.ask != null,
       model: _desk.connections.byId(c.connection)?.name ?? 'No model picked',
       when: _when(c.updated),
       onOpen: () => _open(c.id),
@@ -379,6 +429,8 @@ class ChatScreenState extends State<ChatScreen> {
                 key: ValueKey('chat-messages-${chat.id}'),
                 chat: chat,
                 desk: _desk,
+                transcript: _transcript?.$1 == chat.id ? _transcript!.$2 : null,
+                onTranscript: (i) => _openTranscript(chat.id, i),
               ),
       ),
       _foot(chat),
@@ -589,72 +641,76 @@ class ChatScreenState extends State<ChatScreen> {
     final found = _desk.connections.byId(chat.connection);
     final c = _desk.connectionOf(chat);
     final p = found == null ? null : widget.profiles[found.engine];
-    return ListView(
+    return SingleChildScrollView(
       key: ValueKey('chat-side-${chat.id}'),
-      children: [
-        _section('This chat', [
-          _model(chat, found, c),
-          if (c != null) ...[
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Icon(
-                  RunApprovals.leavesPc(c) ? Icons.public : Icons.computer,
-                  size: 16,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    RunApprovals.leavesPc(c)
-                        ? 'Data leaves this PC'
-                        : 'Stays on this PC',
-                    key: const ValueKey('chat-where'),
-                    style: _muted,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _section('This chat', [
+            _model(chat, found, c),
+            if (c != null) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Icon(
+                    RunApprovals.leavesPc(c) ? Icons.public : Icons.computer,
+                    size: 16,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
-                ),
-              ],
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      RunApprovals.leavesPc(c)
+                          ? 'Data leaves this PC'
+                          : 'Stays on this PC',
+                      key: const ValueKey('chat-where'),
+                      style: _muted,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                key: const ValueKey('chat-connections'),
+                style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                onPressed: () {
+                  saveBoxes();
+                  widget.onManageConnections();
+                },
+                child: const Text('Manage connections'),
+              ),
             ),
-          ],
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(
-              key: const ValueKey('chat-connections'),
-              style: TextButton.styleFrom(padding: EdgeInsets.zero),
-              onPressed: () {
-                saveBoxes();
-                widget.onManageConnections();
-              },
-              child: const Text('Manage connections'),
+          ]),
+          _section('Tools', _tools(chat)),
+          _section('Tokens', _tokens(chat, c)),
+          _section('Cost', _cost(chat, c, p)),
+          _section('Last reply', _lastReply(chat)),
+          _section('How it answers', [
+            SavingBox(
+              key: ValueKey('chat-instructions-${chat.id}'),
+              boxes: _boxes,
+              name: 'chat-instructions',
+              label: 'Instructions',
+              hint: 'How this chat should answer',
+              lines: true,
+              value: chat.instructions,
+              problem: (t) => holdsKey(t)
+                  ? 'This holds what looks like a key. Keys belong on the '
+                        'Connections page.'
+                  : null,
+              onSave: (t) => _desk.setInstructions(chat.id, t),
             ),
-          ),
-        ]),
-        _section('Tokens', _tokens(chat, c)),
-        _section('Cost', _cost(chat, c, p)),
-        _section('Last reply', _lastReply(chat)),
-        _section('How it answers', [
-          SavingBox(
-            key: ValueKey('chat-instructions-${chat.id}'),
-            boxes: _boxes,
-            name: 'chat-instructions',
-            label: 'Instructions',
-            hint: 'How this chat should answer',
-            lines: true,
-            value: chat.instructions,
-            problem: (t) => holdsKey(t)
-                ? 'This holds what looks like a key. Keys belong on the '
-                      'Connections page.'
-                : null,
-            onSave: (t) => _desk.setInstructions(chat.id, t),
-          ),
-          if (found != null && p != null)
-            for (final id in const [longestReplyId, 'temperature'])
-              if (p.setting(id) case final s?) ...[
-                const SizedBox(height: 16),
-                _setting(chat, found, c!, p, s),
-              ],
-        ]),
-      ],
+            if (found != null && p != null)
+              for (final id in const [longestReplyId, 'temperature'])
+                if (p.setting(id) case final s?) ...[
+                  const SizedBox(height: 16),
+                  _setting(chat, found, c!, p, s),
+                ],
+          ]),
+        ],
+      ),
     );
   }
 
@@ -735,12 +791,145 @@ class ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  /// The tools of each server, to tick for this chat.
+  List<Widget> _tools(SavedChat chat) {
+    final library = _desk.servers?.library;
+    final servers = [
+      for (final s in library?.all ?? const <ToolServer>[])
+        if (s.enabled || chat.tools.containsKey(s.id)) s,
+    ];
+    final gone = [
+      for (final id in chat.tools.keys)
+        if (library?.byId(id) == null) id,
+    ];
+    return [
+      if (servers.isEmpty && gone.isEmpty)
+        Text(
+          'No servers yet. Add one on the Connections page to give this chat '
+          'tools.',
+          key: const ValueKey('chat-no-tools'),
+          style: _muted,
+        ),
+      for (final s in servers) ..._serverTools(chat, s),
+      for (final id in gone)
+        for (final name in chat.tools[id]!.keys.toList())
+          _tick(
+            chat,
+            id,
+            KnownTool(name: name, readOnly: true, digest: ''),
+            on: true,
+            about: 'Its server is gone',
+          ),
+    ];
+  }
+
+  List<Widget> _serverTools(SavedChat chat, ToolServer s) {
+    final picks = chat.tools[s.id] ?? const <String, String>{};
+    final open = _openServers.contains(s.id);
+    final known = {for (final t in s.tools) t.name};
+    return [
+      Semantics(
+        expanded: open,
+        child: InkWell(
+          key: ValueKey('chat-server-${s.id}'),
+          borderRadius: BorderRadius.circular(6),
+          onTap: () => setState(
+            () => open ? _openServers.remove(s.id) : _openServers.add(s.id),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              children: [
+                Icon(
+                  s.hosted ? Icons.public : Icons.computer,
+                  size: 16,
+                  color: _muted.color,
+                ),
+                const SizedBox(width: 6),
+                Expanded(child: Text(s.name, overflow: TextOverflow.ellipsis)),
+                Text(
+                  !s.enabled
+                      ? 'off'
+                      : picks.isEmpty
+                      ? 'none'
+                      : '${picks.length} of ${s.tools.length}',
+                  key: ValueKey('chat-server-count-${s.id}'),
+                  style: _muted,
+                ),
+                Icon(open ? Icons.expand_more : Icons.chevron_right, size: 18),
+              ],
+            ),
+          ),
+        ),
+      ),
+      if (open) ...[
+        if (s.tools.isEmpty)
+          Text(
+            'Test it on the Connections page to see its tools.',
+            style: _muted,
+          ),
+        for (final t in s.tools)
+          _tick(
+            chat,
+            s.id,
+            t,
+            on: picks[t.name] == t.digest,
+            // What isn't allowed now can still be unticked.
+            can: !s.readOnly || t.readOnly || picks.containsKey(t.name),
+            about: picks.containsKey(t.name) && picks[t.name] != t.digest
+                ? 'Changed since you ticked it'
+                : t.readOnly
+                ? 'Reads only'
+                : s.readOnly
+                ? 'The server is set to read only'
+                : 'May change things, asks each time',
+          ),
+        for (final name in picks.keys.toList())
+          if (!known.contains(name))
+            _tick(
+              chat,
+              s.id,
+              KnownTool(name: name, readOnly: true, digest: ''),
+              on: true,
+              about: 'The server no longer has it',
+            ),
+      ],
+    ];
+  }
+
+  /// One tool to tick. The side's colour lies over the Material of the screen,
+  /// so the tile gets one of its own to draw on.
+  Widget _tick(
+    SavedChat chat,
+    String server,
+    KnownTool t, {
+    required bool on,
+    required String about,
+    bool can = true,
+  }) => Material(
+    type: MaterialType.transparency,
+    child: CheckboxListTile(
+      key: ValueKey('chat-tool-$server-${t.name}'),
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      controlAffinity: ListTileControlAffinity.leading,
+      value: on,
+      title: Text(t.name, overflow: TextOverflow.ellipsis),
+      subtitle: Text(about),
+      onChanged: can
+          ? (now) => _desk.setTool(chat.id, server, t, on: now == true)
+          : null,
+    ),
+  );
+
   List<Widget> _tokens(SavedChat chat, Connection? c) {
     final all = [
       for (final m in chat.messages)
         if (m.isReply &&
-            (!m.failed || m.text.isNotEmpty || m.counts.input != null))
+            (!m.failed || m.text.isNotEmpty || m.counts.input != null)) ...[
+          if (m.earlier.input != null || m.earlier.output != null) m.earlier,
           m.counts,
+        ],
     ];
     if (all.isEmpty) return [Text('Nothing sent yet.', style: _muted)];
     return [
@@ -958,10 +1147,36 @@ class ChatScreenState extends State<ChatScreen> {
   static String _plain(Object v) => v is num ? ModelSetting.show(v) : '$v';
 }
 
+/// The colours of the activity line and the transcript in a chat.
+ActivityStyle chatActivityStyle(BuildContext context) {
+  final s = Theme.of(context).colorScheme;
+  return ActivityStyle(
+    background: s.surfaceContainerLow,
+    field: s.surfaceContainerHighest,
+    border: s.outlineVariant,
+    text: s.onSurface,
+    muted: s.onSurfaceVariant,
+    accent: s.primary,
+    working: const Color(0xFF8DBDEB),
+    done: const Color(0xFF7FC48A),
+    problem: s.error,
+  );
+}
+
 /// The messages of one chat. It opens at the newest one and stays there
 /// while a reply comes in, unless the person has scrolled up.
 class _Messages extends StatefulWidget {
-  const _Messages({super.key, required this.chat, required this.desk});
+  const _Messages({
+    super.key,
+    required this.chat,
+    required this.desk,
+    required this.transcript,
+    required this.onTranscript,
+  });
+
+  /// The message whose transcript is open, and how to open or close one.
+  final int? transcript;
+  final void Function(int i) onTranscript;
   final SavedChat chat;
   final ChatDesk desk;
 
@@ -1033,6 +1248,7 @@ class _MessagesState extends State<_Messages> {
     final leftOut =
         live?.leftOut ?? said.where((m) => m.isReply).lastOrNull?.leftOut ?? 0;
     final again = widget.desk.canTryAgain(widget.chat);
+    final more = widget.desk.canGoOn(widget.chat);
     return NotificationListener<ScrollUpdateNotification>(
       onNotification: (n) {
         // Only the outer list counts, not code that scrolls sideways.
@@ -1059,12 +1275,18 @@ class _MessagesState extends State<_Messages> {
                     children: [
                       if (leftOut > 0 && i == leftOut) _cut(context),
                       if (i == said.length)
-                        _LiveBubble(live!)
+                        _LiveBubble(
+                          live!,
+                          open: widget.transcript == i,
+                          onTranscript: () => widget.onTranscript(i),
+                        )
                       else if (said[i].isReply)
                         _reply(
                           context,
                           said[i],
+                          i,
                           again: again && i == said.length - 1,
+                          more: more && i == said.length - 1,
                         )
                       else
                         _mine(
@@ -1151,19 +1373,41 @@ class _MessagesState extends State<_Messages> {
     );
   }
 
-  Widget _reply(BuildContext context, SavedMessage m, {required bool again}) {
+  Widget _reply(
+    BuildContext context,
+    SavedMessage m,
+    int i, {
+    required bool again,
+    required bool more,
+  }) {
     final t = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (m.thinking.trim().isNotEmpty) _Thinking(m.thinking),
+        if (m.steps.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: ActivityLine(
+              key: ValueKey('chat-activity-$i'),
+              steps: m.steps,
+              live: false,
+              stopped: m.problemCode == 'stopped',
+              open: widget.transcript == i,
+              onTap: () => widget.onTranscript(i),
+              style: chatActivityStyle(context),
+            ),
+          ),
         if (m.text.trim().isNotEmpty) ChatText(m.text),
         if (m.failed)
           _problem(
             context,
             m.problem ?? 'This reply didn\'t finish.',
-            bad: m.problemCode != 'stopped',
+            bad:
+                m.problemCode != 'stopped' &&
+                m.problemCode != ChatDesk.roundsUsed,
             again: again,
+            more: more,
           )
         else if (m.finishReason == 'length')
           _problem(
@@ -1204,6 +1448,7 @@ class _MessagesState extends State<_Messages> {
     String text, {
     required bool bad,
     bool again = false,
+    bool more = false,
   }) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
@@ -1232,6 +1477,12 @@ class _MessagesState extends State<_Messages> {
               onPressed: () => widget.desk.tryAgain(widget.chat.id),
               child: const Text('Try again'),
             ),
+          if (more)
+            TextButton(
+              key: const ValueKey('chat-go-on'),
+              onPressed: () => widget.desk.goOn(widget.chat.id),
+              child: const Text('Continue'),
+            ),
         ],
       ),
     );
@@ -1240,8 +1491,14 @@ class _MessagesState extends State<_Messages> {
 
 /// A reply as it comes in.
 class _LiveBubble extends StatelessWidget {
-  const _LiveBubble(this.live);
+  const _LiveBubble(
+    this.live, {
+    required this.open,
+    required this.onTranscript,
+  });
   final LiveReply live;
+  final bool open;
+  final VoidCallback onTranscript;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -1254,7 +1511,21 @@ class _LiveBubble extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (live.thinking.trim().isNotEmpty) _Thinking(live.thinking),
-          if (live.text.trim().isNotEmpty) ChatText(live.text),
+          if (live.steps.isNotEmpty)
+            ActivityLine(
+              key: const ValueKey('chat-activity-live'),
+              steps: live.steps,
+              live: true,
+              open: open,
+              onTap: onTranscript,
+              style: chatActivityStyle(context),
+            ),
+          if (live.ask case final ask?) _ToolQuestion(ask, live.answer),
+          if (live.text.trim().isNotEmpty)
+            Padding(
+              padding: EdgeInsets.only(top: live.steps.isEmpty ? 0 : 10),
+              child: ChatText(live.text),
+            ),
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: Row(
@@ -1266,7 +1537,11 @@ class _LiveBubble extends StatelessWidget {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    thinks ? 'Thinking…' : live.message,
+                    live.ask != null
+                        ? 'Waiting for your answer'
+                        : thinks
+                        ? 'Thinking…'
+                        : live.message,
                     key: const ValueKey('chat-live-status'),
                     style: TextStyle(
                       fontSize: 13,
@@ -1281,6 +1556,62 @@ class _LiveBubble extends StatelessWidget {
       );
     },
   );
+}
+
+/// Asks for one use of a tool, in the chat it belongs to.
+class _ToolQuestion extends StatelessWidget {
+  const _ToolQuestion(this.ask, this.onAnswer);
+  final ToolAsk ask;
+  final void Function(bool yes) onAnswer;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      key: const ValueKey('chat-tool-ask'),
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh,
+        border: Border.all(color: scheme.primary),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Use ${ask.tool.name} on ${ask.server.name}?',
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 6),
+          ToolAskText(ask, who: 'The model'),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton(
+                key: const ValueKey('chat-tool-yes'),
+                onPressed: () => onAnswer(true),
+                child: const Text('Send once'),
+              ),
+              OutlinedButton(
+                key: const ValueKey('chat-tool-no'),
+                onPressed: () => onAnswer(false),
+                child: const Text('No'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Your yes is for this once. After a no, the model goes on without '
+            'the tool.',
+            style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// The model's thinking, folded until it is asked for.

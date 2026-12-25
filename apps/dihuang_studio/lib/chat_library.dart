@@ -153,10 +153,16 @@ class ChatLibrary extends ChangeNotifier {
   }
 
   /// Writes [chat] to its file without showing it: a reply on its way, so
-  /// that it isn't lost if the app stops now.
-  void keepCopy(SavedChat chat) {
-    if (_chats.containsKey(chat.id)) _save(chat);
+  /// that it isn't lost if the app stops now. Done once it is on disk, or
+  /// didn't get there: [saveProblem] says so.
+  Future<void> keepCopy(SavedChat chat) async {
+    if (!_chats.containsKey(chat.id)) return;
+    _save(chat);
+    await _lastSave[chat.id];
   }
+
+  /// The newest save of each chat.
+  final _lastSave = <String, Future<void>>{};
 
   void _save(SavedChat chat) {
     _write(chat);
@@ -168,7 +174,7 @@ class ChatLibrary extends ChangeNotifier {
     _kept.add(id);
     _busy.add(id);
     _unsaved[id] = chat;
-    _track(_storage.writeChat(id, chat.toText()), (saved) {
+    _lastSave[id] = _track(_storage.writeChat(id, chat.toText()), (saved) {
       // A newer save, or deleting the chat, has the say.
       if (!identical(_unsaved[id], chat)) return;
       _busy.remove(id);
@@ -202,7 +208,7 @@ class ChatLibrary extends ChangeNotifier {
   }
 
   /// Waits for [work], then lets [done] note whether it worked.
-  void _track(Future<void> work, void Function(bool worked) done) {
+  Future<void> _track(Future<void> work, void Function(bool worked) done) {
     void after(bool worked) {
       final before = saveProblem;
       done(worked);
@@ -214,6 +220,7 @@ class ChatLibrary extends ChangeNotifier {
         .then<void>((_) => after(true), onError: (Object _) => after(false))
         .whenComplete(() => _saves.remove(all));
     _saves.add(all);
+    return all;
   }
 
   /// Deletes a chat and its file. [undoRemove] brings it back.

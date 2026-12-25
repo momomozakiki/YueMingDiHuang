@@ -209,6 +209,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     keyProblem: _keyProblem,
     contextOf: (c) => reports[c.id]?.models.facts[c.model]?.context,
     spend: spend,
+    servers: serverAccess,
     wait: widget.retryWait,
   );
   final _chatScreen = GlobalKey<ChatScreenState>();
@@ -1208,6 +1209,8 @@ class DihuangStudioState extends State<DihuangStudio> {
                   Text(
                     '• It is a paid service, so this '
                     '${chat ? 'message' : 'run'} may cost money.'
+                    '${a.calls > 1 ? ' With tools it can take up to ${a.calls} '
+                              'calls to the model.' : ''}'
                     '${_countedLine(a.connection!)}',
                   ),
                 if (blocked[a.connection?.id] case final why?)

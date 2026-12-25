@@ -1433,3 +1433,32 @@ Goal: the next message can build on what the tools gave back, and nothing privat
 - [x] `chat.keep_tool_text` off keeps only which tools ran, when and how it went.
 
 Proof: `packages/dihuang_core/test/chat_memory_test.dart`.
+
+### Agent 4: Tools in chats
+
+Goal: a chat uses the tools the owner ticks, under the same rules as an agent on the canvas.
+
+- [x] Right: Tools lists each server with its tools to tick, for this chat only. A new chat starts with
+      none, and no agent can tick one. A tool that changed or is gone stops the message before it is sent.
+- [x] A chat goes through the same `toolLoop` and `ToolBelt` as an agent on the canvas, so the rules,
+      limits and labels are the same.
+- [x] A question shows in the chat it belongs to, and that chat says "Waiting for you" in the list. Two
+      chats can ask at once, and Stop ends the reply of that chat.
+- [x] The question before a paid message says how many calls to the model it can lead to. Each call is
+      still held against the spending limit by itself.
+- [x] The chat's file has each step before its tool is used.
+- [x] When the rounds run out, Continue goes on from there. After a tool that may have changed something,
+      Try again isn't offered, because it could be done twice; Continue is.
+- [x] A message whose chat is too private for the model is refused before it is sent.
+- [x] A server that asks for more input in the middle of a call gets none: the app doesn't offer that, so
+      the step fails and the model goes on (read in `mcp_dart` 2.4.5, not tried).
+
+Left for later: tools that edit files or run commands on this PC. They need a sandbox and an undo first.
+
+Proof: `apps/dihuang_studio/test/chat_tools_test.dart`, and the group "tools" in `chat_screen_test.dart`.
+
+How Agent 1 to 4 were checked: on Linux with Dart 3.14.4, the one in Flutter 3.50.4, but without
+Flutter's engine. The tests of `dihuang_core`, `chat_desk_test.dart`, `chat_library_test.dart` and
+`chat_tools_test.dart` ran. The code and tests of all screens were analyzed against the sources of
+Flutter 3.50.4, but no widget test ran. Not proven: any screen, Windows, a real model, a real MCP server
+and a real bill. Run `bash tool/check.sh` before this goes to main.
