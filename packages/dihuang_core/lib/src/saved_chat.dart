@@ -714,7 +714,10 @@ class ChatToSend {
 ///
 /// With [tools], what earlier replies' tools were sent and gave back goes
 /// along, so a follow-up can build on it. When that is too much, the oldest
-/// replies go without it first. A tool call and its answer always go together.
+/// answers go without it first. In their place, and in that of contents that
+/// weren't kept, stands how each step ended, when the reply isn't finished or
+/// one of its tools may change things: else the model could do it again. A tool
+/// call and its answer always go together.
 ChatToSend chatToSend(
   SavedChat chat, {
   required int limit,
@@ -733,33 +736,36 @@ ChatToSend chatToSend(
       if (!all[i].isReply) i,
   ];
   final instructions = chat.instructions.trim();
-  bool withSteps(SavedMessage m) =>
-      tools && m.steps.isNotEmpty && m.steps.every((s) => s.contentsKept);
-  int size(int from, int to, {required bool whole}) => [
-    for (final m in all.sublist(from, to)) ...[
-      if (m.text.isNotEmpty) guessTokens(m.text) + 4,
-      if (whole && withSteps(m)) ...[
-        guessTokens(m.thinking),
-        for (final s in m.steps)
-          guessTokens('${s.note}${s.name}${s.sent}${s.returned}') + 12,
-      ],
-    ],
-  ].fold(0, (a, b) => a + b);
   var used = instructions.isEmpty ? 0 : guessTokens(instructions) + 4;
   var first = all.length;
-  // From here on the replies go with what their tools gave back.
-  var wholeFrom = all.length;
+  // For the replies whose steps go along, which of these go with contents.
+  final steps = <SavedMessage, List<bool>>{};
+  // True until something had to be left out: all that is older goes without.
+  var fits = true;
   for (final s in starts) {
-    final whole = wholeFrom == first ? size(s, first, whole: true) : null;
-    final n = size(s, first, whole: false);
-    if (whole != null && used + whole <= most) {
-      used += whole;
-      wholeFrom = s;
-    } else if (first == all.length || used + n <= most) {
-      used += n;
-    } else {
-      break;
+    final block = all.sublist(s, first);
+    int size(Map<SavedMessage, List<bool>> steps) =>
+        block.fold(0, (sum, m) => sum + _sizeOf(m, steps[m]));
+    final whole = {
+      for (final m in block)
+        if (tools) m: ?_wholeSteps(m),
+    };
+    final least = {
+      for (final m in block)
+        if (tools && _mustTell(m)) m: List.filled(m.steps.length, false),
+    };
+    var plan = least;
+    if (fits && used + size(whole) <= most) {
+      plan = whole;
+    } else if (fits) {
+      fits = false;
+      for (final m in whole.keys.toList().reversed) {
+        plan = _newestSteps(m, plan, (p) => used + size(p) <= most);
+      }
     }
+    if (first != all.length && used + size(plan) > most) break;
+    used += size(plan);
+    steps.addAll(plan);
     first = s;
   }
   final messages = <ChatMessage>[], labels = <DataLabel>[];
@@ -772,7 +778,7 @@ ChatToSend chatToSend(
     add(ChatMessage('system', instructions), DataLabel.public);
   }
   for (final (i, m) in all.indexed.skip(first)) {
-    if (i >= wholeFrom && withSteps(m)) _addSteps(m, i, add);
+    if (steps[m] case final contents?) _addSteps(m, i, contents, add);
     // A reply that brought no text has nothing to send back.
     if (m.text.trim().isEmpty) continue;
     if (!m.isReply && messages.isNotEmpty && messages.last.role == 'user') {
@@ -801,11 +807,77 @@ ChatToSend chatToSend(
   );
 }
 
+/// About how many tokens [m] is, with its steps as [contents] says.
+int _sizeOf(SavedMessage m, List<bool>? contents) => [
+  if (m.text.isNotEmpty) guessTokens(m.text) + 4,
+  if (contents != null) ...[
+    if (_thinksAlong(contents)) guessTokens(m.thinking),
+    for (final (i, s) in m.steps.indexed)
+      guessTokens(
+            contents[i]
+                ? '${s.note}${s.name}${s.sent}${s.returned}'
+                : '${s.name}${_howItEnded(s)}',
+          ) +
+          12,
+  ],
+].fold(0, (a, b) => a + b);
+
+/// The thinking is about all steps together.
+bool _thinksAlong(List<bool> contents) => contents.every((c) => c);
+
+/// The steps of [m] with all the contents that were kept, or null when it has
+/// nothing to say about them.
+List<bool>? _wholeSteps(SavedMessage m) =>
+    m.steps.any((s) => s.contentsKept) || _mustTell(m)
+    ? [for (final s in m.steps) s.contentsKept]
+    : null;
+
+/// True when a model that isn't told what the tools of [m] did could do it a
+/// second time.
+bool _mustTell(SavedMessage m) =>
+    m.steps.isNotEmpty && (m.failed || m.steps.any((s) => s.changes));
+
+/// [plan] with the contents of as many of the newest steps of [m] as [fits].
+Map<SavedMessage, List<bool>> _newestSteps(
+  SavedMessage m,
+  Map<SavedMessage, List<bool>> plan,
+  bool Function(Map<SavedMessage, List<bool>> plan) fits,
+) {
+  var best = plan;
+  final contents = List.filled(m.steps.length, false);
+  for (var i = m.steps.length - 1; i >= 0; i--) {
+    if (!m.steps[i].contentsKept) continue;
+    contents[i] = true;
+    final more = {...plan, m: List.of(contents)};
+    if (!fits(more)) break;
+    best = more;
+  }
+  return best;
+}
+
+/// What a model is told of [s] in place of its contents: in the app's own
+/// words, so nothing private is in it. Not longer than [answerLeftOut], or a
+/// long run would put that in its place.
+String _howItEnded(ToolStep s) {
+  final why = s.code == null ? '' : ' (${s.code})';
+  return switch (s.status) {
+    StepStatus.done => '[This was done. Its answer is left out.]',
+    StepStatus.failed => '[This failed$why.]',
+    StepStatus.unknown ||
+    StepStatus.running => '[This may or may not have been done$why.]',
+    StepStatus.notRun || StepStatus.asking when s.answer == StepAnswer.no =>
+      '[This wasn\'t run. The owner said no.]',
+    StepStatus.notRun || StepStatus.asking => '[This wasn\'t run$why.]',
+  };
+}
+
 /// The tool calls of reply [m], message number [i], as a model gets them: for
-/// each round what it said with its calls, then each answer.
+/// each round what it said with its calls, then each answer. A step without
+/// its [contents] says how it ended.
 void _addSteps(
   SavedMessage m,
   int i,
+  List<bool> contents,
   void Function(ChatMessage m, DataLabel label) add,
 ) {
   // An id is unique in the whole chat, whatever the server once gave.
@@ -821,26 +893,48 @@ void _addSteps(
     return '{}';
   }
 
+  final whole = {
+    for (final (n, s) in m.steps.indexed)
+      if (contents[n]) s,
+  };
   for (final round in {for (final s in m.steps) s.round}) {
     final steps = m.steps.where((s) => s.round == round).toList();
+    final thinking = round == m.steps.first.round && _thinksAlong(contents)
+        ? m.thinking
+        : '';
     add(
       ChatMessage.assistant(
-        steps.first.note,
-        thinking: round == m.steps.first.round ? m.thinking : '',
+        whole.contains(steps.first) ? steps.first.note : '',
+        thinking: thinking,
         toolCalls: [
           for (final s in steps)
             ChatToolCall(
               id(s),
-              s.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_'),
-              arguments(s),
+              // Without a server the model made the name up, perhaps from what
+              // it had read.
+              whole.contains(s) || s.server.isNotEmpty
+                  ? s.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')
+                  : 'unknown_tool',
+              whole.contains(s) ? arguments(s) : '{}',
             ),
         ],
       ),
-      steps.map((s) => s.label).reduce(higherLabel),
+      [
+        ...steps.map((s) => s.label),
+        // The thinking is that of all rounds.
+        if (thinking.isNotEmpty) m.label,
+      ].reduce(higherLabel),
     );
     for (final s in steps) {
       add(
-        ChatMessage.tool(id(s), s.returned.isEmpty ? 'Nothing.' : s.returned),
+        ChatMessage.tool(
+          id(s),
+          !whole.contains(s)
+              ? _howItEnded(s)
+              : s.returned.isEmpty
+              ? 'Nothing.'
+              : s.returned,
+        ),
         s.label,
       );
     }

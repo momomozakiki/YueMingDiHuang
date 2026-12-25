@@ -7,6 +7,7 @@ import 'connection.dart';
 import 'engine_profile.dart';
 import 'key.dart';
 import 'model_list.dart' show ReadEnvironment, offMessage, keyRefused;
+import 'shallow_json.dart';
 
 String? _platformEnvironment(String name) => Platform.environment[name];
 
@@ -445,7 +446,7 @@ List<Map<String, Object?>> _plainMessages(ChatRequest r) {
   };
   Object arguments(String text) {
     try {
-      final v = jsonDecode(text);
+      final v = decodeShallow(text);
       if (v is Map<String, Object?>) return v;
     } on FormatException {
       // The model wrote something else; the tool's answer says so.
@@ -774,7 +775,14 @@ class _StreamReader {
         call.name.write(_text(f['name']));
         final a = f['arguments'];
         // Some servers send the arguments as an object, not as text.
-        call.args.write(a is Map || a is List ? jsonEncode(a) : _text(a));
+        call.args.write(
+          a is! Map && a is! List
+              ? _text(a)
+              // Not JSON, so it is refused like other arguments that aren't.
+              : isShallow(a)
+              ? jsonEncode(a)
+              : '[nested too deeply',
+        );
       }
       _arrived();
     }

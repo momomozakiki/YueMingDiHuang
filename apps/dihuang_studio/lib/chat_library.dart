@@ -126,7 +126,7 @@ class ChatLibrary extends ChangeNotifier {
 
   /// A chat that holds nothing a person would miss.
   static bool _blank(SavedChat c) =>
-      c.isEmpty && !c.named && c.instructions.isEmpty;
+      c.isEmpty && !c.named && c.instructions.isEmpty && c.tools.isEmpty;
 
   String _freeId(DateTime now) {
     String two(int n) => '$n'.padLeft(2, '0');

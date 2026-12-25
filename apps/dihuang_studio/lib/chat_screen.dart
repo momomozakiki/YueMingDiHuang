@@ -206,14 +206,14 @@ class ChatScreenState extends State<ChatScreen> {
       style: chatActivityStyle(context),
       onClose: () => setState(() => _transcript = null),
     );
-    if (live != null) {
-      return ListenableBuilder(
-        listenable: live,
-        builder: (_, _) => view(live.steps),
-      );
-    }
     final m = chat.messages.elementAtOrNull(at.$2);
-    return m == null || m.steps.isEmpty ? null : view(m.steps);
+    if (live == null && (m == null || m.steps.isEmpty)) return null;
+    // The same widgets for a reply on its way and a finished one, so what is
+    // open in it stays open when the reply ends.
+    return ListenableBuilder(
+      listenable: Listenable.merge([live]),
+      builder: (_, _) => view(live?.steps ?? m!.steps),
+    );
   }
 
   void _openTranscript(String chat, int at) => setState(

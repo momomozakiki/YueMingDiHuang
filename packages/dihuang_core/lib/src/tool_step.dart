@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'connection.dart' show DataLabel;
 import 'key_shape.dart';
+import 'shallow_json.dart';
 import 'unseen.dart';
 
 /// How far one use of a tool got.
@@ -276,8 +277,8 @@ String argumentsText(Object? args) =>
     showUnseen(const JsonEncoder.withIndent('  ').convert(args));
 
 /// Reads what [argumentsText] wrote. Throws a [FormatException] when [text] is
-/// something else, or was cut short.
-Object? readArguments(String text) => jsonDecode(
+/// something else, was cut short or is nested too deeply.
+Object? readArguments(String text) => decodeShallow(
   // JSON has no `\u{e0041}`. A backslash before it is taken along, so that
   // text which only looks like such a code stays text.
   text.replaceAllMapped(_escape, (m) {

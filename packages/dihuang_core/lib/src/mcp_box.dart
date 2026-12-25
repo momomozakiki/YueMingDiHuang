@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' show min;
+import 'dart:math' show max, min;
 
 import 'agent_tools.dart';
 import 'chat.dart';
@@ -11,6 +11,7 @@ import 'node_type.dart';
 import 'run.dart' show NodeRunState, NodeRunStatus;
 import 'run_memory.dart';
 import 'settings.dart';
+import 'shallow_json.dart';
 import 'site.dart';
 import 'site_gate.dart';
 import 'tool_server.dart';
@@ -483,7 +484,7 @@ class ToolBelt {
       if (t == null) {
         throw ServerProblem(
           'tool_gone',
-          '${s.name} no longer has "$name". Untick it on its box.',
+          '${s.name} no longer has "$name". Untick it.',
         );
       }
       // The list the owner saw may be old; what counts is what is there now.
@@ -611,12 +612,17 @@ class ToolBelt {
     id: ++_lastStep,
     round: round,
     // The model writes the name when there is no such tool.
-    name: found == null ? withoutKeys(KnownTool.line(name, 80)) : name,
+    name: found != null
+        ? name
+        : switch (KnownTool.line(withoutKeys(name), 80)) {
+            '' => 'unknown_tool',
+            final said => said,
+          },
     at: _access._clock(),
     server: found?.$1.server.name ?? '',
     tool: found?.$3.known.name ?? '',
     note: note.trim(),
-    sent: cutToSize(sent, _limits.answerKb),
+    sent: keptText(sent, _limits.answerKb),
     label: known,
     status: StepStatus.notRun,
     changes: switch (found) {
@@ -705,10 +711,7 @@ class ToolBelt {
           _stop,
         ),
       );
-      if (yes == null || (_stop?.stopped ?? false)) {
-        await _keptBack(step, 'stopped', 'You stopped it before it was sent.');
-        return null;
-      }
+      if (yes == null || (_stop?.stopped ?? false)) return _stoppedBefore(step);
       if (!yes) {
         _refused.add((s.id, t.name));
         _say(box, '${t.name}: you said no');
@@ -719,10 +722,7 @@ class ToolBelt {
     if (!_access._take(s)) return _tooMany(step, s);
     _say(box, 'Using ${t.name}…');
     step = await _note(step.copyWith(status: StepStatus.running));
-    if (_stop?.stopped ?? false) {
-      await _keptBack(step, 'stopped', 'You stopped it before it was sent.');
-      return null;
-    }
+    if (_stop?.stopped ?? false) return _stoppedBefore(step);
     final watch = Stopwatch()..start();
     // No answer came. A tool that may change things may have done so.
     Future<void> lost(String code, String why) => _note(
@@ -749,7 +749,7 @@ class ToolBelt {
         step.copyWith(
           status: a.failed ? StepStatus.failed : StepStatus.done,
           code: a.failed ? 'tool_failed' : null,
-          returned: text,
+          returned: keptText(a.text, _limits.answerKb),
           label: higherLabel(known, s.label),
           took: took,
         ),
@@ -1003,7 +1003,7 @@ class ToolBelt {
     await _note(
       ended.copyWith(
         code: a.failed ? 'tool_failed' : null,
-        returned: text,
+        returned: keptText(a.text, _limits.answerKb),
         label: higherLabel(step.label, label),
       ),
     );
@@ -1149,7 +1149,7 @@ Map<String, Object?> textArguments(
     case 'array' || 'object':
       Object? json;
       try {
-        json = jsonDecode(text);
+        json = decodeShallow(text);
       } on FormatException {
         json = null;
       }
@@ -1171,7 +1171,7 @@ Map<String, Object?> textArguments(
 Map<String, Object?>? jsonObject(String text) {
   if (text.trim().isEmpty) return const {};
   try {
-    return switch (jsonDecode(text)) {
+    return switch (decodeShallow(text)) {
       final Map<String, Object?> m => m,
       _ => null,
     };
@@ -1188,13 +1188,35 @@ const toolRules =
 
 /// [text] with at most [kb] KB of UTF-8, and a note when some was left out.
 String cutToSize(String text, int kb) {
-  final most = kb * 1024;
+  final kept = _firstBytes(text, kb * 1024);
+  return kept.length == text.length ? text : _withCutNote(kept, text);
+}
+
+/// [text] for the record of a step: without keys, and cut as [cutToSize] does.
+/// Keys go first, as half of one, left by the cut, has no shape to know it by.
+String keptText(String text, int kb) {
+  const more = 16 * 1024, longestKey = 4 * 1024;
+  final most = kb * 1024 + more;
+  if (text.length <= most) return cutToSize(withoutKeys(text), kb);
+  // Looking for keys in megabytes would hold up the window. So only a little
+  // more than is kept is looked at, and its end, where half a key may be, goes.
+  final clean = withoutKeys(text.substring(0, most));
+  final whole = clean.substring(0, max(0, clean.length - longestKey));
+  return _withCutNote(_firstBytes(whole, kb * 1024), text);
+}
+
+/// The start of [text], at most [most] bytes of UTF-8.
+String _firstBytes(String text, int most) {
   final bytes = utf8.encode(text);
   if (bytes.length <= most) return text;
   var end = most;
   while (end > 0 && (bytes[end] & 0xC0) == 0x80) {
     end--;
   }
-  return '${utf8.decode(bytes.sublist(0, end))}\n'
-      '[Cut here: ${bytes.length - end} more bytes were left out.]';
+  return utf8.decode(bytes.sublist(0, end));
+}
+
+String _withCutNote(String kept, String all) {
+  final left = utf8.encode(all).length - utf8.encode(kept).length;
+  return '$kept\n[Cut here: $left more bytes were left out.]';
 }

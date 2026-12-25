@@ -112,6 +112,11 @@ void main() {
     expect(showUnseen('${l.head}${l.text}'), '${l.head}${l.text}');
   });
 
+  test('arguments nested without end are shown as they came', () {
+    final deep = '{"a":${'[' * 5000}${']' * 5000}}';
+    expect(stepBrief(step(1, sent: deep)), startsWith('{"a":[[['));
+  });
+
   test('filters', () {
     final all = [
       step(1),

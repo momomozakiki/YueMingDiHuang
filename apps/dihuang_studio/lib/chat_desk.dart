@@ -135,8 +135,9 @@ class ChatDesk extends ChangeNotifier {
   final _notices = <String, String>{};
 
   /// The chats and services whose cost the owner said yes to, while the app is
-  /// open; for the setting that asks on the first message only.
-  final _costYes = <String>{};
+  /// open, with the most calls a message could take then; for the setting that
+  /// asks on the first message only.
+  final _costYes = <String, int>{};
 
   /// What is typed but not sent yet, by chat.
   final drafts = <String, String>{};
@@ -469,9 +470,11 @@ class ChatDesk extends ChangeNotifier {
       );
       if (noMoney != null) return _refuse(id, noMoney);
       final paid = '$id ${c.id} ${c.baseUrl.trim()}';
+      final calls = boxes.isEmpty ? 1 : ToolLimits.of(settings).rounds;
+      // A yes doesn't cover a message that can take more calls.
       final asked =
           settings.value('chat.cost_ask') == 'first_message' &&
-          _costYes.contains(paid);
+          calls <= (_costYes[paid] ?? 0);
       final asks = [
         for (final a in approvals.needed(
           [c],
@@ -480,13 +483,7 @@ class ChatDesk extends ChangeNotifier {
         ))
           if (a.reasons.difference({if (asked) AskReason.costsMoney})
               case final left when left.isNotEmpty)
-            ApprovalAsk(
-              a.who,
-              left,
-              calls: a.connection == null || boxes.isEmpty
-                  ? 1
-                  : ToolLimits.of(settings).rounds,
-            ),
+            ApprovalAsk(a.who, left, calls: a.connection == null ? 1 : calls),
       ];
       if (asks.isNotEmpty) {
         if (!await approve(asks)) {
@@ -494,7 +491,7 @@ class ChatDesk extends ChangeNotifier {
         }
         approvals.grant(asks);
         if (asks.any((a) => a.reasons.contains(AskReason.costsMoney))) {
-          _costYes.add(paid);
+          _costYes[paid] = math.max(calls, _costYes[paid] ?? 0);
         }
       }
       // The chat as it is now: it may have changed while the owner was asked.
@@ -516,7 +513,7 @@ class ChatDesk extends ChangeNotifier {
         limits,
         boxes,
         context,
-        _memoryOf(next.messages.skip(out.leftOut)),
+        _memoryOf(next.messages),
       ).whenComplete(() => _work.remove(work));
       _work.add(work);
       return true;
@@ -526,8 +523,8 @@ class ChatDesk extends ChangeNotifier {
   }
 
   /// What a reply starts out knowing for the rules on websites: that tools
-  /// gave text to the [messages] it is sent. A reply can carry on what a tool
-  /// said, so it counts also when the steps themselves aren't sent along.
+  /// gave text to the [messages] of its chat. Later messages can carry on what
+  /// a tool said, so it counts also when it isn't sent along any more.
   static RunMemory _memoryOf(Iterable<SavedMessage> messages) {
     final memory = RunMemory();
     for (final m in messages) {
@@ -669,7 +666,16 @@ class ChatDesk extends ChangeNotifier {
         tell: live._show,
         room: belt == null ? null : room,
       );
-      r = _resultOf(ran, usedTools: belt != null, rounds: tools.rounds);
+      final round = ran.rounds;
+      r = _resultOf(
+        ran,
+        usedTools: belt != null,
+        rounds: tools.rounds,
+        // What was said before a tool is on its step, if there is one yet.
+        said: live.steps.any((s) => s.round == round)
+            ? ''
+            : ran.reply?.content ?? '',
+      );
     } on ServerProblem catch (e) {
       r = ChatResult.failed(e.code, e.message);
     } on Object {
@@ -700,16 +706,19 @@ class ChatDesk extends ChangeNotifier {
     await belt?.close(NodeRunStatus.done);
   }
 
-  /// How a run of rounds ended, as the one reply that the person sees.
+  /// How a run of rounds ended, as the one reply that the person sees. [said]
+  /// is what was on show and stands nowhere else, when it ended early.
   static ChatResult _resultOf(
     ToolLoopResult ran, {
     required bool usedTools,
     required int rounds,
+    required String said,
   }) {
     final last = ran.reply;
     ChatResult failed(String code, String message) => ChatResult.failed(
       code,
       message,
+      content: said,
       thinking: ran.thinking,
       counts: last?.counts,
     );

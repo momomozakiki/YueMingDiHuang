@@ -31,11 +31,6 @@ final _plain = RegExp(
   r'^(?:-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)$',
 );
 
-/// A private key with its lines, to its end or that of the text.
-final _privateKey = RegExp(
-  r'-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*-----|$)',
-);
-
 const _mark = '•••';
 
 /// The app's own words in such a field: how a server takes its key, and the
@@ -63,7 +58,7 @@ String fileWithoutKeys(String text) {
   }
 
   String clean(String s) {
-    final out = _shapes(s);
+    final out = withoutKeys(s);
     if (out != s) found = true;
     return valueHoldsKey(out) ? hide() : out;
   }
@@ -94,8 +89,6 @@ String fileWithoutKeys(String text) {
   return found ? const JsonEncoder.withIndent('  ').convert(out) : text;
 }
 
-String _shapes(String text) => withoutKeys(text.replaceAll(_privateKey, _mark));
-
 /// For text that isn't JSON, where nothing says for sure what is a name and
 /// what a value.
 String _loose(String text) {
@@ -122,7 +115,7 @@ String _loose(String text) {
     at = end;
   }
   out.write(plain.substring(at));
-  final clean = _shapes('$out')
+  final clean = withoutKeys('$out')
       .replaceAllMapped(_bearer, (m) => '${m[1]}$_mark');
   return clean == plain ? text : clean;
 }

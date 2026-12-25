@@ -294,6 +294,82 @@ void main() {
     });
   });
 
+  test('a key that the cut goes through isn\'t kept in part', () async {
+    final key = ['ghp', 'a1' * 15].join('_');
+    final begin = ['-----BEGIN RSA PRIVATE', 'KEY-----'].join(' ');
+    // The cut at 1 KB falls in the middle of each.
+    for (final secret in [key, '$begin\nMIIabc']) {
+      final text = '${'x' * 1010} $secret';
+      final (b, _) = await _belt(
+        _Session((_, _) async => ToolAnswer(text)),
+        limits: const ToolLimits(answerKb: 1),
+      );
+      await _call(b, 'look');
+      expect(b.steps.single.returned, isNot(contains(secret.substring(0, 6))));
+      await b.call(
+        ChatToolCall('c', 'look', text),
+        null,
+        cutOff: true,
+        known: DataLabel.public,
+      );
+      expect(b.steps.last.sent, isNot(contains(secret.substring(0, 6))));
+      await _call(b, '${'x' * 70} $secret');
+      expect(b.steps.last.name, isNot(contains(secret.substring(0, 6))));
+    }
+  });
+
+  test('a very long answer is kept quickly, and with no part of a key', () {
+    final key = ['ghp', 'a1' * 15].join('_');
+    // Where only the start is looked at, a key may stand across its end.
+    for (final at in [1000, 17 * 1024 - 10]) {
+      final kept = keptText('${'x ' * (at ~/ 2)}$key ${'y ' * 2000000}', 1);
+      expect(kept, isNot(contains('ghp_')));
+      expect(kept, contains('more bytes were left out'));
+    }
+    // A key that is itself longer than what is looked at.
+    final long = ['sk', '1' * 100000].join('-');
+    expect(keptText(long, 1), isNot(contains('111')));
+    final watch = Stopwatch()..start();
+    keptText('sk-' * 1000000, 32);
+    expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+  });
+
+  test('a tool without a name is still called something', () async {
+    final (b, _) = await _belt(_Session((_, _) async => ToolAnswer('')));
+    await _call(b, '\u200b');
+    expect(b.steps.single.name, 'unknown_tool');
+  });
+
+  test(
+    'a tool that is gone is said in words that fit a chat and a box',
+    () async {
+      final b = _Session((_, _) async => const ToolAnswer(''));
+      b.offered.removeLast();
+      await expectLater(
+        ToolBelt.open(
+          ServerAccess(
+            library: ServerLibrary(),
+            open: (_) async => b,
+            ask: (_, _) async => true,
+            problem: (_) => null,
+          ),
+          [
+            McpBox('n1', _server(), {'save': 'a'.padRight(64, '0')}),
+          ],
+          limits: const ToolLimits(),
+          agent: 'Chat',
+          run: RunMemory(),
+          tell: (_, _) {},
+        ),
+        throwsA(
+          isA<ServerProblem>()
+              .having((e) => e.code, 'code', 'tool_gone')
+              .having((e) => e.message, 'message', isNot(contains('box'))),
+        ),
+      );
+    },
+  );
+
   group('kept as JSON', () {
     ToolStep step({
       StepStatus status = StepStatus.done,

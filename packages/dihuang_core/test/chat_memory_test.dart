@@ -356,4 +356,185 @@ void main() {
       );
     });
   });
+  test('thinking goes along as private as the whole reply', () {
+    final s = chatToSend(
+      _chat([
+        _me('How many?'),
+        SavedMessage.reply(
+          'Three.',
+          at: _at,
+          thinking: 'The diary says three.',
+          steps: [
+            _step(1, label: DataLabel.public),
+            _step(2, round: 2),
+          ],
+          label: DataLabel.private,
+        ),
+        _me('And yesterday?'),
+      ]),
+      limit: 10000,
+      tools: true,
+    );
+    final online = Connection(
+      id: 'o',
+      name: 'Online',
+      engine: 'test',
+      hosted: true,
+      baseUrl: 'https://model.example.com',
+      models: const ModelListSpec(path: '/m', list: 'data', id: 'id'),
+      maxLabel: DataLabel.public,
+      onExceed: OnExceed.redact,
+    );
+    for (final (i, m) in s.messages.indexed) {
+      if (m.thinking.isNotEmpty) expect(s.labels[i], DataLabel.private);
+    }
+    final sent = gateLabels(online, s.messages, s.labels).messages;
+    expect(sent.map((m) => m.thinking).join(), isEmpty);
+  });
+
+  group('steps that don\'t all fit, or weren\'t kept,', () {
+    final big = 'x' * 3000; // About 1,000 tokens.
+    SavedMessage cutOff(List<ToolStep> steps) => SavedMessage.reply(
+      '',
+      at: _at,
+      steps: steps,
+      label: DataLabel.private,
+      problemCode: 'busy',
+      problem: 'Busy.',
+    );
+    ChatToSend send(List<ToolStep> steps, int limit) => chatToSend(
+      _chat([_me('Do it'), cutOff(steps), _me('Go on')]),
+      limit: limit,
+      tools: true,
+    );
+    List<String> answers(ChatToSend s) => [
+      for (final m in s.messages)
+        if (m.role == 'tool') m.content,
+    ];
+
+    test('lose the oldest answers first, and still say what was done', () {
+      final steps = [
+        _step(1, name: 'save', changes: true, returned: big, note: 'Saving.'),
+        _step(2, round: 2, returned: big),
+        _step(3, round: 3, returned: big),
+      ];
+      final s = send(steps, 2500);
+      expect(answers(s), [contains('was done'), big, big]);
+      expect(answers(send(steps, 1500)), [
+        contains('was done'),
+        contains('was done'),
+        big,
+      ]);
+      expect(answers(send(steps, 500)), everyElement(contains('was done')));
+      expect(answers(send(steps, 500)), hasLength(3));
+      final calls = [for (final m in s.messages) ...m.toolCalls];
+      expect(
+        calls.map((c) => c.id),
+        s.messages.map((m) => m.toolCallId).nonNulls,
+      );
+      expect(calls.first.name, 'save');
+      expect(calls.first.arguments, '{}');
+      expect(s.labels, hasLength(s.messages.length));
+    });
+
+    test('say how each ended, and nothing of what was in them', () {
+      final steps = [
+        for (final (i, (status, code, answer)) in [
+          (StepStatus.done, null, StepAnswer.yes),
+          (StepStatus.failed, 'tool_failed', StepAnswer.yes),
+          (StepStatus.unknown, 'timed_out', StepAnswer.yes),
+          (StepStatus.notRun, 'refused', StepAnswer.no),
+          (StepStatus.notRun, 'too_many_calls', StepAnswer.notAsked),
+        ].indexed)
+          ToolStep(
+            id: i + 1,
+            round: 1,
+            name: 'save',
+            server: 'Store',
+            note: 'My diary',
+            sent: '{"text":"My diary"}',
+            returned: 'My diary',
+            label: DataLabel.private,
+            status: status,
+            code: code,
+            answer: answer,
+            changes: true,
+            at: _at,
+          ).withoutContents(),
+      ];
+      final s = send(steps, 10000);
+      expect(answers(s), [
+        contains('was done'),
+        allOf(contains('failed'), contains('tool_failed')),
+        allOf(contains('may or may not'), contains('timed_out')),
+        contains('The owner said no'),
+        allOf(contains('wasn\'t run'), contains('too_many_calls')),
+      ]);
+      for (final (i, m) in s.messages.indexed) {
+        expect(m.content, isNot(contains('diary')));
+        expect(m.toolCalls.map((c) => c.arguments), everyElement('{}'));
+        if (m.role == 'tool' || m.toolCalls.isNotEmpty) {
+          expect(s.labels[i], DataLabel.private, reason: 'as the step was');
+        }
+      }
+      // A run that needs room may not put its own, vaguer words in place.
+      expect(
+        answers(s).map((a) => a.length),
+        everyElement(lessThanOrEqualTo(answerLeftOut.length)),
+      );
+    });
+
+    test(
+      'of a tool that isn\'t there don\'t repeat what the model called it',
+      () {
+        final s = send([
+          ToolStep(
+            id: 1,
+            round: 1,
+            name: 'read my diary',
+            at: _at,
+            label: DataLabel.private,
+            status: StepStatus.notRun,
+            code: 'no_tool',
+          ).withoutContents(),
+        ], 10000);
+        expect(
+          jsonEncode([for (final m in s.messages) m.toJson()]),
+          isNot(contains('diary')),
+        );
+      },
+    );
+
+    test('are told of in a finished reply too when they changed something', () {
+      ChatToSend after({required bool changes}) => chatToSend(
+        _chat([
+          _me('Do it'),
+          _it('Done.', steps: [_step(1, changes: changes).withoutContents()]),
+          _me('And now?'),
+        ]),
+        limit: 10000,
+        tools: true,
+      );
+      expect(answers(after(changes: true)), [contains('was done')]);
+      expect(answers(after(changes: false)), isEmpty);
+    });
+  });
+
+  test('arguments nested without end are no arguments', () async {
+    for (final levels in [5000, 200000]) {
+      final deep = '{"a":${'[' * levels}${']' * levels}}';
+      expect(toolArguments(deep), isNull);
+      final s = chatToSend(
+        _chat([
+          _me('Look'),
+          _it('Yes', steps: [_step(1, sent: deep)]),
+          _me('Again'),
+        ]),
+        limit: 1000000,
+        tools: true,
+      );
+      expect(s.messages[1].toolCalls.single.arguments, '{}');
+    }
+    expect(toolArguments('{"a":{"b":[1,{"c":2}]}}'), isNotNull);
+  });
 }

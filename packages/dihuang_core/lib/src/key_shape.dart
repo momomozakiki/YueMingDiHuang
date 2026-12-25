@@ -8,18 +8,23 @@ const _start =
     r'(?:(?<![A-Za-z0-9])|(?<=%[0-9A-Fa-f]{2})|(?<=\\[nrt])|'
     r'(?<=\\u[0-9A-Fa-f]{4}))';
 
+const _shapes =
+    r'sk-(?=[A-Za-z_-]{0,200}\d)[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|'
+    r'github_pat_[A-Za-z0-9_]{20,}|tvly-[A-Za-z0-9-]{16,}|AKIA[0-9A-Z]{16}|'
+    r'AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{10,}|'
+    r'[Bb]earer\s+(?=[A-Za-z._~+/=-]*\d)[A-Za-z0-9._~+/=-]{20,}';
+const _privateKey = r'-----BEGIN [A-Z ]*PRIVATE KEY-----';
+
 /// Text shaped like a key: the same shapes the repository's secret scan looks
-/// for, and a long word after "Bearer". A `sk-` word needs a digit, so names
-/// such as `sk-chasing-dot-before` aren't taken for one. This is the app's
-/// only list of key shapes, so that no place refuses what another let in.
-final _keyShape = RegExp(
-  '$_start(?:'
-  r'sk-(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|'
-  r'github_pat_[A-Za-z0-9_]{20,}|tvly-[A-Za-z0-9-]{16,}|AKIA[0-9A-Z]{16}|'
-  r'AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{10,}|'
-  r'[Bb]earer\s+(?=[A-Za-z._~+/=-]*\d)[A-Za-z0-9._~+/=-]{20,})|'
-  r'-----BEGIN [A-Z ]*PRIVATE KEY-----',
-);
+/// for, and a long word after "Bearer". A `sk-` word needs a digit near its
+/// start, so names such as `sk-chasing-dot-before` aren't taken for one. This
+/// is the app's only list of key shapes, so that no place refuses what
+/// another let in.
+final _keyShape = RegExp('$_start(?:$_shapes)|$_privateKey');
+
+/// The same right after a key that was taken out, where any place is a start.
+final _nextKey = RegExp('$_shapes|$_privateKey');
+final _privateKeyEnd = RegExp(r'-----END [A-Z ]*-----');
 
 /// A whole value that is an Authorization header, whatever its key is like.
 /// In running text "bearer tokens" are plain words, so [holdsKey] doesn't
@@ -44,5 +49,30 @@ bool jsonHoldsKey(Object? json) => switch (json) {
   _ => false,
 };
 
-/// [text] with everything shaped like a key taken out.
-String withoutKeys(String text) => text.replaceAll(_keyShape, '•••');
+/// [text] with everything shaped like a key taken out, so that [holdsKey] is
+/// never true of what is left. A private key goes with its lines, to its end or
+/// that of the text. Each part of [text] is looked at once, however many keys
+/// there are.
+String withoutKeys(String text) {
+  Match? found = _keyShape.firstMatch(text);
+  if (found == null) return text;
+  final out = StringBuffer();
+  var at = 0;
+  while (found != null) {
+    out
+      ..write(text.substring(at, found.start))
+      ..write('•••');
+    // Keys can follow each other with nothing between them.
+    for (Match? key = found; key != null;) {
+      at = key.end;
+      if (key[0]!.startsWith('-----BEGIN')) {
+        final end = _privateKeyEnd.allMatches(text, at).firstOrNull;
+        at = end?.end ?? text.length;
+      }
+      key = _nextKey.matchAsPrefix(text, at);
+    }
+    found = _keyShape.allMatches(text, at).firstOrNull;
+  }
+  out.write(text.substring(at));
+  return out.toString();
+}

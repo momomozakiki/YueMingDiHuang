@@ -1143,6 +1143,25 @@ void main() {
       await hear(tester, 'Not saved.');
     });
 
+    testWidgets('an open transcript stays as it was when the reply ends', (
+      tester,
+    ) async {
+      await asks(tester, _Saver(), _save, [
+        {'n': 1},
+      ]);
+      await tapKey(tester, 'chat-activity-live');
+      await tapKey(tester, 'activity-filter-changes');
+      await tapKey(tester, 'activity-open-1');
+      expect(find.text('Sent'), findsOneWidget);
+      await tapKey(tester, 'chat-tool-no');
+      await hear(tester, 'Not saved.');
+      expect(byKey('chat-live'), findsNothing);
+      expect(byKey('chat-transcript'), findsOneWidget);
+      expect(find.text('Sent'), findsOneWidget);
+      await tapKey(tester, 'activity-open-1');
+      expect(find.text('Sent'), findsNothing);
+    });
+
     testWidgets('a website is asked about in the chat too', (tester) async {
       final session = _Browser();
       await asks(tester, session, _openPage, [

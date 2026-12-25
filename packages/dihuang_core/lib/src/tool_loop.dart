@@ -7,6 +7,7 @@ import 'model_list.dart' show ReadEnvironment;
 import 'model_setting.dart';
 import 'run.dart';
 import 'saved_chat.dart' show guessTokens;
+import 'shallow_json.dart';
 
 enum ToolLoopOutcome {
   /// The model answered without calling another tool.
@@ -203,11 +204,12 @@ Future<ToolLoopResult> toolLoop({
   }
 }
 
-/// The arguments of a tool call, or null when they are no JSON object.
+/// The arguments of a tool call, or null when they are no JSON object, or one
+/// that is nested too deeply.
 Map<String, Object?>? toolArguments(String text) {
   if (text.trim().isEmpty) return const {};
   try {
-    final v = jsonDecode(text);
+    final v = decodeShallow(text);
     return v is Map ? v.cast<String, Object?>() : null;
   } on FormatException {
     return null;
@@ -216,7 +218,8 @@ Map<String, Object?>? toolArguments(String text) {
 
 /// What stands in for a tool's answer that was left out.
 const answerLeftOut =
-    '[Left out to make room. Use the tool again if you still need this.]';
+    '[Left out to make room. If you still need this, use the tool again, unless '
+    'it changes something.]';
 
 void _makeRoom(List<ChatMessage> talk, List<ChatTool> tools, int room) {
   int size(ChatMessage m) => [

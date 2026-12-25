@@ -513,4 +513,146 @@ void main() {
       {SiteReason.otherText},
     ]);
   });
+  test(
+    'a yes to one call doesn\'t cover a message that can take more',
+    () async {
+      final w = _made(_World(models: [paidService], online: true));
+      w.settings.change('chat.cost_ask', 'first_message', author: Author.owner);
+      Future<int?> asks() async {
+        final before = w.asked.length;
+        await w.desk.send(w.id, 'Hi');
+        await settle();
+        await w.says('Hello');
+        if (w.asked.length == before) return null;
+        return w.asked.last
+            .where((a) => a.reasons.contains(AskReason.costsMoney))
+            .firstOrNull
+            ?.calls;
+      }
+
+      expect(await asks(), 1);
+      expect(await asks(), isNull);
+      w.tick(_look);
+      expect(await asks(), 8);
+      expect(await asks(), isNull);
+      w.settings.change('tools.rounds', 20, author: Author.owner);
+      expect(await asks(), 20);
+      w.settings.change('tools.rounds', 4, author: Author.owner);
+      expect(await asks(), isNull);
+      w.tick(_look, on: false);
+      expect(await asks(), isNull);
+    },
+  );
+
+  test('what a tool said long ago still counts for a website', () async {
+    final w = _made(_World(label: DataLabel.public))..tick(_look);
+    w.settings.change('chat.send_tokens', 500, author: Author.owner);
+    w.servers.add(
+      ToolServer(
+        id: 'browser',
+        name: 'Browser',
+        kind: 'other',
+        address: 'http://127.0.0.1:9/mcp',
+        label: DataLabel.public,
+        tools: [_openPage, _readPage],
+      ),
+      localAnyHost: false,
+    );
+    w.desk.setTool(w.id, 'browser', _openPage, on: true);
+    await w.desk.send(w.id, 'How many?');
+    await settle();
+    await w.uses('look');
+    await w.says('Three.');
+    await w.desk.send(w.id, 'long ' * 500);
+    await settle();
+    await w.says('Yes.');
+    await w.desk.send(w.id, 'Look at my app');
+    await settle();
+    expect(w.live.leftOut, greaterThan(0));
+    await w.uses('open_page', args: '{"address":"http://localhost:3000"}');
+    expect(w.live.ask!.site!.reasons, contains(SiteReason.otherText));
+    w.live.answer(false);
+    await settle();
+    await w.says('No.');
+  });
+
+  group('going on tells the model what was done already', () {
+    /// A change, then a look, then the model's server fails.
+    Future<List<ChatMessage>> goesOn(_World w) async {
+      w
+        ..tick(_save)
+        ..tick(_look)
+        ..answer = (n) async => ToolAnswer((n == 'save' ? 's' : 'k') * 20000);
+      await w.desk.send(w.id, 'Save it');
+      await settle();
+      await w.uses('save');
+      w.live.answer(true);
+      await settle();
+      await w.uses('look');
+      w.chat.finish(const ChatResult.failed('busy', 'Busy.'));
+      await settle();
+      expect(await w.desk.goOn(w.id), isTrue);
+      await settle();
+      final sent = w.chat.calls.last.$2.messages;
+      await w.says('It is saved.');
+      return sent;
+    }
+
+    List<(String, String)> calls(List<ChatMessage> sent) => [
+      for (final m in sent)
+        for (final c in m.toolCalls)
+          (c.name, sent.singleWhere((a) => a.toolCallId == c.id).content),
+    ];
+
+    test('when two long answers don\'t both fit', () async {
+      final sent = await goesOn(_made(_World()));
+      final [save, look] = calls(sent);
+      expect(save.$1, 'save');
+      expect(save.$2, contains('was done'));
+      expect(look, ('look', 'k' * 20000));
+      expect(sent.last.content, contains('Go on'));
+    });
+
+    test('when the text of tools isn\'t kept', () async {
+      final w = _made(_World());
+      w.settings.change('chat.keep_tool_text', false, author: Author.owner);
+      final sent = await goesOn(w);
+      final [save, look] = calls(sent);
+      expect((save.$1, look.$1), ('save', 'look'));
+      expect(save.$2, contains('was done'));
+      expect(look.$2, contains('was done'));
+      final text = jsonEncode([for (final m in sent) m.toJson()]);
+      expect(text, isNot(contains('kkk')));
+      expect(text, isNot(contains('sss')));
+      expect(
+        sent.expand((m) => m.toolCalls).map((c) => c.arguments),
+        everyElement('{}'),
+      );
+    });
+  });
+
+  test('Stop right after the model\'s words keeps them, and once', () async {
+    final w = _made(_World())..tick(_save);
+    ChatResult words() => ChatResult.ok(
+      content: 'I will save it.',
+      toolCalls: const [ChatToolCall('c', 'save', '{}')],
+    );
+    await w.desk.send(w.id, 'Save it');
+    await settle();
+    w.chat.finish(words());
+    w.desk.stop(w.id);
+    await settle();
+    expect(w.last.problemCode, 'stopped');
+    expect(w.last.steps, isEmpty);
+    expect(w.last.text, 'I will save it.');
+    // Once a step has them, they aren't said again.
+    await w.desk.send(w.id, 'Save it');
+    await settle();
+    w.chat.finish(words());
+    await settle();
+    w.desk.stop(w.id);
+    await settle();
+    expect(w.last.steps.single.note, 'I will save it.');
+    expect(w.last.text, isEmpty);
+  });
 }
