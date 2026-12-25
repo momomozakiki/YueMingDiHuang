@@ -1415,8 +1415,22 @@ Proof: in `packages/dihuang_core/test/`, `site_test.dart`, `site_gate_test.dart`
 `site_run_test.dart` (with a pretend browser), `unseen_test.dart`, `ticks_test.dart`,
 `written_by_test.dart`, `subgraph_test.dart` and `builder_test.dart`;
 `packages/yueming_dihuang/test/paste_ticks_test.dart`; in `apps/dihuang_studio/test/`,
-`studio_ticks_test.dart`, `trusted_graphs_test.dart` and `tool_ask_dialog_test.dart`. Not proven: a
-real browser, a real website, and how the new windows look on a real screen.
+`studio_ticks_test.dart`, `trusted_graphs_test.dart` and `tool_ask_dialog_test.dart`.
+
+On a real screen (25 Dec 2026, Windows 11, a release build of `4792f56` with Flutter 3.50.4, a data
+folder of its own, and a pretend model, tool server and paid service), at 1264 x 681 and at the
+smallest window, 960 x 600:
+- A graph file from elsewhere asks before its ticks count, and shows a hidden character as a code. A
+  click on "Keep the ticks" within the first second does nothing. Once kept, the same file doesn't
+  ask again. Enter and Escape leave the tools unticked.
+- A ticked box copied in the studio pastes with its ticks and no question; one from elsewhere asks.
+- The questions before a paid run and before a tool is used turn their yes on after a second. Cancel
+  and No sent nothing. A long text shows its start, its end and its length.
+- An outside agent's run lists the ticked tools and the text the agent wrote; Enter says no.
+
+Not proven: a real browser and a real website. Not seen on a real screen: the question about a
+website, which nothing opens yet, and those about unsaved work brought back and about private text
+for an outside agent.
 
 ### Before later steps
 
