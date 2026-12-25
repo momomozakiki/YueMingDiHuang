@@ -3,6 +3,7 @@
 /// can use it too.
 library;
 
+export 'src/activity.dart';
 export 'src/address.dart';
 export 'src/agent_tools.dart';
 export 'src/author.dart';

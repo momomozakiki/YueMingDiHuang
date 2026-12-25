@@ -1,6 +1,7 @@
 import 'package:dihuang_core/dihuang_core.dart';
 import 'package:flutter/widgets.dart';
 
+import 'activity_view.dart';
 import 'canvas_theme.dart';
 import 'dashboard_panel.dart';
 import 'node_canvas.dart';
@@ -65,6 +66,9 @@ class _DihuangWorkspaceState extends State<DihuangWorkspace> {
   double _from = 0, _now = 0;
 
   final _planScroll = ScrollController();
+
+  /// The agent whose transcript is open.
+  String? _transcript;
 
   @override
   void dispose() {
@@ -132,6 +136,8 @@ class _DihuangWorkspaceState extends State<DihuangWorkspace> {
               if (widget.runButtons) _RunButtons(controller: c, theme: _theme),
               if (c.running || c.lastRun != null)
                 _RunLine(controller: c, theme: _theme),
+              if (c.running || c.lastRun != null)
+                ..._activity(c, box.maxHeight),
               if (c.building != null || c.lastBuild != null)
                 _BuildLine(
                   controller: c,
@@ -151,6 +157,63 @@ class _DihuangWorkspaceState extends State<DihuangWorkspace> {
       ),
     ),
   );
+
+  // ---- what the agents did ----------------------------------------------------
+
+  /// A line for each agent that used tools in this run or the last, and the
+  /// transcript of the one that was clicked.
+  List<Widget> _activity(WorkspaceController c, double height) {
+    final agents = [
+      for (final e in c.allRunStates.entries)
+        if (e.value.steps.isNotEmpty) e,
+    ];
+    if (agents.isEmpty) return const [];
+    final style = ActivityStyle.canvas(_theme);
+    final open = agents.where((e) => e.key == _transcript).firstOrNull;
+    final plan = c.building != null || c.lastBuild != null
+        ? _planHeight(height)
+        : 0.0;
+    final room =
+        height - DihuangWorkspace.canvasMinHeight - _linesHeight - plan;
+    return [
+      ConstrainedBox(
+        // Many agents scroll, so the canvas keeps its room.
+        constraints: const BoxConstraints(maxHeight: 120),
+        child: SingleChildScrollView(
+          child: Column(
+            children: [
+              for (final MapEntry(key: id, value: s) in agents)
+                ActivityLine(
+                  key: ValueKey('dihuang-activity-$id'),
+                  who: agents.length == 1 ? '' : id,
+                  steps: s.steps,
+                  live: s.status == NodeRunStatus.running,
+                  stopped: s.status == NodeRunStatus.stopped,
+                  open: id == open?.key,
+                  onTap: () => setState(
+                    () => _transcript = id == _transcript ? null : id,
+                  ),
+                  style: style,
+                ),
+            ],
+          ),
+        ),
+      ),
+      if (open != null)
+        Container(
+          key: const ValueKey('dihuang-transcript'),
+          height: room.clamp(80, 300),
+          color: style.background,
+          child: ActivityTranscript(
+            key: ValueKey('dihuang-transcript-${open.key}'),
+            steps: open.value.steps,
+            live: open.value.status == NodeRunStatus.running,
+            style: style,
+            onClose: () => setState(() => _transcript = null),
+          ),
+        ),
+    ];
+  }
 
   // ---- the plan's height ----------------------------------------------------
 

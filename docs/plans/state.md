@@ -1398,3 +1398,20 @@ Goal: every use of a tool is on record, whatever way it ends.
       blanks such as U+3164.
 
 Proof: `packages/dihuang_core/test/tool_step_test.dart` and `mcp_box_test.dart`.
+
+### Agent 2: The activity line and the transcript
+
+Goal: one line says what an agent does now, and a click shows all it did.
+
+- [x] While an agent works the line shows its newest step only. Afterwards it says how many tool calls
+      there were, what failed or was kept back, and the time in tools.
+- [x] A question, a change that may have been done, a stop and a last step that failed show on the line
+      itself. A failure that a later step put right is counted, but isn't an alarm.
+- [x] The transcript lists each step with what the model said before it. A step opens to where it went,
+      what was sent and what came back, with Copy. It can show only changes or only problems.
+- [x] What the line says is worked out in the core (`activity.dart`). The widgets are plain Flutter ones
+      (`activity_view.dart`), so the canvas and the chats share them.
+- [x] On the canvas the line stands under the run's own line, one for each agent that used tools.
+
+Proof: `packages/dihuang_core/test/activity_test.dart` and
+`packages/yueming_dihuang/test/activity_view_test.dart`.
