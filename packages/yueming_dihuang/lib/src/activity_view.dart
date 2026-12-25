@@ -128,21 +128,29 @@ class ActivityLine extends StatelessWidget {
                   style: TextStyle(color: color, fontWeight: FontWeight.w700),
                 ),
               ),
-              Flexible(
-                flex: 3,
-                child: Text(
-                  head,
-                  key: const ValueKey('activity-head'),
-                  style: TextStyle(
-                    color: style.text,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
+              // Together they take all the room, so what stands on the right
+              // is at the edge, however short they are.
               Expanded(
-                flex: 2,
-                child: Text(l.text, key: const ValueKey('activity-text')),
+                child: Row(
+                  children: [
+                    Flexible(
+                      flex: 3,
+                      child: Text(
+                        head,
+                        key: const ValueKey('activity-head'),
+                        style: TextStyle(
+                          color: style.text,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      flex: 2,
+                      child: Text(l.text, key: const ValueKey('activity-text')),
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(width: 10),
               Text(l.right, key: const ValueKey('activity-right')),

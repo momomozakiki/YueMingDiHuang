@@ -1596,13 +1596,16 @@ class _ToolQuestion extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // A chat shows its end first. In a small window the start of this can
+          // be out of sight, so what the yes is for stands right above it.
+          ToolAskText(ask, who: 'The model', span: 'reply', reasonsLast: true),
+          const SizedBox(height: 10),
           Text(
             toolAskTitle(ask),
+            key: const ValueKey('chat-tool-title'),
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
-          const SizedBox(height: 6),
-          ToolAskText(ask, who: 'The model', span: 'reply'),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             runSpacing: 8,

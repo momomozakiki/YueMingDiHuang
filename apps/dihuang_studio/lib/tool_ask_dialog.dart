@@ -125,8 +125,12 @@ class ToolAskText extends StatelessWidget {
     super.key,
     required this.who,
     this.span = 'run',
+    this.reasonsLast = false,
   });
   final ToolAsk ask;
+
+  /// Puts why it asks under what would be sent, next to the buttons.
+  final bool reasonsLast;
 
   /// Who wants to send it, for a person to read.
   final String who;
@@ -141,24 +145,28 @@ class ToolAskText extends StatelessWidget {
     if (a.site case final site?) {
       return SiteQuestion(facts: site, who: who, span: span);
     }
+    final reasons = [
+      if (a.reasons.contains(ToolAskReason.changesThings))
+        const Text(
+          '• The server doesn\'t say that it only reads, so it '
+          'may change something.',
+        ),
+      if (a.reasons.contains(ToolAskReason.mayLeakPrivate))
+        Text(
+          '• Some of what was read so far is private, and this '
+          'goes to ${a.server.isBuiltIn ? 'the internet' : shownName(a.server.uri?.host ?? a.server.address, max: 200)}.',
+        ),
+    ];
+    const gap = SizedBox(height: 12);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (a.reasons.contains(ToolAskReason.changesThings))
-          const Text(
-            '• The server doesn\'t say that it only reads, so it '
-            'may change something.',
-          ),
-        if (a.reasons.contains(ToolAskReason.mayLeakPrivate))
-          Text(
-            '• Some of what was read so far is private, and this '
-            'goes to ${a.server.isBuiltIn ? 'the internet' : shownName(a.server.uri?.host ?? a.server.address, max: 200)}.',
-          ),
-        const SizedBox(height: 12),
+        if (!reasonsLast) ...[...reasons, gap],
         Text('$who wants to send this:', style: t.textTheme.bodySmall),
         const SizedBox(height: 4),
         ExactText(a.argsText, name: 'tool-ask-args'),
+        if (reasonsLast) ...[gap, ...reasons],
       ],
     );
   }

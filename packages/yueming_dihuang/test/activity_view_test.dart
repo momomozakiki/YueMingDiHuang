@@ -35,6 +35,24 @@ Future<void> pump(WidgetTester tester, Widget child) => tester.pumpWidget(
 Finder key(String k) => find.byKey(ValueKey(k));
 
 void main() {
+  testWidgets('the time stands at the right edge, also after a short text', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      ActivityLine(
+        steps: [step(1)],
+        live: false,
+        open: false,
+        onTap: () {},
+        style: style,
+      ),
+    );
+    final line = tester.getRect(find.byType(ActivityLine));
+    final time = tester.getRect(key('activity-right'));
+    expect(line.right - time.right, lessThan(50));
+  });
+
   testWidgets('the line shows the newest step, then a summary, and opens', (
     tester,
   ) async {

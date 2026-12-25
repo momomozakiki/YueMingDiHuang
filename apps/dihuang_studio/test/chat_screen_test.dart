@@ -1136,7 +1136,23 @@ void main() {
         startsWith('${argumentsText(args).runes.length} characters in all'),
       );
       expect(tester.takeException(), isNull);
-      // Long as it is, both answers are in view.
+      // Long as it is, both answers are in view, and so is what they are for.
+      final view = tester.getRect(
+        find
+            .ancestor(
+              of: byKey('chat-tool-ask'),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      for (final said in [
+        byKey('chat-tool-title'),
+        find.textContaining('it may change something'),
+      ]) {
+        final at = tester.getRect(said);
+        expect(at.top, greaterThanOrEqualTo(view.top));
+        expect(at.bottom, lessThanOrEqualTo(view.bottom));
+      }
       expect(byKey('chat-tool-no').hitTestable(), findsOneWidget);
       expect(byKey('chat-tool-yes').hitTestable(), findsOneWidget);
       await tapKey(tester, 'chat-tool-no');
