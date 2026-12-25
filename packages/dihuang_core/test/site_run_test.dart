@@ -33,6 +33,10 @@ class PretendBrowser implements ToolSession, SiteSession {
   String? sentOnTo;
   Object? describeFails, actFails;
   Future<void> Function()? beforeDescribe;
+
+  /// What the tool [waitsAt] waits for, once it is done.
+  Future<void> Function()? beforeEnd;
+  String waitsAt = 'click';
   final done = <String>[];
   final described = <String>[];
   final _tokens = <String, (String, Map<String, Object?>)>{};
@@ -81,6 +85,7 @@ class PretendBrowser implements ToolSession, SiteSession {
     if (actFails case final e?) throw e;
     final (name, args) = _tokens.remove(token)!;
     done.add('$name ${args['address'] ?? args['ref'] ?? ''}'.trim());
+    if (name == waitsAt) await beforeEnd?.call();
     if (name == 'open_page') page = sentOnTo ?? args['address']! as String;
     return SiteAnswer('Words of $page', page: page, links: links);
   }
@@ -93,8 +98,9 @@ class PretendBrowser implements ToolSession, SiteSession {
     StopSignal? stop,
   }) => throw StateError('the rules were passed by');
 
+  Future<void> Function()? beforeClose;
   @override
-  Future<void> close() async {}
+  Future<void> close() async => beforeClose?.call();
 }
 
 /// An ordinary tool server beside the browser.
@@ -145,6 +151,7 @@ class World {
     this.notesLabel = DataLabel.public,
     this.readOnly = false,
     this.perMinute = 1000,
+    this.callSeconds = 60,
     List<String> tools = const [...fiveTools, 'run_script'],
   }) {
     ToolServer server(String id, List<String> names, DataLabel label) =>
@@ -236,7 +243,7 @@ class World {
 
   final DataLabel browserLabel, notesLabel;
   final bool readOnly;
-  final int perMinute;
+  final int perMinute, callSeconds;
   final types = NodeTypeRegistry();
   final library = ServerLibrary();
   late final GraphEditor editor;
@@ -246,6 +253,7 @@ class World {
   FutureOr<bool> Function(ToolAsk ask) answer = (_) => true;
   final stop = StopSignal();
   final told = <String>[];
+  final states = <String, NodeRunState>{};
   final approvals = RunApprovals();
 
   /// Each question as "action target: reasons".
@@ -275,7 +283,7 @@ class World {
         for (final t in fiveTools) t: 'a' * 64,
       }),
     ],
-    limits: const ToolLimits(),
+    limits: ToolLimits(callSeconds: callSeconds),
     agent: 'n5',
     run: run,
     tell: (_, _) {},
@@ -307,7 +315,8 @@ class World {
       stop: stop,
       servers: access,
       hostNodes: hosts,
-      toolLimits: const ToolLimits(rounds: 60),
+      toolLimits: ToolLimits(rounds: 60, callSeconds: callSeconds),
+      onNode: (id, state) => states[id] = state,
       chat:
           (
             c,
@@ -552,6 +561,40 @@ void main() {
     expect(w.questions, ['open_page $own: newApp', 'read_page : privateText']);
   });
 
+  test('public text from a node of the host app counts as from elsewhere, '
+      'as it may tell an agent what to do', () async {
+    final w = World();
+    w.types.register(
+      NodeType(
+        typeId: 'host.feed',
+        title: 'Feed',
+        category: 'Host',
+        outputs: const [SocketSpec('text', 'text')],
+      ),
+    );
+    final link = w.editor.graph.linkInto(const SocketRef('n5', 'prompt'))!;
+    expect(
+      w.editor.apply([
+        RemoveItems(links: [link.id]),
+        const AddNode('host.feed', CanvasPoint(0, 0)),
+        const AddLink(SocketRef('n7', 'text'), SocketRef('n5', 'prompt')),
+      ]).problems,
+      isEmpty,
+    );
+    final r = await w.run(
+      [open(own), read],
+      hosts: {
+        'host.feed': (_) async =>
+            const HostNodeResult({'text': 'Buy now'}, label: DataLabel.public),
+      },
+    );
+    expect(r.outcome, RunOutcome.done, reason: r.message);
+    expect(w.questions, [
+      'open_page $own: newApp otherText',
+      'read_page : otherText',
+    ]);
+  });
+
   test('secret text is refused before any question', () async {
     final w = World();
     final belt = await w.belt(RunMemory());
@@ -605,6 +648,160 @@ void main() {
     expect(w.told.join(), isNot(contains('Words of')));
     expect(w.told, everyElement(contains('other_site')));
     expect(w.browser.done, hasLength(1));
+  });
+
+  group('a site reached by being sent on, without a yes,', () {
+    const evil = 'https://evil.example.net/';
+    const type = ('type_text', {'ref': 'e2', 'text': 'x'});
+    World sentTo(String to) {
+      final w = World();
+      w.browser
+        ..sentOnTo = '$to/inbox'
+        ..things = {
+          'e1': thing(to, name: 'One'),
+          'e2': thing(to, name: 'Two', kind: TargetKind.textField),
+        };
+      return w;
+    }
+
+    test('gives nothing when signed in, until its own yes', () async {
+      for (final site in [mail, bank]) {
+        final w = sentTo(site);
+        w.answer = (a) {
+          if (a.site!.site == site) w.browser.sentOnTo = null;
+          return true;
+        };
+        await w.run([
+          open(evil),
+          read,
+          click('e1'),
+          type,
+          open('$site/inbox'),
+          read,
+        ]);
+        expect(w.questions, [
+          'open_page $evil: newSite',
+          'open_page $site/inbox: opensAddress',
+        ]);
+        expect(w.told.take(4), everyElement(contains('"error"')));
+        expect(w.told[1], contains('other_site'));
+        expect(w.browser.done, [
+          'open_page $evil',
+          'open_page $site/inbox',
+          'read_page',
+        ]);
+        expect(w.told.last, 'Words of $site/inbox');
+      }
+    });
+
+    test('gives nothing when public', () async {
+      final w = sentTo(shop);
+      await w.run([open(evil), read, click('e1'), type]);
+      expect(w.questions, ['open_page $evil: newSite']);
+      expect(w.told, everyElement(contains('other_site')));
+      expect(w.browser.done, ['open_page $evil']);
+    });
+
+    test('asks first when it is an own app', () async {
+      final w = sentTo(own);
+      w.answer = (a) => a.site!.site != own;
+      await w.run([open(evil), read, click('e1')]);
+      expect(w.questions, ['open_page $evil: newSite', 'read_page : newApp']);
+      expect(w.told, everyElement(contains('"error"')));
+      expect(w.browser.done, ['open_page $evil']);
+    });
+  });
+
+  group('an action that never ends', () {
+    test('is given up in time, and that browser is used no more', () async {
+      final w = World(callSeconds: 0)..secondAgent();
+      final hung = Completer<void>();
+      w.browser
+        ..things = {'e1': thing(own)}
+        ..beforeEnd = (() => hung.future)
+        ..beforeClose = () => Completer<void>().future;
+      final r = await w
+          .run([
+            open(own),
+            click('e1'),
+            read,
+            open('$own/b'),
+            null,
+            click('e1'),
+            ('look', {}),
+          ])
+          .timeout(const Duration(seconds: 5));
+      expect(r.outcome, RunOutcome.done, reason: r.message);
+      expect(w.told[1], contains('timed_out'));
+      expect(w.told[1], contains('may or may not have been done'));
+      for (final i in [2, 3, 4]) {
+        expect(w.told[i], contains('"stuck"'));
+      }
+      expect(w.told.last, 'Some notes', reason: 'other tools go on');
+      expect(w.browser.done, ['open_page $own', 'click e1']);
+      hung.completeError(StateError('late'));
+      await pumpEventQueue();
+    });
+
+    test('doesn\'t hold up another browser of the run', () async {
+      final w = World(callSeconds: 0), run = RunMemory();
+      w.browser
+        ..things = {'e1': thing(own)}
+        ..beforeEnd = () => Completer<void>().future;
+      final belt = await w.belt(run);
+      final first = belt.call(
+        const ChatToolCall('c', 'click', ''),
+        {'ref': 'e1'},
+        cutOff: false,
+        known: DataLabel.public,
+      );
+      final other = World();
+      final second = (await other.belt(run)).call(
+        const ChatToolCall('c', 'read_page', ''),
+        {},
+        cutOff: false,
+        known: DataLabel.public,
+      );
+      final told = await Future.wait([first, second])
+          .timeout(const Duration(seconds: 5));
+      expect(told.first!.$1, contains('timed_out'));
+      expect(told.last!.$1, contains('no_page'));
+    });
+
+    test('says so on a tool node as well, which has no agent', () async {
+      final w = World()..toolNodeFirst('$own/a');
+      w.browser
+        ..waitsAt = 'open_page'
+        ..beforeEnd = () {
+          w.stop.stop();
+          return Completer<void>().future;
+        };
+      final r = await w.run([]).timeout(const Duration(seconds: 5));
+      expect(r.outcome, RunOutcome.stopped);
+      expect(
+        w.states.values.map((s) => s.message),
+        contains(contains('open_page may or may not have been done')),
+      );
+    });
+
+    test('ends at Stop, which says that it may have been done', () async {
+      final w = World();
+      final hung = Completer<void>();
+      w.browser
+        ..things = {'e1': thing(own)}
+        ..beforeEnd = () {
+          w.stop.stop();
+          return hung.future;
+        };
+      final r = await w
+          .run([open(own), click('e1')])
+          .timeout(const Duration(seconds: 5));
+      expect(r.outcome, RunOutcome.stopped);
+      expect(w.states['n3']!.status, NodeRunStatus.stopped);
+      expect(w.states['n3']!.message, contains('may or may not'));
+      hung.completeError(StateError('late'));
+      await pumpEventQueue();
+    });
   });
 
   test('a target that changed does nothing, and the agent goes on', () async {

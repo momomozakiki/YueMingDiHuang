@@ -4,6 +4,7 @@ import 'author.dart';
 import 'commands.dart';
 import 'graph.dart';
 import 'graph_file.dart';
+import 'node_json.dart';
 import 'node_type.dart';
 import 'problem.dart';
 import 'subgraph.dart';
@@ -51,7 +52,10 @@ class GraphEvent {
   final Author author;
   final String label;
 
-  /// The commands that were applied, in their JSON form.
+  /// The commands that were asked for or, for undo and redo, applied, in their
+  /// JSON form. The marks of who wrote what, which the editor adds to an
+  /// agent's edit, aren't here: applying these for the same [author] makes them
+  /// again.
   final List<Map<String, Object?>> commands;
 
   /// Every node and link id the change touched.
@@ -149,6 +153,14 @@ class GraphEditor {
     String? label,
   }) {
     if (commands.isEmpty) return const EditResult._([], [], null);
+    // `SetSubgraph` checks itself. An undo puts back only what was fine once.
+    if (commands.any((c) => c is RestoreItems && nestsTooDeep(c.argsJson()))) {
+      return const EditResult._(
+        [GraphProblem('bad_subgraph', graphTooDeepText)],
+        [],
+        null,
+      );
+    }
     final ticked = author.isAgent ? countTicks(graph) : null;
     final nodes = author.isAgent ? Map.of(graph.nodes) : null;
     final counters = (
@@ -163,32 +175,32 @@ class GraphEditor {
     // Which tools an agent may use is the owner's to say, so an agent's edit
     // that ticks one is taken back, however it was wrapped. They are counted,
     // as a copy of a ticked box could serve another agent.
-    if (ticked != null && moreTicks(ticked, countTicks(graph))) {
+    EditResult refuse(List<GraphProblem> problems) {
       _takeBack(run.inverse);
       graph.rewindCounters(
         node: counters.$1,
         link: counters.$2,
         group: counters.$3,
       );
-      return const EditResult._(
-        [
-          GraphProblem(
-            'owner_only',
-            'Only the owner can tick the tools of an MCP server, copy a node '
-                'that has ticked tools, or move ticked tools to another '
-                'server. Leave "tools" out and ask the owner to tick them.',
-          ),
-        ],
-        [],
-        null,
-      );
+      return EditResult._(problems, const [], null);
+    }
+
+    if (ticked != null && moreTicks(ticked, countTicks(graph))) {
+      return refuse(const [
+        GraphProblem(
+          'owner_only',
+          'Only the owner can tick the tools of an MCP server, copy a node '
+              'that has ticked tools, or move ticked tools to another '
+              'server. Leave "tools" out and ask the owner to tick them.',
+        ),
+      ]);
     }
     final signed = nodes == null
         ? null
         : _run(signTexts(nodes, graph, types, author));
+    // Only for a graph that the agent put somewhere new and that can't be read.
     if (signed != null && signed.problems.isNotEmpty) {
-      _takeBack(run.inverse);
-      throw StateError('could not mark: ${signed.problems.join('; ')}');
+      return refuse(signed.problems);
     }
     _undo.add(
       _Step(label ?? _labelFor(commands), author, [

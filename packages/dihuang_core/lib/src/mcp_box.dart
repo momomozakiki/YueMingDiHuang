@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show min;
 
 import 'agent_tools.dart';
 import 'chat.dart';
@@ -404,6 +405,9 @@ class ToolBelt {
   final _refused = <(String, String)>{};
   final _used = <String, int>{};
 
+  /// What to say of a box at the end, when an action was cut off by Stop.
+  final _cutOff = <String, String>{};
+
   /// What the model may call.
   List<ChatTool> get tools => [
     for (final MapEntry(:key, :value) in _byName.entries)
@@ -414,6 +418,9 @@ class ToolBelt {
   String get usedText => _used.isEmpty
       ? ''
       : 'Used ${[for (final e in _used.entries) e.value == 1 ? e.key : '${e.key} ${e.value} times'].join(', ')}.';
+
+  /// What to say after a Stop in the middle of an action, or null.
+  String? get cutOffText => _cutOff.values.firstOrNull;
 
   /// Opens the servers of [boxes] for the agent [agent]. All agents of a run
   /// are given the same [run]. Throws a [ServerProblem] when a server can't be
@@ -640,6 +647,13 @@ class ToolBelt {
       if (_run.sitesOff) {
         return ToolUse.no(sitesOffRefusal.code, sitesOffRefusal.message);
       }
+      if (_run.isStuck(browser)) {
+        return const ToolUse.no(
+          'stuck',
+          'An action before this never ended, so the browser isn\'t used any '
+              'more in this run. Go on without it.',
+        );
+      }
       if (!_access._take(s)) return _tooMany(s);
       try {
         return await _siteTurn(box, browser, t, request, args, known);
@@ -697,8 +711,38 @@ class ToolBelt {
     final may = verdict as SiteMay;
     if (may.signedIn) _run.useSignedIn(may.site, browser);
     _say(box, 'Using ${t.name}…');
-    final a = await browser.act(target.token, time: time, stop: _stop);
+    final SiteAnswer? a;
+    try {
+      a = await _orStop(
+        browser.act(target.token, time: time, stop: _stop).timeout(time),
+      );
+    } on Object catch (e) {
+      final code = _codeOf(e);
+      if (code == 'timed_out') _run.giveUp(browser);
+      if (!_notDone.contains(code)) _noteCutOff(box, t, request);
+      rethrow;
+    }
+    if (a == null) {
+      _noteCutOff(box, t, request);
+      return null;
+    }
     return _siteAnswer(box, t, request, may, a);
+  }
+
+  /// The codes that promise that nothing was done.
+  static const _notDone = {'changed', 'gone', 'covered'};
+
+  static String _codeOf(Object e) => switch (e) {
+    ServerProblem(:final code) => code,
+    TimeoutException() => 'timed_out',
+    _ => 'failed',
+  };
+
+  /// After a Stop nobody waits for the action, so nobody knows how it ended.
+  void _noteCutOff(McpBox box, KnownTool t, SiteRequest request) {
+    if (!(_stop?.stopped ?? false)) return;
+    if (request.action == SiteAction.readPage) return;
+    _cutOff[box.nodeId] = 'Stopped. ${t.name} may or may not have been done.';
   }
 
   ToolAsk _siteAsk(
@@ -761,11 +805,7 @@ class ToolBelt {
   /// What went wrong, in our own words: what drives the browser may repeat
   /// what a page says. Null after a stop.
   ToolUse? _siteProblem(McpBox box, KnownTool t, Object e) {
-    final code = e is ServerProblem
-        ? e.code
-        : e is TimeoutException
-        ? 'timed_out'
-        : 'failed';
+    final code = _codeOf(e);
     if (code == 'stopped' || (_stop?.stopped ?? false)) return null;
     final (known, message) = switch (code) {
       'changed' => (
@@ -792,9 +832,14 @@ class ToolBelt {
   /// Closes every line; the boxes show [end].
   Future<void> close(NodeRunStatus end, [String message = '']) async {
     for (final (box, session) in _sessions) {
-      _tell(box.nodeId, NodeRunState(end, message: message));
+      final note = message.isEmpty ? _cutOff[box.nodeId] ?? '' : message;
+      _tell(box.nodeId, NodeRunState(end, message: note));
       try {
-        await session.close();
+        final closing = session.close();
+        // A browser that hangs in an action may hang in this as well.
+        await (session is SiteSession
+            ? closing.timeout(Duration(seconds: min(_limits.callSeconds, 5)))
+            : closing);
       } on Object {
         // It is closed either way.
       }

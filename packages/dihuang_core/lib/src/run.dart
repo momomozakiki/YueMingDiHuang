@@ -525,7 +525,10 @@ Future<RunResult> runGraph({
           stopped = true;
           tell(
             id,
-            const NodeRunState(NodeRunStatus.stopped, message: 'Stopped.'),
+            NodeRunState(
+              NodeRunStatus.stopped,
+              message: belt?.cutOffText ?? 'Stopped.',
+            ),
           );
           continue;
         }
@@ -781,7 +784,10 @@ Future<RunResult> runGraph({
         }
         // Text a tool brings in is at least as private as what went in.
         final label = higherLabel(inLabel, r.label ?? limits.unlabelled);
-        memory.heardPrivate('node $id', label);
+        // Private text asks by itself; the public kind can hold orders too.
+        label == DataLabel.public
+            ? memory.heard('node $id', label)
+            : memory.heardPrivate('node $id', label);
         for (final o in type.outputs) {
           values[SocketRef(id, o.key)] = r.outputs[o.key] ?? '';
           labels[SocketRef(id, o.key)] = label;

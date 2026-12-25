@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dihuang_core/dihuang_core.dart';
+import 'package:dihuang_studio/late_button.dart';
 import 'package:dihuang_studio/main.dart';
 import 'package:dihuang_studio/storage.dart';
 import 'package:flutter/services.dart';
@@ -218,6 +219,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('studio-run')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('approve-dialog')), findsOneWidget);
+    await tester.pump(LateButton.wait);
     await tapKey(tester, 'approve-run');
     expect(chat.calls, hasLength(1));
     chat.answer('Hi!');
@@ -240,6 +242,21 @@ void main() {
     );
     await tapKey(tester, 'approve-cancel');
     expect(chat.calls, hasLength(1));
+  });
+
+  testWidgets('Enter and the second half of a double-click don\'t send a '
+      'run', (tester) async {
+    disk.usageText = paidLimit();
+    await studio(tester, library: [paidService]);
+    await tapKey(tester, 'studio-run');
+    await tapKey(tester, 'approve-run');
+    expect(chat.calls, isEmpty);
+    expect(find.byKey(const ValueKey('approve-dialog')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('approve-dialog')), findsNothing);
+    expect(chat.calls, isEmpty);
+    expect(statusText(tester), 'Not run: you said no, so nothing was sent.');
   });
 
   testWidgets('problems are listed before anything is sent, and point to '

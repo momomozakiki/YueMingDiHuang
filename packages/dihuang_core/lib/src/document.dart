@@ -32,10 +32,12 @@ class GraphDocument {
   /// The text to write to the file.
   String text() => graphToText(editor.graph);
 
-  /// Call after writing [text] to [to]: the document is clean again.
-  void markSaved(String to) {
+  /// Call after writing [text] to [to]: the document is clean again. With the
+  /// editor's [sequence] from when [text] was made, a change made while it was
+  /// written still counts as not saved.
+  void markSaved(String to, {int? sequence}) {
     path = to;
-    _saved = editor.sequence;
+    _saved = sequence ?? editor.sequence;
   }
 }
 

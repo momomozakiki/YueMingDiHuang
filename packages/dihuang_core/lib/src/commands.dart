@@ -762,13 +762,16 @@ class SetSubgraph extends GraphCommand {
       ]);
     }
     final value = this.graph;
-    if (nestsTooDeep(value)) {
+    // With the graph it goes into, or the file wouldn't open again. An editor
+    // of an inner graph sets each level outwards, so the top one is checked.
+    if (value != null &&
+        nestsTooDeep({
+          'nodes': [
+            {'subgraph': value},
+          ],
+        })) {
       return CommandOutcome.refused([
-        GraphProblem(
-          'bad_subgraph',
-          'That graph is more than $graphLevelsMax levels deep.',
-          ids: [node],
-        ),
+        GraphProblem('bad_subgraph', graphTooDeepText, ids: [node]),
       ]);
     }
     if (value != null) {

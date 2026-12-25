@@ -11,12 +11,18 @@ class LateButton extends StatefulWidget {
     required ValueKey<String> key,
     required this.onPressed,
     required this.child,
+    this.plain = false,
   }) : buttonKey = key,
        super(key: null);
 
   final ValueKey<String> buttonKey;
-  final VoidCallback onPressed;
+
+  /// Null keeps it off.
+  final VoidCallback? onPressed;
   final Widget child;
+
+  /// Drawn as a button that isn't the main one, such as one that drops work.
+  final bool plain;
 
   static const wait = Duration(seconds: 1);
 
@@ -51,9 +57,18 @@ class _LateButtonState extends State<LateButton> {
   }
 
   @override
-  Widget build(BuildContext context) => FilledButton(
-    key: widget.buttonKey,
-    onPressed: _ready ? widget.onPressed : null,
-    child: widget.child,
-  );
+  Widget build(BuildContext context) {
+    final onPressed = _ready ? widget.onPressed : null;
+    return widget.plain
+        ? TextButton(
+            key: widget.buttonKey,
+            onPressed: onPressed,
+            child: widget.child,
+          )
+        : FilledButton(
+            key: widget.buttonKey,
+            onPressed: onPressed,
+            child: widget.child,
+          );
+  }
 }

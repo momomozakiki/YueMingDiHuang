@@ -628,18 +628,12 @@ class _BuildLine extends StatelessWidget {
                     shrinkWrap: true,
                     children: [
                       for (final (i, line) in plan.lines.indexed)
-                        Text(
-                          line.startsWith(' ') ? '    ${line.trim()}' : line,
-                          key: ValueKey('dihuang-build-line-$i'),
-                          style: TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 12,
-                            color:
-                                line.startsWith('Remove') ||
-                                    line.startsWith('Unlink')
-                                ? const Color(0xFFE8A0A0)
-                                : null,
-                          ),
+                        _PlanLine(
+                          key: ValueKey((plan, i)),
+                          name: 'dihuang-build-line-$i',
+                          line: line,
+                          whole: plan.wholes[i],
+                          theme: theme,
                         ),
                     ],
                   ),
@@ -648,6 +642,83 @@ class _BuildLine extends StatelessWidget {
               ],
             )
           : null,
+    );
+  }
+}
+
+/// One line of a plan. When it cuts a value short, a click on "Show all" shows
+/// all of it in a box of its own, where no part of it looks like a line.
+class _PlanLine extends StatefulWidget {
+  const _PlanLine({
+    super.key,
+    required this.name,
+    required this.line,
+    required this.whole,
+    required this.theme,
+  });
+
+  /// The key of the line's text.
+  final String name;
+  final String line;
+  final String? whole;
+  final CanvasTheme theme;
+
+  @override
+  State<_PlanLine> createState() => _PlanLineState();
+}
+
+class _PlanLineState extends State<_PlanLine>
+    with AutomaticKeepAliveClientMixin {
+  bool _open = false;
+
+  // An open one stays open when it is scrolled out of view.
+  @override
+  bool get wantKeepAlive => _open;
+
+  void _toggle() {
+    setState(() => _open = !_open);
+    updateKeepAlive();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final line = widget.line, whole = widget.whole;
+    const style = TextStyle(fontFamily: 'monospace', fontSize: 12);
+    final text = Text(
+      line.startsWith(' ') ? '    ${line.trim()}' : line,
+      key: ValueKey(widget.name),
+      style: line.startsWith('Remove') || line.startsWith('Unlink')
+          ? style.copyWith(color: const Color(0xFFE8A0A0))
+          : style,
+    );
+    if (whole == null) return text;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        text,
+        Padding(
+          padding: const EdgeInsets.only(left: 28, top: 2, bottom: 4),
+          child: WorkspaceButton(
+            key: ValueKey('${widget.name}-whole'),
+            label: _open ? 'Show less' : 'Show all of it',
+            onTap: _toggle,
+            theme: widget.theme,
+          ),
+        ),
+        if (_open)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(left: 28, bottom: 6),
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: widget.theme.background,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: widget.theme.nodeBorder),
+            ),
+            child: Text(whole, style: style),
+          ),
+      ],
     );
   }
 }

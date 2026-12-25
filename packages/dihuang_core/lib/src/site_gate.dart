@@ -253,7 +253,10 @@ SiteVerdict judgeSite(
     if (_leavesSite(site, target) case final no?) return no;
   }
   final fresh = level == null && !run.approved(site);
-  if (fresh && !site.isOwnApp && action != SiteAction.openPage) {
+  // A page can send the browser on to any site, a signed-in one too. Only the
+  // owner's yes to opening one there, in this very session, lets it be used.
+  final opened = level == null ? !fresh : run.boundSite(session) == site;
+  if (!opened && !site.isOwnApp && action != SiteAction.openPage) {
     return const SiteRefuse(
       'other_site',
       'The open page is on a site that the owner hasn\'t said yes to. Use '

@@ -567,8 +567,8 @@ class DihuangStudioState extends State<DihuangStudio> {
           if (runs(t.node)) t,
       ];
       final written = [
-        for (final a in agentTexts(graph))
-          if (a.by != null && runs(a.node)) a,
+        for (final t in writtenTexts(graph, types))
+          if (runs(t.node)) t,
       ];
       final yes = await showDialog<bool>(
         context: _dialogs,
@@ -947,6 +947,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     _bringingBack = true;
     try {
       if (!await _keepOrDrop()) return;
+      final fine = _now;
       final graph = r.load.graph;
       final ticks = ticksIn(graph, types);
       final keep =
@@ -956,7 +957,7 @@ class DihuangStudioState extends State<DihuangStudio> {
             'This copy was kept in a file, which other programs can change.',
             ticks,
           );
-      if (!mounted) return;
+      if (!mounted || fine != _now && !await _keepOrDrop(again: true)) return;
       _use(
         GraphDocument.unsaved(
           _editorFor(keep ? graph : withoutTicks(graph)),
@@ -1023,49 +1024,85 @@ class DihuangStudioState extends State<DihuangStudio> {
     return keep ?? false;
   }
 
-  /// With unsaved changes, asks whether to save them first. False means
-  /// stop (the user cancelled, or the save did not happen).
-  Future<bool> _keepOrDrop() async {
-    if (!doc.dirty) return true;
-    final answer = await showDialog<String>(
-      context: _dialogs,
-      builder: (context) => AlertDialog(
+  /// The open graph as it is now. An agent can go on editing it while a
+  /// question is up, so an answer is only for the state that it was asked of.
+  (GraphDocument, int) get _now => (doc, doc.editor.sequence);
+
+  /// With unsaved changes, asks whether to save them first, again when more
+  /// were made meanwhile. False means stop (the user cancelled, or the save
+  /// did not happen). [again] says that an earlier question came before.
+  Future<bool> _keepOrDrop({bool again = false}) async {
+    for (; mounted && doc.dirty; again = true) {
+      final asked = _now;
+      final answer = await _askToSave(again: again);
+      if (answer == 'drop' && asked == _now) return true;
+      if (answer == 'save' && !await save()) return false;
+      if (answer != 'save' && answer != 'drop') return false;
+    }
+    return mounted;
+  }
+
+  Future<String?> _askToSave({required bool again}) => showDialog<String>(
+    context: _dialogs,
+    builder: (context) {
+      void Function() say(String answer) =>
+          () => Navigator.pop(context, answer);
+      const drop = Text('Don\'t save'), keep = Text('Save');
+      return AlertDialog(
         title: Text('Save changes to ${doc.name}?'),
-        content: const Text('Your changes are lost if you don\'t save them.'),
+        content: Text(
+          '${again ? 'The graph changed while you were asked. ' : ''}'
+          'Your changes are lost if you don\'t save them.',
+        ),
         actions: [
           TextButton(
             key: const ValueKey('ask-cancel'),
-            onPressed: () => Navigator.pop(context, 'cancel'),
+            autofocus: again,
+            onPressed: say('cancel'),
             child: const Text('Cancel'),
           ),
-          TextButton(
-            key: const ValueKey('ask-drop'),
-            onPressed: () => Navigator.pop(context, 'drop'),
-            child: const Text('Don\'t save'),
-          ),
-          FilledButton(
-            key: const ValueKey('ask-save'),
-            onPressed: () => Navigator.pop(context, 'save'),
-            child: const Text('Save'),
-          ),
+          // Right after another question, a double-click on that one must not
+          // answer this one.
+          if (again) ...[
+            LateButton(
+              key: const ValueKey('ask-drop'),
+              plain: true,
+              onPressed: say('drop'),
+              child: drop,
+            ),
+            LateButton(
+              key: const ValueKey('ask-save'),
+              onPressed: say('save'),
+              child: keep,
+            ),
+          ] else ...[
+            TextButton(
+              key: const ValueKey('ask-drop'),
+              onPressed: say('drop'),
+              child: drop,
+            ),
+            FilledButton(
+              key: const ValueKey('ask-save'),
+              onPressed: say('save'),
+              child: keep,
+            ),
+          ],
         ],
-      ),
-    );
-    if (answer == 'drop') return true;
-    if (answer == 'save') return save();
-    return false;
-  }
+      );
+    },
+  );
 
   Future<void> newGraph() async {
     showCanvas();
     if (!await _keepOrDrop()) return;
-    await _clearRecovery();
     _use(GraphDocument(_starter(connections.all.firstOrNull?.id ?? '')));
+    await _clearRecovery();
   }
 
   Future<void> open() async {
     showCanvas();
     if (!await _keepOrDrop()) return;
+    final fine = _now;
     final path = await widget.picker.pickOpen();
     if (path == null) return;
     final name = path.split(RegExp(r'[\\/]')).last;
@@ -1082,17 +1119,17 @@ class DihuangStudioState extends State<DihuangStudio> {
       ]);
       return;
     }
-    var keep = ticks.isEmpty || trusted.knows(text);
-    if (!keep) {
-      keep = await _keepTicks(
-        shownName(name),
-        'This file wasn\'t saved by this studio as it is now.',
-        ticks,
-      );
-      if (!mounted) return;
-      if (keep) _trust(text);
-    }
-    await _clearRecovery();
+    final known = ticks.isEmpty || trusted.knows(text);
+    final keep =
+        known ||
+        await _keepTicks(
+          shownName(name),
+          'This file wasn\'t saved by this studio as it is now.',
+          ticks,
+        );
+    if (!mounted || fine != _now && !await _keepOrDrop(again: true)) return;
+    // From here to `_use` nothing may wait, or an edit could be lost.
+    if (keep && !known) _trust(text);
     _use(
       keep
           ? GraphDocument(_editorFor(load.graph), path: path)
@@ -1102,6 +1139,9 @@ class DihuangStudioState extends State<DihuangStudio> {
             ),
     );
     canvas.fit();
+    await _clearRecovery();
+    if (!mounted) return;
+    _scheduleAutosave();
     _problems([...load.problems, ..._missing(load.graph)]);
   }
 
@@ -1114,7 +1154,7 @@ class DihuangStudioState extends State<DihuangStudio> {
       path = await widget.picker.pickSave(name);
       if (path == null) return false;
     }
-    final text = doc.text();
+    final saving = doc, sequence = doc.editor.sequence, text = doc.text();
     try {
       await storage.writeFile(path, text);
     } on Object catch (e) {
@@ -1122,8 +1162,10 @@ class DihuangStudioState extends State<DihuangStudio> {
       return false;
     }
     _trust(text);
-    setState(() => doc.markSaved(path!));
+    setState(() => saving.markSaved(path!, sequence: sequence));
     await _clearRecovery();
+    // An agent may have gone on while the file was written.
+    if (mounted) _scheduleAutosave();
     return true;
   }
 
@@ -1197,8 +1239,10 @@ class DihuangStudioState extends State<DihuangStudio> {
               onPressed: () => Navigator.pop(context, 'stay'),
               child: const Text('Cancel'),
             ),
-            TextButton(
+            // It can follow "Don't save", which is in the same place.
+            LateButton(
               key: const ValueKey('chats-drop'),
+              plain: true,
               onPressed: () => Navigator.pop(context, 'drop'),
               child: const Text('Close anyway'),
             ),
@@ -1362,12 +1406,14 @@ class DihuangStudioState extends State<DihuangStudio> {
           ),
         ),
         actions: [
+          // Enter must not send by itself, so Cancel has the focus.
           TextButton(
             key: const ValueKey('approve-cancel'),
+            autofocus: true,
             onPressed: () => Navigator.pop(context, false),
             child: const Text('Cancel'),
           ),
-          FilledButton(
+          LateButton(
             key: const ValueKey('approve-run'),
             onPressed: blocked.isEmpty
                 ? () => Navigator.pop(context, true)

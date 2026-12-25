@@ -1,4 +1,5 @@
 // Ticked tools in a graph from elsewhere: the owner is asked before they count.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dihuang_core/dihuang_core.dart';
@@ -79,12 +80,33 @@ int ticks(DihuangStudioState s) => [
 
 bool asking() => byKey('ticks-dialog').evaluate().isNotEmpty;
 
-String asked(WidgetTester tester) => [
+String asked(WidgetTester tester, [String dialog = 'ticks-dialog']) => [
   for (final t in tester.widgetList<Text>(
-    find.descendant(of: byKey('ticks-dialog'), matching: find.byType(Text)),
+    find.descendant(of: byKey(dialog), matching: find.byType(Text)),
   ))
     t.data ?? t.textSpan!.toPlainText(),
 ].join('\n');
+
+/// A picker that is open for as long as [until] takes.
+class SlowPicker extends FakeFilePicker {
+  Future<void>? until;
+  @override
+  Future<String?> pickOpen() async {
+    await until;
+    return open;
+  }
+}
+
+/// An agent's edit, as over MCP while a question is up.
+void agentAdds(DihuangStudioState s) => expect(
+  s.doc.editor
+      .applyOne(
+        const AddNode(outputNodeTypeId, CanvasPoint(0, 0)),
+        author: const Author.mcp('claude'),
+      )
+      .problems,
+  isEmpty,
+);
 
 void main() {
   setUp(() {
@@ -117,6 +139,100 @@ void main() {
         expect(ticks(s), 0, reason: 'no undo brings them back');
         s.doc.markSaved('/g/from.json');
       }
+    });
+
+    testWidgets('asks about work that an agent did meanwhile, and Cancel '
+        'leaves all as it was', (tester) async {
+      for (final answer in ['ticks-clear', 'ticks-keep']) {
+        final s = await studio(tester);
+        final mine = s.doc, trusted = disk.trusted;
+        await ctrl(tester, LogicalKeyboardKey.keyO);
+        agentAdds(s);
+        disk.recovery = 'the copy';
+        await tester.pump(LateButton.wait);
+        await tapKey(tester, answer);
+        expect(find.textContaining('Save changes to'), findsOneWidget);
+        expect(find.textContaining('changed while'), findsOneWidget);
+        await tapKey(tester, 'ask-cancel');
+        expect(s.doc, same(mine));
+        expect(s.doc.editor.graph.nodes, hasLength(5));
+        expect(s.doc.dirty, isTrue);
+        expect(disk.recovery, 'the copy');
+        expect(disk.trusted, trusted);
+        disk.recovery = null;
+      }
+    });
+
+    testWidgets('asks again for as long as the graph goes on changing', (
+      tester,
+    ) async {
+      final s = await studio(tester);
+      final mine = s.doc;
+      await ctrl(tester, LogicalKeyboardKey.keyO);
+      agentAdds(s);
+      await tapKey(tester, 'ticks-clear');
+      expect(
+        tester.widget<TextButton>(byKey('ask-drop')).onPressed,
+        isNull,
+        reason: 'a double-click on the question before can\'t answer it',
+      );
+      await tester.pump(LateButton.wait);
+      agentAdds(s);
+      await tapKey(tester, 'ask-drop');
+      expect(s.doc, same(mine));
+      expect(find.textContaining('Save changes to'), findsOneWidget);
+      await tester.pump(LateButton.wait);
+      await tapKey(tester, 'ask-drop');
+      expect(title(tester), 'from.json • not saved');
+    });
+
+    testWidgets('asks about work done while the file was picked, and Save '
+        'keeps it', (tester) async {
+      final picked = Completer<void>();
+      picker = SlowPicker()
+        ..until = picked.future
+        ..open = '/g/plain.json'
+        ..save = '/g/mine.json';
+      disk.files['/g/plain.json'] = graphToText(withoutTicks(ticked().graph));
+      final s = await studio(tester);
+      await ctrl(tester, LogicalKeyboardKey.keyO);
+      agentAdds(s);
+      picked.complete();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Save changes to'), findsOneWidget);
+      await tester.pump(LateButton.wait);
+      await tapKey(tester, 'ask-save');
+      expect(
+        graphFromText(disk.files['/g/mine.json']!, s.types).graph.nodes,
+        hasLength(5),
+      );
+      expect(title(tester), 'plain.json');
+    });
+
+    testWidgets('says of a tool with no agent that it runs by itself, and '
+        'with what', (tester) async {
+      final e = GraphEditor(Graph(), DihuangStudioState().types)
+        ..applyOne(
+          AddNode(
+            mcpToolNodeTypeId,
+            const CanvasPoint(0, 0),
+            settings: {
+              'server': 'docs',
+              'tools': {'wipe': 'a' * 64},
+              'field': 'path\u200b',
+              'more': '{"all": true,\n"to": "x\u202e"}',
+            },
+          ),
+        );
+      disk.files['/g/from.json'] = graphToText(e.graph);
+      await studio(tester);
+      await ctrl(tester, LogicalKeyboardKey.keyO);
+      final said = asked(tester);
+      expect(said, contains('Node n1 runs by itself'));
+      expect(said, contains(r'path\u200b'));
+      expect(said, contains('{"all": true,\n"to": "x\\u202e"}'));
+      expect(said, isNot(contains('No agent is linked')));
+      await tapKey(tester, 'ticks-clear');
     });
 
     testWidgets('Keep the ticks keeps them, and is remembered', (tester) async {
@@ -204,6 +320,22 @@ void main() {
       expect(byKey('studio-recovery'), findsNothing);
     });
 
+    testWidgets('asks about work that an agent did meanwhile; Cancel keeps '
+        'it and the copy', (tester) async {
+      final copy = disk.recovery;
+      final s = await studio(tester);
+      final mine = s.doc;
+      await tapKey(tester, 'recovery-bring-back');
+      agentAdds(s);
+      await tapKey(tester, 'ticks-clear');
+      expect(find.textContaining('Save changes to'), findsOneWidget);
+      await tapKey(tester, 'ask-cancel');
+      expect(s.doc, same(mine));
+      expect(s.doc.editor.graph.nodes, hasLength(5));
+      expect(disk.recovery, copy);
+      expect(byKey('studio-recovery'), findsOneWidget);
+    });
+
     testWidgets('Keep brings the ticks along', (tester) async {
       final s = await studio(tester);
       await tapKey(tester, 'recovery-bring-back');
@@ -257,6 +389,63 @@ void main() {
       await asks;
       expect(s.doc.editor.graph.nodes, isEmpty);
     });
+  });
+
+  testWidgets('a run an agent asks for lists only the ticked tools and the '
+      'agents\' texts that it reaches', (tester) async {
+    final s = await studio(tester);
+    s.connections.add(
+      Connection(
+        id: 'm',
+        name: 'Model',
+        engine: 'test',
+        hosted: false,
+        baseUrl: 'http://127.0.0.1:1',
+        models: const ModelListSpec(path: '/m', list: 'data', id: 'id'),
+        model: 'm1',
+      ),
+      localAnyHost: false,
+    );
+    KnownTool tool(String name) =>
+        KnownTool(name: name, readOnly: true, digest: 'a' * 64);
+    s.servers.add(
+      docs.copyWith(tools: [tool('linked-tool'), tool('loose-tool')]),
+      localAnyHost: false,
+    );
+    AddNode box(String tool) => AddNode(
+      mcpBoxNodeTypeId,
+      const CanvasPoint(0, 0),
+      settings: {
+        'server': 'docs',
+        'tools': {tool: 'a' * 64},
+      },
+    );
+    const agent = Author.mcp('claude');
+    s.doc.editor
+      ..apply([
+        const SetSetting('n2', 'connection', 'm'),
+        box('linked-tool'),
+        box('loose-tool'),
+        const AddLink(SocketRef('n5', 'tools'), SocketRef('n3', 'tools')),
+      ])
+      ..apply([
+        const SetSetting('n1', 'text', 'Do as I say.'),
+        const AddNode(
+          promptNodeTypeId,
+          CanvasPoint(0, 0),
+          settings: {'text': 'Not used.'},
+        ),
+      ], author: agent);
+    final asks = s.workspace.host.askAgentRun!(agent);
+    await tester.pumpAndSettle();
+    final said = asked(tester, 'mcp-run-dialog');
+    expect(said, contains('linked-tool'));
+    expect(said, isNot(contains('loose-tool')));
+    expect(said, contains('Prompt n1'));
+    expect(said, contains('written by claude'));
+    expect(said, isNot(contains('n7')));
+    await tapKey(tester, 'mcp-run-no');
+    expect(await asks, isFalse);
   });
 
   testWidgets('a run an agent asks for says what it can use and whose words '

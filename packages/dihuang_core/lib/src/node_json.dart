@@ -16,6 +16,11 @@ typedef PlacedNode = ({String place, NodeJson node});
 /// could break every check that looks inside.
 const graphLevelsMax = 100;
 
+/// Why an edit is refused that would put more levels than that in a file.
+const graphTooDeepText =
+    'That would put graphs more than $graphLevelsMax levels inside each other, '
+    'and such a file can\'t be opened again.';
+
 /// Every node of [nodes], a list of nodes as a graph file has it.
 List<PlacedNode> placedNodes(Object? nodes, [String prefix = '']) => [
   if (nodes is List)
@@ -66,13 +71,20 @@ NodeJson _changeNode(
         };
 }
 
-/// The nodes of [graph] that [change] changes, themselves or inside them.
+/// The nodes of [graph] that [change] changes, themselves or inside them. For
+/// a node that [sameInside] says yes to, it isn't given what is inside.
 Map<String, Node> changedNodes(
   Graph graph,
-  NodeJson Function(String place, NodeJson node) change,
-) {
+  NodeJson Function(String place, NodeJson node) change, {
+  bool Function(Node node)? sameInside,
+}) {
   final before = _json(graph);
-  final after = changeNodes(before, change);
+  final after = [
+    for (final (i, n) in graph.nodes.values.indexed)
+      sameInside?.call(n) ?? false
+          ? change(n.id, before[i])
+          : changeNodes([before[i]], change).single,
+  ];
   return {
     for (final (i, n) in before.indexed)
       if (!_same(n, after[i]))

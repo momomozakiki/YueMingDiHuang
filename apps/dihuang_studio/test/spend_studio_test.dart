@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dihuang_core/dihuang_core.dart';
+import 'package:dihuang_studio/late_button.dart';
 import 'package:dihuang_studio/main.dart';
 import 'package:dihuang_studio/storage.dart';
 import 'package:flutter/services.dart';
@@ -77,6 +78,7 @@ Future<bool> say(WidgetTester tester, String text) async {
   await wait();
   final asked = byKey('approve-run').evaluate().isNotEmpty;
   if (asked) {
+    await tester.pump(LateButton.wait);
     await tester.tap(byKey('approve-run'));
     await wait();
   }
@@ -301,6 +303,7 @@ void main() {
     await tapKey(tester, 'approve-cancel');
     expect(await s.spend.setLimit(paidService, null, nanoPerDollar), isNull);
     await tapKey(tester, 'studio-run');
+    await tester.pump(LateButton.wait);
     await tester.tap(byKey('approve-run'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));

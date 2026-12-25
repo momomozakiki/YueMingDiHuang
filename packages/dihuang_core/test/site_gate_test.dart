@@ -61,7 +61,10 @@ String judge(
   };
 }
 
-RunMemory approved(String address) => RunMemory()..approve(site(address));
+/// After a yes to opening [address].
+RunMemory approved(String address) => rules.levelOf(site(address)) == null
+    ? (RunMemory()..approve(site(address)))
+    : (RunMemory()..useSignedIn(site(address), session));
 
 /// A target that fits [tool].
 SiteTarget fit(String tool, String page) => on(
@@ -102,9 +105,31 @@ void main() {
         true,
         ['allow', 'allow', 'ask acts', 'ask acts', 'ask acts'],
       ),
-      'signed in, look only': (
+      'signed in, not opened yet: look only': (
         mail,
         false,
+        [
+          'ask opensAddress',
+          'refuse other_site',
+          'refuse look_only',
+          'refuse look_only',
+          'refuse look_only',
+        ],
+      ),
+      'signed in, not opened yet: ask each time': (
+        bank,
+        false,
+        [
+          'ask opensAddress',
+          'refuse other_site',
+          'refuse other_site',
+          'refuse other_site',
+          'refuse other_site',
+        ],
+      ),
+      'signed in, look only': (
+        mail,
+        true,
         [
           'ask opensAddress',
           'allow',
@@ -115,7 +140,7 @@ void main() {
       ),
       'signed in, ask each time': (
         bank,
-        false,
+        true,
         ['ask opensAddress', 'allow', 'ask acts', 'ask acts', 'ask acts'],
       ),
     };

@@ -228,6 +228,8 @@ void main() {
     expect(KnownTool.line('  One\n two\t\u2028three\u0000 '), 'One two three');
     // Marks that turn text around could make a name read as another.
     expect(KnownTool.line('safe\u202Eelif'), 'safeelif');
+    expect(KnownTool.line('a\u00adb\u2060c\u206ad'), 'abcd');
+    expect(KnownTool.line('\u2764\ufe0f'), '\u2764\ufe0f');
     expect(KnownTool.line('Use $fakeKey here'), '');
     expect(KnownTool.line('😀' * 300).runes, hasLength(200));
     expect(KnownTool.line(null), '');

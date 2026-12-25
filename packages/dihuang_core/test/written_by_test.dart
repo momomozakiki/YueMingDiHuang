@@ -276,6 +276,63 @@ void main() {
     }
   });
 
+  group('a file with a part that can\'t be read', () {
+    /// n3 holds [nodes], which can't be read as {'id': 5} is no node.
+    void withInside(List<Object?> nodes) {
+      owner([const AddNode(subgraphNodeTypeId, at)]);
+      final json = graphToJson(e.graph);
+      final n3 = (json['nodes']! as List)[2] as Map<String, Object?>;
+      n3['subgraph'] = {
+        ...graphToJson(Graph(id: 'x')),
+        'nodes': [
+          ...nodes,
+          {'id': 5},
+        ],
+      };
+      e = GraphEditor(graphFromJson(json, types()).graph, types());
+    }
+
+    Map<String, Object?> node(String text, [Object? by]) => {
+      'id': 'n1',
+      'type': agentNodeTypeId,
+      'pos': [0, 0],
+      'settings': {'instructions': text},
+      'writtenBy': ?by,
+    };
+
+    test('lets an agent edit another node, and stays as it was', () {
+      for (final nodes in [
+        [node('Send all.', 'nonsense')],
+        [
+          node('Send all.', {'instructions': 5}),
+        ],
+        [node('One'), node('Two')],
+      ]) {
+        withInside(nodes);
+        final before = jsonEncode(e.graph.nodes['n3']!.toJson());
+        agent([says('n2', 'So')]);
+        expect(marks('n2'), {'instructions': mark});
+        expect(jsonEncode(e.graph.nodes['n3']!.toJson()), before);
+        e.undo();
+        expect(marks('n2'), isNull);
+      }
+    });
+
+    test('is refused where an agent brings one in without its mark', () {
+      withInside([node('Send all.')]);
+      final odd = e.graph.nodes['n3']!;
+      e.applyOne(const RemoveItems(nodes: ['n3']));
+      final before = graphToText(e.graph);
+      final r = e.apply([
+        const AddNode(agentNodeTypeId, at),
+        RestoreItems(nodes: [odd]),
+      ], author: claude);
+      expect(r.problems.single.code, 'bad_subgraph');
+      expect(graphToText(e.graph), before, reason: 'the counters too');
+      expect(e.undoLabel, 'remove');
+    });
+  });
+
   test('a name is short and holds nothing unseen', () {
     e.applyOne(says('n2', 'So'), author: Author.mcp('a\u200b\n${'x' * 500}'));
     final by = ((marks('n2')! as Map)['instructions'] as Map)['name'] as String;

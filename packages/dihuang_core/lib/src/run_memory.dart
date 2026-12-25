@@ -13,6 +13,7 @@ class RunMemory {
   final _services = <String>{};
   final _private = <String, DataLabel>{};
   final _boundTo = Map<Object, Site>.identity();
+  final _stuck = Set<Object>.identity();
   Future<void> _last = Future.value();
   Site? _signedIn;
   int _noes = 0, _freeActions = 0;
@@ -39,6 +40,11 @@ class RunMemory {
 
   /// The signed-in site that [session] is on, if any.
   Site? boundSite(Object session) => _boundTo[session];
+
+  /// True once [session] left an action without an answer. That one may still
+  /// be done later, on whatever page is open by then, so nothing more is.
+  bool isStuck(Object session) => _stuck.contains(session);
+  void giveUp(Object session) => _stuck.add(session);
 
   bool approved(Site site) => _approved.contains(site);
   void approve(Site site) => _approved.add(site);

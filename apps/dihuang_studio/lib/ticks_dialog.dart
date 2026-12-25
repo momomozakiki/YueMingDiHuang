@@ -85,8 +85,9 @@ class TicksDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final agents = {
       for (final t in ticks)
-        for (final a in t.agents) a,
+        if (t.alone == null) ...t.agents,
     };
+    final alone = {for (final t in ticks) t.node: ?t.alone}.entries;
     final rest = agents.length - _agentsMost;
     return AlertDialog(
       key: const ValueKey('ticks-dialog'),
@@ -107,11 +108,21 @@ class TicksDialog extends StatelessWidget {
               const Text('Ticked:'),
               TickedToolsList(ticks: ticks, serverName: serverName),
               const SizedBox(height: 12),
-              Text(
-                agents.isEmpty
-                    ? 'No agent is linked to them yet.'
-                    : 'The agents that could use them are told:',
-              ),
+              for (final MapEntry(key: node, value: settings) in alone.take(
+                _agentsMost,
+              ))
+                _byItself(context, node, settings),
+              if (alone.length > _agentsMost)
+                Text(
+                  'And ${alone.length - _agentsMost} more that run by '
+                  'themselves, not shown here.',
+                ),
+              if (ticks.any((t) => t.alone == null))
+                Text(
+                  agents.isEmpty
+                      ? 'No agent is linked to them yet.'
+                      : 'The agents that could use them are told:',
+                ),
               for (final a in agents.take(_agentsMost)) _agent(context, a),
               if (rest > 0) Text('And $rest more agents, not shown here.'),
             ],
@@ -135,20 +146,52 @@ class TicksDialog extends StatelessWidget {
     );
   }
 
+  Widget _byItself(
+    BuildContext context,
+    String node,
+    ({String field, String more}) settings,
+  ) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Node ${shownName(node)} runs by itself as soon as the graph runs, '
+          'with no agent.',
+        ),
+        if (settings.field.isNotEmpty)
+          _text(context, 'The text goes into the field', settings.field),
+        if (settings.more.isNotEmpty)
+          _text(context, 'The tool is also given', settings.more),
+      ],
+    ),
+  );
+
   Widget _agent(BuildContext context, AgentText a) {
-    final all = a.instructions.runes;
-    final more = all.length - _textMost;
     final by = a.by;
+    return _text(
+      context,
+      'Agent ${shownName(a.node)}'
+      '${by == null ? '' : ', written by ${agentName(by)}'}',
+      a.instructions,
+      empty: '(no instructions)',
+    );
+  }
+
+  Widget _text(
+    BuildContext context,
+    String about,
+    String text, {
+    String empty = '',
+  }) {
+    final all = text.runes;
+    final more = all.length - _textMost;
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'Agent ${shownName(a.node)}'
-            '${by == null ? '' : ', written by ${agentName(by)}'}',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
+          Text(about, style: Theme.of(context).textTheme.bodySmall),
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(8),
@@ -158,7 +201,7 @@ class TicksDialog extends StatelessWidget {
             ),
             child: Text(
               all.isEmpty
-                  ? '(no instructions)'
+                  ? empty
                   : showUnseen(String.fromCharCodes(all.take(_textMost))),
             ),
           ),
@@ -185,8 +228,8 @@ class AgentRunDialog extends StatelessWidget {
   /// The ticked tools that the run can use.
   final List<TickedTool> ticks;
 
-  /// The agent nodes of the run whose instructions an agent wrote.
-  final List<AgentText> written;
+  /// The texts that the run uses and an agent wrote.
+  final List<WrittenText> written;
   final ServerName serverName;
 
   /// It was asked before, about a graph that has changed since.
@@ -226,14 +269,14 @@ class AgentRunDialog extends StatelessWidget {
               ],
               if (written.isNotEmpty) ...[
                 gap,
-                const Text('You didn\'t write the instructions of:'),
-                for (final a in written.take(_most))
+                const Text('You didn\'t write these texts that it uses:'),
+                for (final t in written.take(_most))
                   Text(
-                    '• Agent ${shownName(a.node)}, written by '
-                    '${agentName(a.by!)}',
+                    '• ${shownName(t.type)} ${shownName(t.node)}, '
+                    '${shownName(t.setting)}, written by ${agentName(t.by)}',
                   ),
                 if (written.length > _most)
-                  Text('• And ${written.length - _most} more agents.'),
+                  Text('• And ${written.length - _most} more texts.'),
               ],
             ],
           ),

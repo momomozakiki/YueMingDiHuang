@@ -7,7 +7,7 @@ import 'author.dart';
 import 'graph.dart';
 import 'graph_file.dart';
 import 'graph_format.dart';
-import 'mcp_box.dart' show mcpBoxNodeTypeId, pickedTools;
+import 'mcp_box.dart' show mcpBoxNodeTypeId, mcpToolNodeTypeId, pickedTools;
 import 'node_json.dart';
 import 'node_type.dart';
 import 'problem.dart';
@@ -25,9 +25,28 @@ class AgentText {
   final Author? by;
 }
 
+/// A longer text of a node that an agent wrote last.
+class WrittenText {
+  const WrittenText(this.node, this.type, this.setting, this.by);
+
+  /// The node's place in the whole file, such as "n5/n2".
+  final String node;
+
+  /// What its type and the setting are called, or their ids when this app
+  /// doesn't know them.
+  final String type, setting;
+  final Author by;
+}
+
 /// One ticked tool.
 class TickedTool {
-  const TickedTool(this.node, this.server, this.tool, this.agents);
+  const TickedTool(
+    this.node,
+    this.server,
+    this.tool,
+    this.agents, {
+    this.alone,
+  });
 
   /// The place of the box, such as "n5/n2".
   final String node;
@@ -39,6 +58,10 @@ class TickedTool {
   /// The agents that may use it: those the box is linked to or, when that
   /// can't be told, every agent there is.
   final List<AgentText> agents;
+
+  /// For a tool that runs by itself, with no agent: the settings that say
+  /// which field the text goes into, and what else it is given.
+  final ({String field, String more})? alone;
 }
 
 /// The ticks of [node]. Of any type: one that this app doesn't know may be a
@@ -94,6 +117,32 @@ Map<String, Object?> clipWithoutTicks(Map<String, Object?> clip) => {
 
 /// The agent nodes in [graph], in its subgraphs too.
 List<AgentText> agentTexts(Graph graph) => _agents(placedNodesOf(graph));
+
+/// Every text in [graph] that an agent wrote, in its subgraphs too.
+List<WrittenText> writtenTexts(Graph graph, NodeTypeRegistry types) => [
+  for (final (:place, :node) in placedNodesOf(graph))
+    for (final MapEntry(:key, value: by) in writersOf(node).entries)
+      WrittenText(
+        place,
+        types['${node['type']}']?.title ?? '${node['type']}',
+        types['${node['type']}']?.setting(key)?.label ?? key,
+        by,
+      ),
+];
+
+/// The settings of [node] when it is one that runs its tool by itself.
+({String field, String more})? _alone(NodeJson node) {
+  if (node['type'] != mcpToolNodeTypeId) return null;
+  final settings = switch (node['settings']) {
+    final Map<Object?, Object?> s => s,
+    _ => const <Object?, Object?>{},
+  };
+  String text(String key) => switch (settings[key]) {
+    final String t => t,
+    _ => '',
+  };
+  return (field: text('field'), more: text('more'));
+}
 
 List<AgentText> _agents(List<PlacedNode> placed) => [
   for (final (:place, :node) in placed)
@@ -155,7 +204,7 @@ List<TickedTool> _ticks(
             for (final a in agents)
               if (to.contains(a.node)) a,
           ],
-        }),
+        }, alone: _alone(node)),
   ];
 }
 

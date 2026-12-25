@@ -76,6 +76,9 @@ List<GraphCommand> signTexts(
     for (final MapEntry(key: id, value: n) in changedNodes(
       graph,
       sign,
+      // What nobody touched keeps the marks it has, even where it can't be
+      // read and so can't be set either.
+      sameInside: (n) => identical(before[n.id]?.subgraph, n.subgraph),
     ).entries) ...[
       SetWriters(id, n.writers),
       if (n.subgraph != null) SetSubgraph(id, n.subgraph),

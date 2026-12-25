@@ -38,6 +38,15 @@ final _inTexts = RegExp(
 /// that look the same.
 String withoutUnseen(String text) => text.replaceAll(_inNames, '');
 
+/// [text] without the characters inside it that have no width or turn its
+/// direction. Fewer than [withoutUnseen] takes: this is for text to pass on,
+/// where an emoji's parts and wide spaces have to stay.
+String withoutHidden(String text) => text.replaceAll(_hidden, '');
+
+final _hidden = RegExp(
+  r'[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]',
+);
+
 /// [name] for a person to read: [showUnseen] on one line, at most [max]
 /// characters.
 String shownName(String name, {int max = 64}) {
