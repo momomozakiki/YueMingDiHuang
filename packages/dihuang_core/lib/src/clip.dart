@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'commands.dart';
 import 'graph.dart';
+import 'node_json.dart';
 import 'node_layout.dart';
 import 'node_type.dart';
 import 'viewport.dart';
@@ -53,7 +54,8 @@ Map<String, Object?>? readClip(String? text) {
         json['format'] != clipFormatName ||
         json['version'] is! int ||
         (json['version'] as int) > clipFormatVersion ||
-        json['nodes'] is! List) {
+        json['nodes'] is! List ||
+        nestsTooDeep(json)) {
       return null;
     }
     return json.cast<String, Object?>();
@@ -103,6 +105,7 @@ PastePlan planPaste(
         title: n.title,
       ),
     );
+    if (n.writers.isNotEmpty) commands.add(SetWriters(id, n.writers));
     // A pasted Subgraph gets its own copy of the inside.
     final inside = n.subgraph;
     if (inside != null) commands.add(SetSubgraph(id, inside));

@@ -209,7 +209,16 @@ void main() {
     expect(r['ok'], isTrue, reason: '$r');
     expect(
       jsonEncode(editor.graph.nodesInOrder.map((n) => n.toJson()).toList()),
-      jsonEncode(want.nodesInOrder.map((n) => n.toJson()).toList()),
+      // The same nodes, and the text says that the agent wrote it.
+      jsonEncode([
+        for (final n in want.nodesInOrder)
+          (n.typeId == promptNodeTypeId
+                  ? n.copyWith(
+                      writers: const {'text': Author.mcp('test-agent')},
+                    )
+                  : n)
+              .toJson(),
+      ]),
     );
     final check = await call(c, 'check_graph');
     // The starter's Connection node picks nothing yet.

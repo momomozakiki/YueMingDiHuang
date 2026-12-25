@@ -231,6 +231,7 @@ int subgraphDepth(Graph graph, NodeTypeRegistry types) {
               title: n.title,
               settings: n.settings,
               subgraph: n.subgraph,
+              writers: n.writers,
             );
     }
     String? source(String node, String socket) {
@@ -437,6 +438,7 @@ List<GraphCommand>? unpackSubgraph(
         collapsed: n.collapsed,
         settings: n.settings,
         subgraph: n.subgraph,
+        writers: n.writers,
       ),
     );
   }

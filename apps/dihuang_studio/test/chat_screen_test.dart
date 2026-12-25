@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:dihuang_core/dihuang_core.dart';
 import 'package:dihuang_studio/chat_screen.dart';
+import 'package:dihuang_studio/late_button.dart';
 import 'package:dihuang_studio/main.dart';
 import 'package:dihuang_studio/storage.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
@@ -351,6 +352,7 @@ void main() {
     expect(said(tester, 'chat-notice'), 'Cancelled. Nothing was sent.');
     await tapKey(tester, 'chat-send');
     await tester.pumpAndSettle();
+    await tester.pump(LateButton.wait);
     await tester.tap(byKey('approve-run'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));

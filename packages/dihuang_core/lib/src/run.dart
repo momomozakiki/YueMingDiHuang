@@ -12,6 +12,7 @@ import 'model_list.dart' show ReadEnvironment, offMessage;
 import 'model_setting.dart';
 import 'node_type.dart';
 import 'problem.dart';
+import 'run_memory.dart';
 import 'settings.dart';
 import 'subgraph.dart';
 import 'tool_loop.dart';
@@ -431,6 +432,8 @@ Future<RunResult> runGraph({
     tell(id, const NodeRunState(NodeRunStatus.waiting));
   }
 
+  // One for all agents and tool nodes of this run, and for no other run.
+  final memory = RunMemory();
   final values = <SocketRef, String>{};
   // How private each value is; text the owner typed is public.
   final labels = <SocketRef, DataLabel>{};
@@ -501,6 +504,7 @@ Future<RunResult> runGraph({
             [box],
             limits: toolLimits,
             agent: id,
+            run: memory,
             tell: tell,
             stop: stop,
           );
@@ -521,7 +525,10 @@ Future<RunResult> runGraph({
           stopped = true;
           tell(
             id,
-            const NodeRunState(NodeRunStatus.stopped, message: 'Stopped.'),
+            NodeRunState(
+              NodeRunStatus.stopped,
+              message: belt?.cutOffText ?? 'Stopped.',
+            ),
           );
           continue;
         }
@@ -595,6 +602,7 @@ Future<RunResult> runGraph({
               boxes,
               limits: toolLimits,
               agent: id,
+              run: memory,
               tell: tell,
               stop: stop,
             );
@@ -776,6 +784,10 @@ Future<RunResult> runGraph({
         }
         // Text a tool brings in is at least as private as what went in.
         final label = higherLabel(inLabel, r.label ?? limits.unlabelled);
+        // Private text asks by itself; the public kind can hold orders too.
+        label == DataLabel.public
+            ? memory.heard('node $id', label)
+            : memory.heardPrivate('node $id', label);
         for (final o in type.outputs) {
           values[SocketRef(id, o.key)] = r.outputs[o.key] ?? '';
           labels[SocketRef(id, o.key)] = label;

@@ -26,6 +26,7 @@ class DihuangHost {
     required this.approve,
     this.askAgentRun,
     this.askAgentOutput,
+    this.askTicks,
     this.chat = streamChat,
     this.readEnvironment,
     this.keyCheck,
@@ -51,6 +52,10 @@ class DihuangHost {
   /// Asks the owner before an outside agent gets private text of a run it
   /// asked for; null keeps all such text back.
   final AskAgentOutput? askAgentOutput;
+
+  /// Asks the owner whether nodes copied elsewhere may keep their ticked
+  /// tools; null pastes them with nothing ticked.
+  final AskTicks? askTicks;
 
   /// Makes a run's chat calls: the host's own engine call, or [streamChat].
   final ChatCall chat;
@@ -114,7 +119,7 @@ class WorkspaceController extends ChangeNotifier {
     canvas = CanvasController(
       prefs: CanvasPrefs.fromStore(settings),
       editor: doc.editor,
-    );
+    )..askTicks = host.askTicks;
     dashboard = DashboardTracker(
       changesKept: (settings.value('dashboard.changes_kept') as num).toInt(),
     );

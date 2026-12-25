@@ -4,6 +4,7 @@ import 'dart:ui' show AppExitResponse;
 
 import 'package:dihuang_core/dihuang_core.dart';
 import 'package:dihuang_studio/key_store.dart';
+import 'package:dihuang_studio/late_button.dart';
 import 'package:dihuang_studio/main.dart';
 import 'package:dihuang_studio/storage.dart';
 import 'package:flutter/services.dart' show rootBundle;
@@ -356,7 +357,10 @@ void main() {
     final s = await open(tester);
     await said(tester);
     add(s, 'servers');
-    await aWhile(tester);
+    await until(
+      tester,
+      () => find.textContaining('10 old copies').evaluate().isNotEmpty,
+    );
     expect(await said(tester), contains('10 old copies'));
     final ask = find.byKey(const ValueKey('chats-unsaved'));
 
@@ -419,6 +423,7 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
+    await tester.pump(LateButton.wait);
     await tester.tap(find.byKey(const ValueKey('chats-drop')));
     await tester.pumpAndSettle();
     expect(await answer, AppExitResponse.exit);

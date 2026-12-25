@@ -3,6 +3,7 @@ import 'key.dart';
 import 'key_shape.dart';
 import 'problem.dart';
 import 'saved_list.dart';
+import 'unseen.dart';
 
 /// Whether a server takes a key.
 enum KeyNeed {
@@ -54,10 +55,9 @@ class KnownTool {
   /// [text] on one line and at most [max] long. Empty when it holds what looks
   /// like a key, as an example in a description may.
   static String line(String? text, [int max = aboutMax]) {
-    final t = (text ?? '')
-        .replaceAll(RegExp(r'[\s\x00-\x1f\x7f\u2028\u2029]+'), ' ')
-        .replaceAll(RegExp(r'[\u200b-\u200f\u202a-\u202e\u2066-\u2069]'), '')
-        .trim();
+    final t = withoutHidden(
+      (text ?? '').replaceAll(RegExp(r'[\s\x00-\x1f\x7f\u2028\u2029]+'), ' '),
+    ).trim();
     // The same check as at loading, or one line would lose the whole server.
     if (valueHoldsKey(t)) return '';
     final runes = t.runes;

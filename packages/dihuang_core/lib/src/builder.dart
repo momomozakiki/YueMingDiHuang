@@ -13,6 +13,7 @@ import 'key.dart';
 import 'mcp_box.dart' show ServerAccess;
 import 'model_list.dart' show ReadEnvironment;
 import 'model_setting.dart';
+import 'node_json.dart' show NodeJson;
 import 'node_type.dart';
 import 'problem.dart';
 import 'run.dart';
@@ -20,6 +21,7 @@ import 'settings.dart';
 import 'subgraph.dart';
 import 'tool_loop.dart';
 import 'tools.dart';
+import 'unseen.dart';
 
 const builderNodeTypeId = 'core.builder';
 
@@ -104,7 +106,8 @@ const builderSettings = [
     choices: ['after_owner_ok', 'within_caps'],
     description:
         'When a builder\'s plan changes the graph: after you press Apply, or '
-        'at once when it stays within the caps (you can still undo it).',
+        'at once when it stays within the caps (you can still undo it). A '
+        'plan made after reading private text always waits for you.',
   ),
   SettingDef.toggle(
     'builder.may_run',
@@ -158,6 +161,7 @@ class BuildPlan {
     required this.commands,
     required this.lines,
     this.added = const [],
+    this.wholes = const {},
   });
 
   /// The Builder node that made it.
@@ -172,6 +176,10 @@ class BuildPlan {
 
   /// What the plan changes, one plain line each, for the owner to read.
   final List<String> lines;
+
+  /// All of each value that its line cuts short, by the number of the line.
+  /// The owner must be able to read these before they apply the plan.
+  final Map<int, String> wholes;
 
   /// Ids of the nodes it adds, in order.
   final List<String> added;
@@ -223,7 +231,8 @@ class BuildResult {
 
   final BuildOutcome outcome;
 
-  /// One plain sentence on how the build ended (empty when it planned).
+  /// How the build ended, in plain words. Empty for a plan, unless the owner
+  /// must know something of it first.
   final String message;
 
   /// The model's own summary of what it did.
@@ -369,22 +378,34 @@ Future<BuildResult> runBuild({
   var rounds = 0;
   int? tokens = 0;
   DataLabel? label;
-  BuildPlan plan() => BuildPlan(
-    builderId: builderId,
-    baseSequence: baseSequence,
-    commands: [for (final step in steps) ...step],
-    lines: describePlan(base, copy, editor.types),
-    added: [
-      for (final n in copy.nodesInOrder)
-        if (!base.nodes.containsKey(n.id)) n.id,
-    ],
-  );
+  BuildPlan plan() {
+    final lines = planLines(base, copy, editor.types);
+    return BuildPlan(
+      builderId: builderId,
+      baseSequence: baseSequence,
+      commands: [for (final step in steps) ...step],
+      lines: [for (final l in lines) l.text],
+      wholes: {for (final (i, l) in lines.indexed) i: ?l.whole},
+      added: [
+        for (final n in copy.nodesInOrder)
+          if (!base.nodes.containsKey(n.id)) n.id,
+      ],
+    );
+  }
+
   BuildResult end(BuildOutcome outcome, String message, {String report = ''}) {
     listening.cancel();
     final p = plan();
+    // Settings count as public, so the owner must know when private text may
+    // have got into one.
+    final warns =
+        outcome != BuildOutcome.failed && !p.isEmpty && _readPrivate(label);
     return BuildResult(
       outcome,
-      message: message,
+      message: [
+        if (message.isNotEmpty) message.trimRight(),
+        if (warns) _privatePlan,
+      ].join(' '),
       report: report,
       plan: p.isEmpty ? null : p,
       rounds: rounds,
@@ -431,7 +452,8 @@ Future<BuildResult> runBuild({
             if (scratch.sequence != before) {
               over = _overCap(base, copy, caps, editor);
               if (over != null) {
-                scratch.undo(author: author);
+                // As the app: it may put ticks back that the edit took away.
+                scratch.undo(author: Author.system);
                 return null;
               }
             }
@@ -475,7 +497,7 @@ Future<BuildResult> runBuild({
     );
   }
   final planned = end(BuildOutcome.planned, cut, report: reply.content);
-  if (!caps.autoApply) return planned;
+  if (!caps.autoApply || _readPrivate(label)) return planned;
   final applied = applyBuildPlan(editor, planned.plan!);
   final done = applied != null && applied.applied;
   return BuildResult(
@@ -491,6 +513,14 @@ Future<BuildResult> runBuild({
     label: label,
   );
 }
+
+bool _readPrivate(DataLabel? label) =>
+    label != null && label != DataLabel.public;
+
+const _privatePlan =
+    'The builder read private text, so a setting in this plan may hold some '
+    'of it, and agents can read settings. Look the plan over before you apply '
+    'it.';
 
 /// Applies [plan] to the graph as one undo step made by its builder. Refused
 /// when the graph changed since the build started.
@@ -610,66 +640,137 @@ String _systemText(BuilderLimits caps, String instructions) {
   return text.toString().trim();
 }
 
+/// One line of a plan. [whole] is all of a value that [text] has only the
+/// start and the end of.
+class PlanLine {
+  const PlanLine(this.text, [this.whole]);
+  final String text;
+  final String? whole;
+}
+
+/// The texts of [planLines].
+List<String> describePlan(Graph before, Graph after, NodeTypeRegistry types) =>
+    [for (final l in planLines(before, after, types)) l.text];
+
 /// What changes from [before] to [after], one plain line each: nodes added
 /// and removed, links made and taken away, settings and titles changed and
-/// how many nodes moved.
-List<String> describePlan(Graph before, Graph after, NodeTypeRegistry types) {
-  String name(Node n) {
-    final type = types.typeOf(n)?.title ?? n.typeId;
-    final title = n.title;
-    return title == null || title.isEmpty
-        ? '$type ${n.id}'
-        : '$type ${n.id} "$title"';
-  }
-
-  String short(Object? v) {
-    final s = v is String ? '"$v"' : jsonEncode(v);
-    final one = s.replaceAll('\n', ' ');
-    return one.length > 60 ? '${one.substring(0, 57)}…' : one;
-  }
-
-  String linkText(Link l) =>
-      '${l.from.node}.${l.from.socket} → ${l.to.node}.${l.to.socket}';
-
-  final lines = <String>[];
-  for (final n in after.nodesInOrder) {
-    if (!before.nodes.containsKey(n.id)) {
-      lines.add('Add ${name(n)}');
-      for (final s in n.settings.entries) {
-        lines.add('  ${s.key}: ${short(s.value)}');
-      }
-    }
-  }
-  for (final n in before.nodesInOrder) {
-    if (!after.nodes.containsKey(n.id)) lines.add('Remove ${name(n)}');
-  }
-  final beforeLinks = {for (final l in before.links.values) linkText(l)};
-  final afterLinks = {for (final l in after.links.values) linkText(l)};
-  for (final l in after.linksInOrder) {
-    if (!beforeLinks.contains(linkText(l))) lines.add('Link ${linkText(l)}');
-  }
-  for (final l in before.linksInOrder) {
-    if (!afterLinks.contains(linkText(l))) lines.add('Unlink ${linkText(l)}');
-  }
+/// how many nodes moved. The same for what is inside subgraphs, new ones too,
+/// or a change could be hidden by packing it in one. Nothing in a line is
+/// unseen or breaks it, so no name or value can look like a line of its own.
+List<PlanLine> planLines(Graph before, Graph after, NodeTypeRegistry types) {
+  final lines = <PlanLine>[];
   var moved = 0;
-  for (final n in after.nodesInOrder) {
-    final old = before.nodes[n.id];
-    if (old == null) continue;
-    if (old.title != n.title) {
-      lines.add('Rename ${old.id} to ${short(n.title ?? '')}');
+  String plain(Object? text) => showUnseen('$text', oneLine: true);
+
+  void add(String start, [Object? value]) {
+    final (text, whole) = value == null ? ('', null) : _short(value);
+    lines.add(PlanLine('$start$text', whole));
+  }
+
+  void level(Object? a, Object? b, String prefix) {
+    String place((String, Object?, int) key) => plain('$prefix${key.$1}');
+    void name(String what, (String, Object?, int) key, NodeJson n) {
+      final type = types['${n['type']}']?.title ?? n['type'];
+      final title = '${n['title'] ?? ''}';
+      title.isEmpty
+          ? add('$what ${plain(type)} ${place(key)}')
+          : add('$what ${plain(type)} ${place(key)} ', title);
     }
-    final keys = {...old.settings.keys, ...n.settings.keys};
-    for (final k in keys) {
-      final a = old.settings[k], b = n.settings[k];
-      if (jsonEncode(a) != jsonEncode(b)) {
-        lines.add(
-          'Set $k on ${n.id}: '
-          '${b == null ? 'default' : short(b)}',
-        );
+
+    final was = _nodesOf(a), now = _nodesOf(b);
+    for (final MapEntry(:key, value: n) in now.entries) {
+      if (was.containsKey(key)) continue;
+      name('Add', key, n);
+      for (final s in _settingsOf(n).entries) {
+        add('  ${plain(s.key)}: ', s.value ?? 'null');
+      }
+      level(null, n['subgraph'], '$prefix${key.$1}/');
+    }
+    for (final MapEntry(:key, value: n) in was.entries) {
+      if (!now.containsKey(key)) name('Remove', key, n);
+    }
+    final oldLinks = _linksOf(a, prefix), newLinks = _linksOf(b, prefix);
+    for (final l in newLinks) {
+      if (!oldLinks.contains(l)) add('Link ${plain(l)}');
+    }
+    for (final l in oldLinks) {
+      if (!newLinks.contains(l)) add('Unlink ${plain(l)}');
+    }
+    for (final MapEntry(:key, value: n) in now.entries) {
+      final old = was[key];
+      if (old == null) continue;
+      if (old['title'] != n['title']) {
+        add('Rename ${place(key)} to ', n['title'] ?? '');
+      }
+      final x = _settingsOf(old), y = _settingsOf(n);
+      for (final k in {...x.keys, ...y.keys}) {
+        if (jsonEncode(x[k]) == jsonEncode(y[k])) continue;
+        final start = 'Set ${plain(k)} on ${place(key)}: ';
+        y[k] == null ? add('${start}default') : add(start, y[k]);
+      }
+      if (jsonEncode(old['pos']) != jsonEncode(n['pos'])) moved++;
+      final inside = old['subgraph'], insideNow = n['subgraph'];
+      if (!identical(inside, insideNow)) {
+        level(inside, insideNow, '$prefix${key.$1}/');
       }
     }
-    if (old.position != n.position) moved++;
   }
-  if (moved > 0) lines.add('Move $moved node${moved == 1 ? '' : 's'}');
+
+  level(graphToJson(before), graphToJson(after), '');
+  if (moved > 0) add('Move $moved node${moved == 1 ? '' : 's'}');
   return lines;
 }
+
+/// [value] on a line and, when that has to leave some of it out, all of it.
+(String, String?) _short(Object value) {
+  const most = 60, start = 38, end = 20;
+  final text = value is String ? value : jsonEncode(value);
+  final quote = value is String ? '"' : '';
+  final shown = showUnseen(text, oneLine: true).runes.toList();
+  if (shown.length <= most) {
+    return ('$quote${String.fromCharCodes(shown)}$quote', null);
+  }
+  final first = String.fromCharCodes(shown.take(start));
+  final last = String.fromCharCodes(shown.skip(shown.length - end));
+  return (
+    '$quote$first … $last$quote (${text.runes.length} characters)',
+    showUnseen(
+      value is String
+          ? value
+          : const JsonEncoder.withIndent('  ').convert(value),
+    ),
+  );
+}
+
+/// The nodes of [graph], as a graph file has it, by id and type. A second one
+/// with the same id is kept apart, as a file can have it.
+Map<(String, Object?, int), NodeJson> _nodesOf(Object? graph) {
+  final out = <(String, Object?, int), NodeJson>{};
+  if (graph case {'nodes': final List<Object?> nodes}) {
+    for (final n in nodes) {
+      if (n is! Map) continue;
+      var nth = 0;
+      while (out.containsKey(('${n['id']}', n['type'], nth))) {
+        nth++;
+      }
+      out[('${n['id']}', n['type'], nth)] = n.cast();
+    }
+  }
+  return out;
+}
+
+Map<Object?, Object?> _settingsOf(NodeJson node) => switch (node['settings']) {
+  final Map<Object?, Object?> s => s,
+  _ => const {},
+};
+
+/// The links of [graph], as a graph file has it, in words.
+Set<String> _linksOf(Object? graph, String prefix) => {
+  if (graph case {'links': final List<Object?> links})
+    for (final l in links)
+      if (l case {
+        'from': [final Object? from, final Object? out],
+        'to': [final Object? to, final Object? into],
+      })
+        '$prefix$from.$out → $prefix$to.$into',
+};

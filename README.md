@@ -42,6 +42,8 @@ the tools and link it into an agent's `tools` (an agent takes two). Only you can
 that isn't marked as only reading asks you each time and shows exactly what it would send, and so
 does any tool on the internet once the agent has read private text. The box shows each use, and Stop
 ends one in the middle. An **MCP tool** node runs one ticked tool with no AI: text in, text out.
+If you open a graph that this studio didn't save as it is, or paste nodes from elsewhere, it asks
+before their ticks count. In a question like this, the yes button works after one second.
 
 ![An agent with an MCP server box](docs/images/mcp/2-mcp-box.png)
 

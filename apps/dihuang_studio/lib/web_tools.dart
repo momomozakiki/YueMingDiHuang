@@ -658,11 +658,7 @@ class _PageReader {
   }
 
   void _write(String s, {bool keep = false}) {
-    // Characters that can't be seen are left out.
-    final t = s.replaceAll(
-      RegExp('[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]'),
-      '',
-    );
+    final t = withoutHidden(s);
     if (!keep && t.trim().isEmpty) {
       if (_out.isNotEmpty) _out.write(' ');
       return;

@@ -14,6 +14,7 @@ import 'chat_screen.dart';
 import 'connections_page.dart';
 import 'demo.dart';
 import 'key_store.dart';
+import 'late_button.dart';
 import 'mcp_server.dart';
 import 'own_files.dart';
 import 'presets.dart';
@@ -26,6 +27,8 @@ import 'settings_page.dart';
 import 'starter.dart';
 import 'studio_menu.dart';
 import 'storage.dart';
+import 'ticks_dialog.dart';
+import 'trusted_graphs.dart';
 
 void main() {
   runApp(DihuangStudio(storage: DiskStorage(), vault: const SystemKeyVault()));
@@ -107,6 +110,9 @@ class DihuangStudioState extends State<DihuangStudio> {
   /// The MCP servers whose tools agents may be given.
   final servers = ServerLibrary();
 
+  /// The graphs that open without a question about their ticked tools.
+  final trusted = TrustedGraphs();
+
   /// The keys pasted on the Connections page.
   late final keys = KeyStore(widget.vault ?? MemoryKeyVault());
 
@@ -159,6 +165,11 @@ class DihuangStudioState extends State<DihuangStudio> {
       approve: _approve,
       askAgentRun: _askAgentRun,
       askAgentOutput: _askAgentOutput,
+      askTicks: (ticks) => _keepTicks(
+        'what you paste',
+        'These nodes weren\'t copied in this studio since it was opened.',
+        ticks,
+      ),
       chat: spend.guard(widget.chat ?? _chat, () => const UsagePlace.canvas()),
       readEnvironment: widget.readEnvironment,
       keyCheck: keys.problem,
@@ -264,6 +275,7 @@ class DihuangStudioState extends State<DihuangStudio> {
   Future<void> _start() async {
     await _loadConnections();
     await _loadServers();
+    await _loadTrusted();
     await keys.load([...connections.all, ...servers.all]);
     await _loadSettings();
     await chats.load();
@@ -353,6 +365,7 @@ class DihuangStudioState extends State<DihuangStudio> {
       OwnFile.recovery => storage.writeRecovery(
         recoveryText(doc, DateTime.now()),
       ),
+      OwnFile.trusted => storage.writeTrusted(text(trusted.toJson())),
     };
   }
 
@@ -437,9 +450,30 @@ class DihuangStudioState extends State<DihuangStudio> {
     if (!read) _otherProblems.add(_unreadable(OwnFile.recovery));
   }
 
-  /// Deletes the recovery copy, but not one that nobody has seen yet.
+  Future<void> _loadTrusted() async {
+    final read = await files.load(OwnFile.trusted, storage.readTrusted, (text) {
+      final whole = trusted.load(text);
+      if (!whole) {
+        _otherProblems.add(
+          'trusted.json, the list of graphs you saved here, is damaged. You '
+          'are asked again about the ticked tools in a graph that you open. '
+          'Before the app writes over it, it keeps a copy next to it.',
+        );
+      }
+      return whole;
+    });
+    if (!read) _otherProblems.add(_unreadable(OwnFile.trusted));
+  }
+
+  void _trust(String text) {
+    trusted.remember(text);
+    files.save(OwnFile.trusted);
+  }
+
+  /// Deletes the recovery copy, but not one that nobody has seen yet, nor one
+  /// that is being brought back.
   Future<void> _deleteRecovery() async {
-    if (!files.isReady(OwnFile.recovery)) return;
+    if (_bringingBack || !files.isReady(OwnFile.recovery)) return;
     try {
       await storage.deleteRecovery();
     } on Exception {
@@ -525,42 +559,55 @@ class DihuangStudioState extends State<DihuangStudio> {
   /// An agent asks to run the graph: only the owner's yes here starts it,
   /// and the usual cost and data questions still follow.
   Future<bool> _askAgentRun(Author author) async {
-    final yes = await showDialog<bool>(
-      context: _dialogs,
-      barrierDismissible: false,
-      builder: (context) => AlertDialog(
-        key: const ValueKey('mcp-run-dialog'),
-        title: const Text('Run this graph?'),
-        content: SizedBox(
-          width: 440,
-          child: Text(
-            '${author.name.isEmpty ? 'An agent' : author.name} asks to run the '
-            'graph open now. If it uses a paid service or sends text off this '
-            'PC, you will be asked about that too.',
-          ),
+    for (var again = false; mounted; again = true) {
+      final asked = doc, sequence = doc.editor.sequence;
+      final runs = _inARun(), graph = doc.editor.graph;
+      final ticks = [
+        for (final t in ticksIn(graph, types))
+          if (runs(t.node)) t,
+      ];
+      final written = [
+        for (final t in writtenTexts(graph, types))
+          if (runs(t.node)) t,
+      ];
+      final yes = await showDialog<bool>(
+        context: _dialogs,
+        barrierDismissible: false,
+        builder: (_) => AgentRunDialog(
+          author: author,
+          ticks: ticks,
+          written: written,
+          serverName: _serverName,
+          again: again,
         ),
-        actions: [
-          TextButton(
-            key: const ValueKey('mcp-run-no'),
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text("Don't run"),
-          ),
-          FilledButton(
-            key: const ValueKey('mcp-run-yes'),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Run'),
-          ),
-        ],
-      ),
+      );
+      if (yes != true) return false;
+      // An agent can go on editing meanwhile: a yes is for what was shown.
+      if (identical(doc, asked) && doc.editor.sequence == sequence) return true;
+    }
+    return false;
+  }
+
+  /// Tells which nodes of the open graph a run would reach, by their place in
+  /// the whole file. All of them, while something still stops a run.
+  bool Function(String place) _inARun() {
+    final plan = planRun(
+      doc.editor.graph,
+      types,
+      connections.byId,
+      limits: RunLimits.of(settings),
+      readEnvironment: widget.readEnvironment,
+      keyCheck: keys.problem,
+      servers: serverAccess,
     );
-    return yes == true;
+    return plan.problems.isEmpty ? plan.order.toSet().contains : (_) => true;
   }
 
   /// An outside agent would get private text of the run it asked for: only
   /// the owner's yes here sends it.
   Future<bool> _askAgentOutput(Author author, List<String> nodeIds) async {
     if (!mounted) return false;
-    final name = author.name.isEmpty ? 'an agent' : author.name;
+    final name = agentName(author);
     final yes = await showDialog<bool>(
       context: _dialogs,
       barrierDismissible: false,
@@ -583,7 +630,7 @@ class DihuangStudioState extends State<DihuangStudio> {
             onPressed: () => Navigator.pop(context, false),
             child: const Text("Don't send"),
           ),
-          FilledButton(
+          LateButton(
             key: const ValueKey('mcp-output-yes'),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Send once'),
@@ -878,7 +925,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     if (settings.value('files.autosave') != true || !doc.dirty) return;
     final seconds = (settings.value('files.autosave_seconds') as num).toInt();
     _autosave = Timer(Duration(seconds: seconds), () {
-      if (doc.dirty) files.save(OwnFile.recovery);
+      if (doc.dirty && !_bringingBack) files.save(OwnFile.recovery);
     });
   }
 
@@ -887,12 +934,42 @@ class DihuangStudioState extends State<DihuangStudio> {
     await _deleteRecovery();
   }
 
-  void bringBack() {
+  /// While this is so, the recovery copy on disk is neither deleted nor
+  /// written over: until the owner has answered, it is the only one.
+  bool _bringingBack = false;
+
+  /// Opens the recovery copy, once the owner has said what to do with the
+  /// graph open now and with any ticked tools in the copy. Those are always
+  /// asked about, as the copy is a file that other programs can write.
+  Future<void> bringBack() async {
     final r = recovery;
-    if (r == null) return;
-    _use(GraphDocument.unsaved(_editorFor(r.load.graph), path: r.path));
-    setState(() => recovery = null);
-    _problems([...r.load.problems, ..._missing(r.load.graph)]);
+    if (r == null || _bringingBack) return;
+    _bringingBack = true;
+    try {
+      if (!await _keepOrDrop()) return;
+      final fine = _now;
+      final graph = r.load.graph;
+      final ticks = ticksIn(graph, types);
+      final keep =
+          ticks.isEmpty ||
+          await _keepTicks(
+            'the unsaved work',
+            'This copy was kept in a file, which other programs can change.',
+            ticks,
+          );
+      if (!mounted || fine != _now && !await _keepOrDrop(again: true)) return;
+      _use(
+        GraphDocument.unsaved(
+          _editorFor(keep ? graph : withoutTicks(graph)),
+          path: r.path,
+        ),
+      );
+      setState(() => recovery = null);
+      _problems([...r.load.problems, ..._missing(graph)]);
+    } finally {
+      _bringingBack = false;
+      if (mounted) _scheduleAutosave();
+    }
   }
 
   Future<void> discardRecovery() async {
@@ -926,63 +1003,145 @@ class DihuangStudioState extends State<DihuangStudio> {
 
   BuildContext get _dialogs => _navigator.currentContext!;
 
-  /// With unsaved changes, asks whether to save them first. False means
-  /// stop (the user cancelled, or the save did not happen).
-  Future<bool> _keepOrDrop() async {
-    if (!doc.dirty) return true;
-    final answer = await showDialog<String>(
+  String? _serverName(String id) => servers.byId(id)?.name;
+
+  /// Asks whether [what], a graph from elsewhere, may keep [ticks].
+  Future<bool> _keepTicks(
+    String what,
+    String why,
+    List<TickedTool> ticks,
+  ) async {
+    if (!mounted) return false;
+    final keep = await showDialog<bool>(
       context: _dialogs,
-      builder: (context) => AlertDialog(
+      builder: (_) => TicksDialog(
+        what: what,
+        why: why,
+        ticks: ticks,
+        serverName: _serverName,
+      ),
+    );
+    return keep ?? false;
+  }
+
+  /// The open graph as it is now. An agent can go on editing it while a
+  /// question is up, so an answer is only for the state that it was asked of.
+  (GraphDocument, int) get _now => (doc, doc.editor.sequence);
+
+  /// With unsaved changes, asks whether to save them first, again when more
+  /// were made meanwhile. False means stop (the user cancelled, or the save
+  /// did not happen). [again] says that an earlier question came before.
+  Future<bool> _keepOrDrop({bool again = false}) async {
+    for (; mounted && doc.dirty; again = true) {
+      final asked = _now;
+      final answer = await _askToSave(again: again);
+      if (answer == 'drop' && asked == _now) return true;
+      if (answer == 'save' && !await save()) return false;
+      if (answer != 'save' && answer != 'drop') return false;
+    }
+    return mounted;
+  }
+
+  Future<String?> _askToSave({required bool again}) => showDialog<String>(
+    context: _dialogs,
+    builder: (context) {
+      void Function() say(String answer) =>
+          () => Navigator.pop(context, answer);
+      const drop = Text('Don\'t save'), keep = Text('Save');
+      return AlertDialog(
         title: Text('Save changes to ${doc.name}?'),
-        content: const Text('Your changes are lost if you don\'t save them.'),
+        content: Text(
+          '${again ? 'The graph changed while you were asked. ' : ''}'
+          'Your changes are lost if you don\'t save them.',
+        ),
         actions: [
           TextButton(
             key: const ValueKey('ask-cancel'),
-            onPressed: () => Navigator.pop(context, 'cancel'),
+            autofocus: again,
+            onPressed: say('cancel'),
             child: const Text('Cancel'),
           ),
-          TextButton(
-            key: const ValueKey('ask-drop'),
-            onPressed: () => Navigator.pop(context, 'drop'),
-            child: const Text('Don\'t save'),
-          ),
-          FilledButton(
-            key: const ValueKey('ask-save'),
-            onPressed: () => Navigator.pop(context, 'save'),
-            child: const Text('Save'),
-          ),
+          // Right after another question, a double-click on that one must not
+          // answer this one.
+          if (again) ...[
+            LateButton(
+              key: const ValueKey('ask-drop'),
+              plain: true,
+              onPressed: say('drop'),
+              child: drop,
+            ),
+            LateButton(
+              key: const ValueKey('ask-save'),
+              onPressed: say('save'),
+              child: keep,
+            ),
+          ] else ...[
+            TextButton(
+              key: const ValueKey('ask-drop'),
+              onPressed: say('drop'),
+              child: drop,
+            ),
+            FilledButton(
+              key: const ValueKey('ask-save'),
+              onPressed: say('save'),
+              child: keep,
+            ),
+          ],
         ],
-      ),
-    );
-    if (answer == 'drop') return true;
-    if (answer == 'save') return save();
-    return false;
-  }
+      );
+    },
+  );
 
   Future<void> newGraph() async {
     showCanvas();
     if (!await _keepOrDrop()) return;
-    await _clearRecovery();
     _use(GraphDocument(_starter(connections.all.firstOrNull?.id ?? '')));
+    await _clearRecovery();
   }
 
   Future<void> open() async {
     showCanvas();
     if (!await _keepOrDrop()) return;
+    final fine = _now;
     final path = await widget.picker.pickOpen();
     if (path == null) return;
+    final name = path.split(RegExp(r'[\\/]')).last;
+    final String text;
     final LoadResult load;
+    final List<TickedTool> ticks;
     try {
-      load = graphFromText(await storage.readFile(path), types);
+      text = await storage.readFile(path);
+      load = graphFromText(text, types);
+      ticks = ticksIn(load.graph, types);
     } on Object catch (e) {
-      await _tell('Couldn\'t open ${path.split(RegExp(r'[\\/]')).last}', [
+      await _tell('Couldn\'t open $name', [
         e is GraphFormatException ? e.message : '$e',
       ]);
       return;
     }
-    await _clearRecovery();
-    _use(GraphDocument(_editorFor(load.graph), path: path));
+    final known = ticks.isEmpty || trusted.knows(text);
+    final keep =
+        known ||
+        await _keepTicks(
+          shownName(name),
+          'This file wasn\'t saved by this studio as it is now.',
+          ticks,
+        );
+    if (!mounted || fine != _now && !await _keepOrDrop(again: true)) return;
+    // From here to `_use` nothing may wait, or an edit could be lost.
+    if (keep && !known) _trust(text);
+    _use(
+      keep
+          ? GraphDocument(_editorFor(load.graph), path: path)
+          : GraphDocument.unsaved(
+              _editorFor(withoutTicks(load.graph)),
+              path: path,
+            ),
+    );
     canvas.fit();
+    await _clearRecovery();
+    if (!mounted) return;
+    _scheduleAutosave();
     _problems([...load.problems, ..._missing(load.graph)]);
   }
 
@@ -995,14 +1154,18 @@ class DihuangStudioState extends State<DihuangStudio> {
       path = await widget.picker.pickSave(name);
       if (path == null) return false;
     }
+    final saving = doc, sequence = doc.editor.sequence, text = doc.text();
     try {
-      await storage.writeFile(path, doc.text());
+      await storage.writeFile(path, text);
     } on Object catch (e) {
       await _tell('Couldn\'t save ${doc.name}', ['$e']);
       return false;
     }
-    setState(() => doc.markSaved(path!));
+    _trust(text);
+    setState(() => saving.markSaved(path!, sequence: sequence));
     await _clearRecovery();
+    // An agent may have gone on while the file was written.
+    if (mounted) _scheduleAutosave();
     return true;
   }
 
@@ -1056,6 +1219,7 @@ class DihuangStudioState extends State<DihuangStudio> {
             OwnFile.connections => 'your connections',
             OwnFile.servers => 'your MCP servers',
             OwnFile.recovery => 'the copy of unsaved work',
+            OwnFile.trusted => 'the list of graphs you saved here',
           }} are lost.',
           if (error != null) _whyNotSaved(error),
         ],
@@ -1075,8 +1239,10 @@ class DihuangStudioState extends State<DihuangStudio> {
               onPressed: () => Navigator.pop(context, 'stay'),
               child: const Text('Cancel'),
             ),
-            TextButton(
+            // It can follow "Don't save", which is in the same place.
+            LateButton(
               key: const ValueKey('chats-drop'),
+              plain: true,
               onPressed: () => Navigator.pop(context, 'drop'),
               child: const Text('Close anyway'),
             ),
@@ -1154,7 +1320,7 @@ class DihuangStudioState extends State<DihuangStudio> {
     }
     if (!mounted) return;
     if (readClip(text) == null) text = canvas.lastCopy;
-    canvas.paste(text);
+    await canvas.pasteAsking(text);
   }
 
   Future<void> showShortcuts() => showDialog<void>(
@@ -1240,12 +1406,14 @@ class DihuangStudioState extends State<DihuangStudio> {
           ),
         ),
         actions: [
+          // Enter must not send by itself, so Cancel has the focus.
           TextButton(
             key: const ValueKey('approve-cancel'),
+            autofocus: true,
             onPressed: () => Navigator.pop(context, false),
             child: const Text('Cancel'),
           ),
-          FilledButton(
+          LateButton(
             key: const ValueKey('approve-run'),
             onPressed: blocked.isEmpty
                 ? () => Navigator.pop(context, true)
@@ -1560,9 +1728,7 @@ class DihuangStudioState extends State<DihuangStudio> {
             ),
             FilledButton(
               key: const ValueKey('recovery-bring-back'),
-              onPressed: () async {
-                if (await _keepOrDrop()) bringBack();
-              },
+              onPressed: bringBack,
               child: const Text('Bring it back'),
             ),
           ],

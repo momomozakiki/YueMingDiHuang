@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:dihuang_core/dihuang_core.dart';
 import 'package:dihuang_studio/key_store.dart';
+import 'package:dihuang_studio/late_button.dart';
 import 'package:dihuang_studio/main.dart';
 import 'package:dihuang_studio/storage.dart';
 import 'package:flutter/services.dart';
@@ -149,6 +150,7 @@ void main() {
     expect(server.calls, hasLength(1), reason: 'reading needs no yes');
     expect(find.text('Use lend-book on Library?'), findsOneWidget);
     expect(argsShown(tester), contains(r'"to": "Mei\u202e"'));
+    await tester.pump(LateButton.wait);
     await tapKey(tester, 'tool-ask-yes');
     await until(tester, () => s.lastRun != null);
     expect(s.lastRun!.outcome, RunOutcome.done, reason: s.lastRun!.message);

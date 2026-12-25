@@ -111,6 +111,9 @@ Future<(RunResult, Map<String, NodeRunState>)> run(
   return (result, states);
 }
 
+/// The most levels of subgraphs that a file may have.
+const graphLevels = 100;
+
 void main() {
   editorTests();
   group('Subgraph node', () {
@@ -201,6 +204,115 @@ void main() {
       final back = GraphCommand.fromJson(cmd.toJson()) as SetSubgraph;
       expect(back.node, 'n5');
       expect(back.graph, cmd.graph);
+    });
+  });
+
+  group('no edit makes a file that won\'t open again', () {
+    /// [levels] graphs inside each other, the last one empty.
+    Map<String, Object?> nest(int levels) {
+      var g = graphToJson(Graph(id: 'last'));
+      for (var i = 1; i < levels; i++) {
+        final outer = GraphEditor(Graph(id: 'g$i'), registry());
+        outer.graph.nodes['n1'] = Node(
+          id: 'n1',
+          typeId: subgraphNodeTypeId,
+          position: const CanvasPoint(0, 0),
+          subgraph: g,
+        );
+        g = graphToJson(outer.graph);
+      }
+      return g;
+    }
+
+    /// Refuses [edit] and leaves everything as it was.
+    void refused(GraphEditor root, EditResult Function() edit) {
+      final before = graphToText(root.graph), steps = root.undoDepth;
+      final r = edit();
+      expect(r.problems.single.code, 'bad_subgraph');
+      expect(r.problems.single.message, contains('100'));
+      expect(graphToText(root.graph), before);
+      expect(root.undoDepth, steps);
+      expect(graphFromText(before, registry()).graph.nodes, isNotEmpty);
+    }
+
+    /// A Subgraph n1 whose inside has [levels] levels.
+    GraphEditor holding(int levels) => GraphEditor(Graph(id: 'g'), registry())
+      ..applyOne(const AddNode(subgraphNodeTypeId, CanvasPoint(0, 0)))
+      ..applyOne(SetSubgraph('n1', nest(levels)));
+
+    test('by packing the graph over and over', () {
+      final e = GraphEditor(Graph(id: 'g'), registry())
+        ..applyOne(const AddNode(outputNodeTypeId, CanvasPoint(0, 0)));
+      List<GraphCommand> pack() =>
+          collapseToSubgraph(e.graph, e.types, e.graph.nodes.keys)!;
+      for (var i = 0; i < graphLevels; i++) {
+        expect(
+          e.apply(pack(), author: const Author.mcp('x')).problems,
+          isEmpty,
+        );
+      }
+      refused(e, () => e.apply(pack(), author: const Author.mcp('x')));
+      refused(e, () => e.apply(pack()));
+      while (e.undo() != null) {}
+      while (e.redo() != null) {}
+      expect(
+        subgraphDepth(
+          graphFromText(graphToText(e.graph), e.types).graph,
+          e.types,
+        ),
+        graphLevels,
+      );
+    });
+
+    test('from inside a subgraph', () {
+      final e = holding(graphLevels);
+      final deepest = SubgraphEditor(e, List.filled(graphLevels, 'n1'));
+      expect(deepest.open, isTrue);
+      expect(
+        deepest
+            .applyOne(const AddNode(subgraphNodeTypeId, CanvasPoint(0, 0)))
+            .problems,
+        isEmpty,
+      );
+      refused(
+        e,
+        () => deepest.apply(
+          collapseToSubgraph(deepest.graph, deepest.types, ['n1'])!,
+        ),
+      );
+    });
+
+    test('by a paste, or by putting nodes back', () {
+      final clip = readClip(copyNodesText(holding(graphLevels).graph, ['n1']))!;
+      final e = holding(1);
+      final inside = SubgraphEditor(e, ['n1']);
+      const at = CanvasPoint(0, 0);
+      refused(
+        e,
+        () => inside.apply(
+          planPaste(inside.graph, inside.types, clip, at).commands,
+        ),
+      );
+      expect(
+        e.apply(planPaste(e.graph, e.types, clip, at).commands).problems,
+        isEmpty,
+        reason: 'at the top it fits',
+      );
+      refused(
+        e,
+        () => e.applyOne(
+          RestoreItems(
+            nodes: [
+              Node(
+                id: 'n9',
+                typeId: subgraphNodeTypeId,
+                position: at,
+                subgraph: nest(graphLevels + 1),
+              ),
+            ],
+          ),
+        ),
+      );
     });
   });
 

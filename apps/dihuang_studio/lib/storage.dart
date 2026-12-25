@@ -10,7 +10,10 @@ enum OwnFile {
   settings,
   connections,
   servers,
-  recovery;
+  recovery,
+
+  /// Digests of the graphs whose ticked tools the owner stands behind.
+  trusted;
 
   String get fileName => '$name.json';
 
@@ -46,6 +49,10 @@ abstract class StudioStorage {
   /// The MCP servers the person added, kept the same way.
   Future<String?> readServers();
   Future<void> writeServers(String text);
+
+  /// The digests of the graphs whose ticks aren't asked about.
+  Future<String?> readTrusted();
+  Future<void> writeTrusted(String text);
 
   /// From now on, the next write over [file] (or its deletion) first keeps
   /// what is on disk, under a name no earlier copy has. When that can't be
@@ -258,6 +265,11 @@ class DiskStorage implements StudioStorage {
   Future<void> writeServers(String text) => _writeOwn(OwnFile.servers, text);
 
   @override
+  Future<String?> readTrusted() => _read(_own('trusted.json'));
+  @override
+  Future<void> writeTrusted(String text) => _writeOwn(OwnFile.trusted, text);
+
+  @override
   Future<String?> readMcpToken() async =>
       (await _read(_own('mcp_token.txt')))?.trim();
   @override
@@ -399,7 +411,7 @@ class SystemFilePicker implements FilePicker {
 /// Everything in memory, for tests.
 class MemoryStorage implements StudioStorage {
   String? settings, recovery, connections, mcpToken;
-  String? servers;
+  String? servers, trusted;
 
   /// The files that can't be read now, as when another program has them open.
   /// They can't be copied either.
@@ -478,6 +490,14 @@ class MemoryStorage implements StudioStorage {
   Future<void> writeServers(String text) async {
     _keep(OwnFile.servers, servers);
     servers = text;
+  }
+
+  @override
+  Future<String?> readTrusted() async => _readOwn(OwnFile.trusted, trusted);
+  @override
+  Future<void> writeTrusted(String text) async {
+    _keep(OwnFile.trusted, trusted);
+    trusted = text;
   }
 
   @override

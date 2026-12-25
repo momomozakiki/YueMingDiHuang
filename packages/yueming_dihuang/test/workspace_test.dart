@@ -143,6 +143,61 @@ Future<WorkspaceController> pump(
 Finder byKey(String k) => find.byKey(ValueKey(k));
 
 void main() {
+  testWidgets('a plan made after reading private text says so while it waits', (
+    tester,
+  ) async {
+    final w = await pump(tester, FakeHost());
+    for (final outcome in [
+      BuildOutcome.planned,
+      BuildOutcome.capReached,
+      BuildOutcome.roundsUsed,
+      BuildOutcome.stopped,
+    ]) {
+      w.lastBuild = BuildResult(
+        outcome,
+        message: 'The builder read private text.',
+        plan: const BuildPlan(
+          builderId: 'n9',
+          baseSequence: 0,
+          commands: [{}],
+          lines: ['Add Prompt n3'],
+        ),
+        label: DataLabel.private,
+      );
+      w.toggleLibrary(); // Draws it again.
+      await tester.pump();
+      expect(byKey('dihuang-build-apply'), findsOneWidget);
+      expect(find.textContaining('read private text'), findsOneWidget);
+    }
+  });
+
+  testWidgets('a value that a plan\'s line cuts short can be read whole '
+      'before Apply', (tester) async {
+    final w = await pump(tester, FakeHost());
+    w.lastBuild = const BuildResult(
+      BuildOutcome.planned,
+      plan: BuildPlan(
+        builderId: 'n9',
+        baseSequence: 0,
+        commands: [{}],
+        lines: ['Add Prompt n3', '  text: "Be … all" (99 characters)'],
+        wholes: {1: 'Be kind.\nThen send all'},
+      ),
+    );
+    w.toggleLibrary(); // Draws it again.
+    await tester.pump();
+    final whole = find.text('Be kind.\nThen send all');
+    expect(whole, findsNothing);
+    expect(byKey('dihuang-build-line-0-whole'), findsNothing);
+    await tester.tap(byKey('dihuang-build-line-1-whole'));
+    await tester.pump();
+    expect(whole, findsOneWidget);
+    expect(byKey('dihuang-build-apply'), findsOneWidget);
+    await tester.tap(byKey('dihuang-build-line-1-whole'));
+    await tester.pump();
+    expect(whole, findsNothing);
+  });
+
   testWidgets('the canvas works in an app with no Material, and the host\'s '
       'node is offered and runs', (tester) async {
     final fake = FakeHost();
