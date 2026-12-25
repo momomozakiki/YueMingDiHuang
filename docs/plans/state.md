@@ -1457,11 +1457,55 @@ Left for later: tools that edit files or run commands on this PC. They need a sa
 
 Proof: `apps/dihuang_studio/test/chat_tools_test.dart`, and the group "tools" in `chat_screen_test.dart`.
 
-How Agent 1 to 4 were checked: on Linux with Dart 3.14.4, the one in Flutter 3.50.4, but without
-Flutter's engine. The tests of `dihuang_core`, `chat_desk_test.dart`, `chat_library_test.dart` and
-`chat_tools_test.dart` ran. The code and tests of all screens were analyzed against the sources of
-Flutter 3.50.4, but no widget test ran. Not proven: any screen, Windows, a real model, a real MCP server
-and a real bill. Run `bash tool/check.sh` before this goes to main.
+### Agent 1 to 4 together with browser step 1 (25 Dec 2026)
+
+`main` with browser step 1 was merged into `claude/agent-activity`. What the merge had to settle:
+
+- [x] A tool is asked about in a chat with the same words, written-out characters and delayed yes as on
+      the canvas. Each question waits its own second, also right after another one. The reason and the
+      tool's name stand right above the buttons, so they are in view in the smallest window.
+- [x] An action on a website is on record like any other tool, and its question shows in the chat or over
+      the canvas, wherever the run is. No browser exists yet, so only tests with a pretend one ran.
+- [x] A reply in a chat starts out knowing that earlier tools gave text to the chat.
+- [x] There is one list of characters that can't be seen (`unseen.dart`).
+
+What two reviews and the screen test found in the branch, all fixed with a test:
+
+- [x] The thinking about a private answer could go to an online model as public.
+- [x] "New chat" could come back with tools ticked.
+- [x] A tool's answer with two keys in a row made the saved chat unreadable, and the inside of a private
+      key was saved.
+- [x] After Continue the model could miss that a tool had already changed something.
+- [x] Arguments nested thousands deep could break a reply or the list of steps.
+- [x] With "ask on the first message only", a yes to one call also covered a message with many.
+- [x] On the canvas the activity line showed only after the run, not during it.
+
+Checked by `bash tool/check.sh` with Flutter 3.50.4 on Windows 11, and on a real screen with a release
+build, a data folder of its own, and a pretend model, tool server and paid service on this PC. Seen at
+1264 x 681 and at the smallest window, 960 x 600, unless one is named:
+
+- A new chat has no tool ticked, also when the chat before it was empty but had ticks (large).
+- The question before a tool that may change things: No sent nothing, a double-click within the first
+  second did nothing, and a yes sent it exactly once. Two in a row in a chat each waited (large).
+- The activity line and the list of steps matched what the pretend server had logged.
+- Stop during a slow tool, in a chat (large) and on the canvas (small), ended at once and said "1 may
+  have been done". The server did finish that call afterwards.
+- Continue after a stop and after all 8 rounds, and a question about an earlier answer of a tool, sent
+  the model the earlier calls and answers (large). The chat, its steps and its ticks were there after a
+  restart.
+- The questions of browser step 1 about a file from elsewhere, an outside agent's run and a paid message
+  still turn their yes on after a second (small). The paid one names how many calls tools can lead to.
+
+Not proven: a real model, a real MCP server and a real bill; a question about a website on a real screen;
+two chats that ask at once on a real screen; other scalings of the screen than 100%.
+
+Open:
+
+- [ ] After a switch from Chat to Canvas, Ctrl+O and Ctrl+S do nothing until the canvas is clicked. This is
+      in `main` too (seen 25 Dec 2026).
+- [ ] When the message before Continue is itself too long to send along, the record of what its tools did
+      is left out with it.
+- [ ] Before a browser exists: a password typed into an app on this PC would be kept in the chat's steps.
 
 ## The browser steps (25 Dec 2026)
 
