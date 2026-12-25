@@ -9,8 +9,9 @@ import 'package:yueming_dihuang/yueming_dihuang.dart'
 import 'chat_box.dart';
 import 'chat_desk.dart';
 import 'chat_text.dart';
+import 'late_button.dart';
 import 'saving_box.dart';
-import 'tool_ask_dialog.dart' show ToolAskText;
+import 'tool_ask_dialog.dart' show ToolAskText, toolAskTitle, toolAskYes;
 
 /// The chat screen: the chats on the left, the open one in the middle, and
 /// its model, tools, tokens and settings on the right. The right side can be
@@ -846,7 +847,12 @@ class ChatScreenState extends State<ChatScreen> {
                   color: _muted.color,
                 ),
                 const SizedBox(width: 6),
-                Expanded(child: Text(s.name, overflow: TextOverflow.ellipsis)),
+                Expanded(
+                  child: Text(
+                    shownName(s.name),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
                 Text(
                   !s.enabled
                       ? 'off'
@@ -914,7 +920,7 @@ class ChatScreenState extends State<ChatScreen> {
       contentPadding: EdgeInsets.zero,
       controlAffinity: ListTileControlAffinity.leading,
       value: on,
-      title: Text(t.name, overflow: TextOverflow.ellipsis),
+      title: Text(shownName(t.name, max: 128), overflow: TextOverflow.ellipsis),
       subtitle: Text(about),
       onChanged: can
           ? (now) => _desk.setTool(chat.id, server, t, on: now == true)
@@ -1520,7 +1526,18 @@ class _LiveBubble extends StatelessWidget {
               onTap: onTranscript,
               style: chatActivityStyle(context),
             ),
-          if (live.ask case final ask?) _ToolQuestion(ask, live.answer),
+          if (live.ask case final ask?)
+            _ToolQuestion(
+              // One question, one widget: the yes of the next one waits
+              // its own second.
+              key: ObjectKey(ask),
+              ask,
+              // A second click can come before the next question is drawn,
+              // and must not answer that one.
+              (yes) {
+                if (identical(live.ask, ask)) live.answer(yes);
+              },
+            ),
           if (live.text.trim().isNotEmpty)
             Padding(
               padding: EdgeInsets.only(top: live.steps.isEmpty ? 0 : 10),
@@ -1560,7 +1577,7 @@ class _LiveBubble extends StatelessWidget {
 
 /// Asks for one use of a tool, in the chat it belongs to.
 class _ToolQuestion extends StatelessWidget {
-  const _ToolQuestion(this.ask, this.onAnswer);
+  const _ToolQuestion(this.ask, this.onAnswer, {super.key});
   final ToolAsk ask;
   final void Function(bool yes) onAnswer;
 
@@ -1580,20 +1597,20 @@ class _ToolQuestion extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Use ${ask.tool.name} on ${ask.server.name}?',
+            toolAskTitle(ask),
             style: const TextStyle(fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 6),
-          ToolAskText(ask, who: 'The model'),
+          ToolAskText(ask, who: 'The model', span: 'reply'),
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
-              FilledButton(
+              LateButton(
                 key: const ValueKey('chat-tool-yes'),
                 onPressed: () => onAnswer(true),
-                child: const Text('Send once'),
+                child: Text(toolAskYes(ask)),
               ),
               OutlinedButton(
                 key: const ValueKey('chat-tool-no'),
@@ -1602,12 +1619,15 @@ class _ToolQuestion extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Text(
-            'Your yes is for this once. After a no, the model goes on without '
-            'the tool.',
-            style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
-          ),
+          // A question about a site says itself what the yes is good for.
+          if (ask.site == null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Your yes is for this once. After a no, the model goes on '
+              'without the tool.',
+              style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+            ),
+          ],
         ],
       ),
     );

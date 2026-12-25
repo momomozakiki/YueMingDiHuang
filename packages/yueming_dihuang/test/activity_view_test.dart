@@ -1,4 +1,5 @@
 import 'package:dihuang_core/dihuang_core.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yueming_dihuang/yueming_dihuang.dart';
@@ -104,5 +105,60 @@ void main() {
     await tester.pump();
     expect(find.textContaining('wasn\'t kept'), findsOneWidget);
     expect(key('activity-copy-1'), findsNothing);
+  });
+
+  testWidgets('what can\'t be seen is written out, and copied like that', (
+    tester,
+  ) async {
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await pump(
+      tester,
+      ActivityTranscript(
+        steps: [
+          ToolStep(
+            id: 1,
+            round: 1,
+            name: 'look',
+            tool: 'look\u202e',
+            server: 'Store\u200b',
+            note: 'I look\u2066',
+            // What a model wrote that was no JSON is kept as it came.
+            sent: '{"half\u200b":',
+            returned: 'rows\u{e0041}\nmore',
+            status: StepStatus.done,
+            at: DateTime(2026),
+          ),
+        ],
+        style: style,
+      ),
+    );
+    await tester.tap(key('activity-open-1'));
+    await tester.pump();
+    for (final shown in [
+      r'look\u202e on Store\u200b',
+      r'I look\u2066',
+      r'{"half\u200b":',
+      'rows\\u{e0041}\nmore',
+    ]) {
+      expect(find.text(shown), findsOneWidget, reason: shown);
+    }
+    await tester.tap(key('activity-copy-1'));
+    await tester.pump();
+    expect(copied, '{"half\\u200b":\n\nrows\\u{e0041}\nmore');
   });
 }

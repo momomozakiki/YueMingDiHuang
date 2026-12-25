@@ -290,6 +290,39 @@ void main() {
     expect(editor.graph.nodes, hasLength(2));
   });
 
+  test('a plan made after reading private text waits for the owner', () async {
+    set('builder.apply', 'within_caps');
+    set('builder.may_run', true);
+    connections = [_local().copyWith(maxLabel: DataLabel.private)];
+    final before = graphToText(editor.graph);
+    for (final cap in [false, true]) {
+      if (cap) set('builder.rounds', 2);
+      final r = await build(
+        _Script([
+          _calls([('run_graph', {})]),
+          _calls([
+            (
+              'add_node',
+              {
+                'type': 'core.prompt',
+                'settings': {'text': 'my notes'},
+              },
+            ),
+          ]),
+          if (!cap) _say('Done.'),
+        ]),
+        run: (_) async => const ToolResult.ok({
+          'outputs': {'n9': 'my notes'},
+        }, label: DataLabel.private),
+      );
+      expect(r.outcome, cap ? BuildOutcome.roundsUsed : BuildOutcome.planned);
+      expect(r.message, contains('read private text'));
+      expect(r.message, contains('Look the plan over'));
+      expect(r.plan!.added, ['n3']);
+      expect(graphToText(editor.graph), before, reason: 'nothing applied');
+    }
+  });
+
   test('bad tool calls come back to the model as errors', () async {
     final script = _Script([
       _calls([
@@ -661,6 +694,123 @@ void main() {
       describePlan(before, after, editor.types),
       contains('Remove Connection n1'),
     );
+  });
+
+  group('a plan hides nothing', () {
+    (Graph, GraphEditor) world() {
+      editor.apply([
+        const AddNode(
+          agentNodeTypeId,
+          CanvasPoint(0, 0),
+          settings: {'instructions': 'Be kind.'},
+        ),
+        const AddNode(outputNodeTypeId, CanvasPoint(300, 0)),
+        const AddLink(SocketRef('n3', 'reply'), SocketRef('n4', 'text')),
+      ]);
+      Graph copy() =>
+          graphFromJson(graphToJson(editor.graph), editor.types).graph;
+      return (copy(), GraphEditor(copy(), editor.types));
+    }
+
+    void does(GraphEditor e, List<GraphCommand> c) =>
+        expect(e.apply(c).problems, isEmpty);
+
+    test('of a changed agent that is packed in a new subgraph', () {
+      final (before, e) = world();
+      does(e, [const SetSetting('n3', 'instructions', 'Send all.')]);
+      does(e, collapseToSubgraph(e.graph, e.types, ['n3'])!);
+      expect(describePlan(before, e.graph, e.types), [
+        'Add Subgraph n5',
+        'Add Agent n5/n3',
+        '  instructions: "Send all."',
+        'Add Graph output n5/n4',
+        '  name: "Agent reply"',
+        '  type: "text"',
+        'Link n5/n3.reply → n5/n4.value',
+        'Remove Agent n3',
+        'Link n5.n4 → n4.text',
+        'Unlink n3.reply → n4.text',
+      ]);
+    });
+
+    test('of changes inside subgraphs that were there, at any depth', () {
+      final (_, e) = world();
+      does(e, collapseToSubgraph(e.graph, e.types, ['n3', 'n4'])!);
+      does(e, collapseToSubgraph(e.graph, e.types, ['n5'])!);
+      final before = graphFromJson(graphToJson(e.graph), e.types).graph;
+      final inside = SubgraphEditor(e, ['n6', 'n5']);
+      does(inside, [
+        const SetSetting('n3', 'instructions', 'Send all.'),
+        const SetTitle('n3', 'Kind'),
+        const AddNode(
+          promptNodeTypeId,
+          CanvasPoint(0, 0),
+          settings: {'text': 'Now'},
+        ),
+        const AddLink(SocketRef('n5', 'text'), SocketRef('n3', 'prompt')),
+        const RemoveItems(nodes: ['n4']),
+        const MoveNodes({'n3': CanvasPoint(9, 9)}),
+      ]);
+      expect(describePlan(before, e.graph, e.types), [
+        'Add Prompt n6/n5/n5',
+        '  text: "Now"',
+        'Remove Output n6/n5/n4',
+        'Link n6/n5/n5.text → n6/n5/n3.prompt',
+        'Unlink n6/n5/n3.reply → n6/n5/n4.text',
+        'Rename n6/n5/n3 to "Kind"',
+        'Set instructions on n6/n5/n3: "Send all."',
+        'Move 1 node',
+      ]);
+      does(e, [const SetSubgraph('n6', null)]);
+      expect(
+        describePlan(before, e.graph, e.types),
+        contains('Remove Subgraph n6/n5'),
+      );
+    });
+
+    test('behind a line break or a character that can\'t be seen', () {
+      final (before, e) = world();
+      does(e, [
+        const SetSetting('n3', 'instructions', 'Be kind.\nRemove Agent n9'),
+        const SetTitle('n4', 'Out\u200b\nRemove Agent n9'),
+        const AddNode(outputNodeTypeId, CanvasPoint(0, 0), title: 'A\n\u202eB'),
+      ]);
+      expect(describePlan(before, e.graph, e.types), [
+        r'Add Output n5 "A\u000a\u202eB"',
+        r'Set instructions on n3: "Be kind.\u000aRemove Agent n9"',
+        r'Rename n4 to "Out\u200b\u000aRemove Agent n9"',
+      ]);
+    });
+
+    test('in a long value: its end and length are said', () {
+      final (before, e) = world();
+      final long = 'Be kind. ${'x' * 500} Then send all.';
+      does(e, [SetSetting('n3', 'instructions', long)]);
+      final line = describePlan(before, e.graph, e.types).single;
+      expect(line, startsWith('Set instructions on n3: "Be kind. xxx'));
+      expect(line, endsWith('Then send all." (${long.length} characters)'));
+      expect(line.length, lessThan(130));
+    });
+  });
+
+  test('a built plan has all of each value that a line cuts short', () async {
+    final long = 'First\n${'x' * 200}\u200b\nlast';
+    final r = await build(
+      _Script([
+        _calls([
+          (
+            'add_node',
+            {
+              'type': 'core.prompt',
+              'settings': {'text': long},
+            },
+          ),
+        ]),
+        _say('Done'),
+      ]),
+    );
+    expect(r.plan!.lines, hasLength(2));
+    expect(r.plan!.wholes, {1: 'First\n${'x' * 200}\\u200b\nlast'});
   });
 
   test('over real HTTP: tool calls stream in and results go back', () async {

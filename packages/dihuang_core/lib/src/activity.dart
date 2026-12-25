@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'tool_step.dart';
+import 'unseen.dart';
 
 /// How the activity line looks at a glance.
 enum ActivityMark { working, asking, done, problem }
@@ -80,26 +81,33 @@ enum ActivityFilter {
   };
 }
 
-/// The tool of [s] with its server.
-String stepName(ToolStep s) =>
-    s.server.isEmpty ? s.tool : '${s.tool} on ${s.server}';
+/// The tool of [s] with its server, with nothing in the names unseen.
+String stepName(ToolStep s) {
+  final tool = shownName(s.tool, max: 128);
+  return s.server.isEmpty ? tool : '$tool on ${shownName(s.server)}';
+}
 
-/// What [s] sent, on one short line.
+/// What [s] sent, on one short line with nothing in it unseen.
 String stepBrief(ToolStep s, {int most = 120}) {
   Object? json;
   try {
-    json = jsonDecode(s.sent);
+    json = readArguments(s.sent);
   } on FormatException {
     json = s.sent;
   }
   String plain(Object? v) => v is String ? v : jsonEncode(v);
-  final text = switch (json) {
+  final words = switch (json) {
     Map<String, Object?>(length: 1) => plain(json.values.single),
     final Map<String, Object?> m => [
       for (final e in m.entries) '${e.key}: ${plain(e.value)}',
     ].join(', '),
     _ => plain(json),
-  }.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }.replaceAll(RegExp(r'[ \t\r\n]+'), ' ').trim();
+  // Cut first, so a long text isn't gone through for one line of it.
+  final text = showUnseen(
+    String.fromCharCodes(words.runes.take(most + 1)),
+    oneLine: true,
+  );
   final letters = text.runes;
   return letters.length <= most
       ? text

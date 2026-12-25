@@ -96,6 +96,22 @@ void main() {
     expect(brief('{"q":"${'中' * 30}"}'), '${'中' * 19}…');
   });
 
+  test('nothing in the line is unseen', () {
+    final s = ToolStep(
+      id: 1,
+      round: 1,
+      name: 'look',
+      tool: 'look\u202e',
+      server: 'Store\n\u200b',
+      sent: argumentsText({'q': 'a\u200bb\u{e0041}\u3164'}),
+      at: DateTime(2026),
+    );
+    expect(stepName(s), r'look\u202e on Store\u000a\u200b');
+    expect(stepBrief(s), r'a\u200bb\u{e0041}\u3164');
+    final l = ActivitySummary.of([s], live: true)!;
+    expect(showUnseen('${l.head}${l.text}'), '${l.head}${l.text}');
+  });
+
   test('filters', () {
     final all = [
       step(1),

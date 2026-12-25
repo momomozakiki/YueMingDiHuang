@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:dihuang_core/dihuang_core.dart';
 import 'package:flutter/widgets.dart';
 
@@ -131,20 +133,21 @@ class _DihuangWorkspaceState extends State<DihuangWorkspace> {
       builder: (context, _) => LayoutBuilder(
         builder: (context, box) {
           final c = _c;
+          // The plan gives way to the lines on what the agents did.
+          final planRoom = box.maxHeight - _agentLinesHeight(_agentsOf(c));
           return Column(
             children: [
               if (widget.runButtons) _RunButtons(controller: c, theme: _theme),
               if (c.running || c.lastRun != null)
                 _RunLine(controller: c, theme: _theme),
-              if (c.running || c.lastRun != null)
-                ..._activity(c, box.maxHeight),
+              ..._activity(c, box.maxHeight),
               if (c.building != null || c.lastBuild != null)
                 _BuildLine(
                   controller: c,
                   theme: _theme,
                   scroll: _planScroll,
-                  planHeight: _planHeight(box.maxHeight),
-                  edge: _planEdge(box.maxHeight),
+                  planHeight: _planHeight(planRoom),
+                  edge: _planEdge(planRoom),
                 ),
               Expanded(
                 child: LayoutBuilder(
@@ -160,32 +163,46 @@ class _DihuangWorkspaceState extends State<DihuangWorkspace> {
 
   // ---- what the agents did ----------------------------------------------------
 
-  /// A line for each agent that used tools in this run or the last, and the
-  /// transcript of the one that was clicked.
-  List<Widget> _activity(WorkspaceController c, double height) {
-    final agents = [
+  /// The agents that used tools in this run or the last.
+  List<MapEntry<String, NodeRunState>> _agentsOf(WorkspaceController c) => [
+    if (c.running || c.lastRun != null)
       for (final e in c.allRunStates.entries)
         if (e.value.steps.isNotEmpty) e,
-    ];
+  ];
+
+  /// Many agents scroll, so the canvas keeps its room.
+  static const _agentLinesMost = 120.0;
+
+  /// About how high the lines of [agents] are together.
+  double _agentLinesHeight(List<Object> agents) =>
+      math.min(_agentLinesMost, agents.length * 38);
+
+  /// A line for each of the agents that used tools, and the transcript of the
+  /// one that was clicked.
+  List<Widget> _activity(WorkspaceController c, double height) {
+    final agents = _agentsOf(c);
     if (agents.isEmpty) return const [];
     final style = ActivityStyle.canvas(_theme);
     final open = agents.where((e) => e.key == _transcript).firstOrNull;
     final plan = c.building != null || c.lastBuild != null
-        ? _planHeight(height)
+        ? _planHeight(height - _agentLinesHeight(agents))
         : 0.0;
     final room =
-        height - DihuangWorkspace.canvasMinHeight - _linesHeight - plan;
+        height -
+        DihuangWorkspace.canvasMinHeight -
+        _linesHeight -
+        _agentLinesHeight(agents) -
+        plan;
     return [
       ConstrainedBox(
-        // Many agents scroll, so the canvas keeps its room.
-        constraints: const BoxConstraints(maxHeight: 120),
+        constraints: const BoxConstraints(maxHeight: _agentLinesMost),
         child: SingleChildScrollView(
           child: Column(
             children: [
               for (final MapEntry(key: id, value: s) in agents)
                 ActivityLine(
                   key: ValueKey('dihuang-activity-$id'),
-                  who: agents.length == 1 ? '' : id,
+                  who: agents.length == 1 ? '' : shownName(id),
                   steps: s.steps,
                   live: s.status == NodeRunStatus.running,
                   stopped: s.status == NodeRunStatus.stopped,
@@ -691,18 +708,12 @@ class _BuildLine extends StatelessWidget {
                     shrinkWrap: true,
                     children: [
                       for (final (i, line) in plan.lines.indexed)
-                        Text(
-                          line.startsWith(' ') ? '    ${line.trim()}' : line,
-                          key: ValueKey('dihuang-build-line-$i'),
-                          style: TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 12,
-                            color:
-                                line.startsWith('Remove') ||
-                                    line.startsWith('Unlink')
-                                ? const Color(0xFFE8A0A0)
-                                : null,
-                          ),
+                        _PlanLine(
+                          key: ValueKey((plan, i)),
+                          name: 'dihuang-build-line-$i',
+                          line: line,
+                          whole: plan.wholes[i],
+                          theme: theme,
                         ),
                     ],
                   ),
@@ -711,6 +722,83 @@ class _BuildLine extends StatelessWidget {
               ],
             )
           : null,
+    );
+  }
+}
+
+/// One line of a plan. When it cuts a value short, a click on "Show all" shows
+/// all of it in a box of its own, where no part of it looks like a line.
+class _PlanLine extends StatefulWidget {
+  const _PlanLine({
+    super.key,
+    required this.name,
+    required this.line,
+    required this.whole,
+    required this.theme,
+  });
+
+  /// The key of the line's text.
+  final String name;
+  final String line;
+  final String? whole;
+  final CanvasTheme theme;
+
+  @override
+  State<_PlanLine> createState() => _PlanLineState();
+}
+
+class _PlanLineState extends State<_PlanLine>
+    with AutomaticKeepAliveClientMixin {
+  bool _open = false;
+
+  // An open one stays open when it is scrolled out of view.
+  @override
+  bool get wantKeepAlive => _open;
+
+  void _toggle() {
+    setState(() => _open = !_open);
+    updateKeepAlive();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final line = widget.line, whole = widget.whole;
+    const style = TextStyle(fontFamily: 'monospace', fontSize: 12);
+    final text = Text(
+      line.startsWith(' ') ? '    ${line.trim()}' : line,
+      key: ValueKey(widget.name),
+      style: line.startsWith('Remove') || line.startsWith('Unlink')
+          ? style.copyWith(color: const Color(0xFFE8A0A0))
+          : style,
+    );
+    if (whole == null) return text;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        text,
+        Padding(
+          padding: const EdgeInsets.only(left: 28, top: 2, bottom: 4),
+          child: WorkspaceButton(
+            key: ValueKey('${widget.name}-whole'),
+            label: _open ? 'Show less' : 'Show all of it',
+            onTap: _toggle,
+            theme: widget.theme,
+          ),
+        ),
+        if (_open)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(left: 28, bottom: 6),
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: widget.theme.background,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: widget.theme.nodeBorder),
+            ),
+            child: Text(whole, style: style),
+          ),
+      ],
     );
   }
 }

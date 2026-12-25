@@ -516,12 +516,29 @@ class ChatDesk extends ChangeNotifier {
         limits,
         boxes,
         context,
+        _memoryOf(next.messages.skip(out.leftOut)),
       ).whenComplete(() => _work.remove(work));
       _work.add(work);
       return true;
     } finally {
       _asking.remove(id);
     }
+  }
+
+  /// What a reply starts out knowing for the rules on websites: that tools
+  /// gave text to the [messages] it is sent. A reply can carry on what a tool
+  /// said, so it counts also when the steps themselves aren't sent along.
+  static RunMemory _memoryOf(Iterable<SavedMessage> messages) {
+    final memory = RunMemory();
+    for (final m in messages) {
+      for (final s in m.steps) {
+        if (s.server.isEmpty || s.status == StepStatus.notRun) continue;
+        // A step keeps the server's name and not its site, so this is never
+        // the name of a site: it counts as from elsewhere, which asks more.
+        memory.heard('earlier ${s.server}', s.label);
+      }
+    }
+    return memory;
   }
 
   Future<void> _reply(
@@ -533,6 +550,7 @@ class ChatDesk extends ChangeNotifier {
     RunLimits limits,
     List<McpBox> boxes,
     int? context,
+    RunMemory memory,
   ) async {
     SavedMessage reply(
       ChatResult r, {
@@ -607,6 +625,7 @@ class ChatDesk extends ChangeNotifier {
           boxes,
           limits: tools,
           agent: id,
+          run: memory,
           tell: (_, _) {},
           stop: live.stop,
           ask: live._question,

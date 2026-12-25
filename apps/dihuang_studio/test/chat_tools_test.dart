@@ -39,6 +39,63 @@ class _Session implements ToolSession {
   Future<void> close() async => world.closed++;
 }
 
+final _openPage = KnownTool(
+  name: 'open_page',
+  readOnly: true,
+  digest: 'c' * 64,
+);
+final _readPage = KnownTool(
+  name: 'read_page',
+  readOnly: true,
+  digest: 'd' * 64,
+);
+
+/// A pretend browser, on whatever page it is told to open.
+class _Browser implements ToolSession, SiteSession {
+  String page = '';
+  final done = <String>[];
+  Map<String, Object?> _args = const {};
+
+  @override
+  List<OfferedTool> get offered => [
+    for (final t in [_openPage, _readPage])
+      OfferedTool(t, t.name, const {'type': 'object'}),
+  ];
+
+  @override
+  Future<SiteTarget> describe(
+    String name,
+    Map<String, Object?> args, {
+    required Duration time,
+    StopSignal? stop,
+  }) async {
+    _args = args;
+    return SiteTarget(token: name, page: page, frame: page);
+  }
+
+  @override
+  Future<SiteAnswer> act(
+    String token, {
+    required Duration time,
+    StopSignal? stop,
+  }) async {
+    done.add(token);
+    page = _args['address'] as String? ?? page;
+    return SiteAnswer('Words of $page', page: page);
+  }
+
+  @override
+  Future<ToolAnswer> call(
+    String name,
+    Map<String, Object?> args, {
+    required Duration time,
+    StopSignal? stop,
+  }) => throw StateError('the rules were passed by');
+
+  @override
+  Future<void> close() async {}
+}
+
 class _World {
   _World({
     DataLabel label = DataLabel.private,
@@ -92,7 +149,7 @@ class _World {
     wait: (_) async {},
     servers: ServerAccess(
       library: servers,
-      open: (_) async => _Session(this),
+      open: (s) async => s.id == 'browser' ? _Browser() : _Session(this),
       ask: (_, _) => throw StateError('a chat asks in the chat'),
       problem: (_) => null,
     ),
@@ -106,13 +163,18 @@ class _World {
       desk.setTool(id, 'store', t, on: on);
 
   /// The model asks for [tool].
-  Future<void> uses(String tool, {String says = '', int tokens = 10}) async {
+  Future<void> uses(
+    String tool, {
+    String says = '',
+    int tokens = 10,
+    String args = '{"q":"x"}',
+  }) async {
     chat.finish(
       ChatResult.ok(
         content: says,
         inputTokens: tokens,
         outputTokens: 1,
-        toolCalls: [ChatToolCall('same', tool, '{"q":"x"}')],
+        toolCalls: [ChatToolCall('same', tool, args)],
       ),
     );
     await settle();
@@ -389,4 +451,66 @@ void main() {
       expect(w.closed, 1);
     },
   );
+
+  test('a website is asked about in the chat, and a tool of an earlier reply '
+      'counts as text from elsewhere', () async {
+    const own = 'http://localhost:3000';
+    // Public, so that it is where the text came from that counts, and not
+    // how private it is.
+    final w = _made(_World(label: DataLabel.public));
+    w.servers.add(
+      ToolServer(
+        id: 'browser',
+        name: 'Browser',
+        kind: 'other',
+        address: 'http://127.0.0.1:9/mcp',
+        label: DataLabel.public,
+        tools: [_openPage, _readPage],
+      ),
+      localAnyHost: false,
+    );
+    w.desk
+      ..setTool(w.id, 'browser', _openPage, on: true)
+      ..setTool(w.id, 'browser', _readPage, on: true);
+
+    /// Opens a page, reads it, and gives back why each was asked.
+    Future<List<Set<SiteReason>?>> visit() async {
+      await w.desk.send(w.id, 'Look at my app');
+      await settle();
+      final asked = <Set<SiteReason>?>[];
+      for (final (tool, args) in [
+        ('open_page', '{"address":"$own"}'),
+        ('read_page', '{}'),
+      ]) {
+        await w.uses(tool, args: args);
+        asked.add(w.live.ask?.site!.reasons);
+        w.live.answer(true);
+        await settle();
+      }
+      await w.says('Seen.');
+      expect(w.last.steps.map((s) => s.status), [
+        StepStatus.done,
+        StepStatus.done,
+      ]);
+      return asked;
+    }
+
+    expect(await visit(), [
+      {SiteReason.newApp},
+      null,
+    ]);
+    w.desk.create();
+    w.desk
+      ..setTool(w.id, 'browser', _openPage, on: true)
+      ..setTool(w.id, 'browser', _readPage, on: true)
+      ..setTool(w.id, 'store', _look, on: true);
+    await w.desk.send(w.id, 'How many?');
+    await settle();
+    await w.uses('look');
+    await w.says('Three.');
+    expect(await visit(), [
+      {SiteReason.newApp, SiteReason.otherText},
+      {SiteReason.otherText},
+    ]);
+  });
 }

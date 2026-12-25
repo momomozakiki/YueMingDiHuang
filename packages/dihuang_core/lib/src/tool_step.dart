@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'connection.dart' show DataLabel;
 import 'key_shape.dart';
+import 'unseen.dart';
 
 /// How far one use of a tool got.
 enum StepStatus {
@@ -141,6 +142,7 @@ class ToolStep {
     String? returned,
     DataLabel? label,
     Duration? took,
+    bool? online,
   }) => ToolStep._(
     id: id,
     round: round,
@@ -157,7 +159,7 @@ class ToolStep {
     code: code ?? this.code,
     took: took ?? this.took,
     changes: changes,
-    online: online,
+    online: online ?? this.online,
     contentsKept: contentsKept,
   );
 
@@ -269,23 +271,25 @@ class ToolStep {
   String toString() => '$id $tool: ${status.name}';
 }
 
-/// [args] as text that a person can read, with characters that can't be seen
-/// or that turn the direction of text around written out.
+/// [args] as text that a person can read, with nothing in them unseen.
 String argumentsText(Object? args) =>
-    const JsonEncoder.withIndent('  ')
-        .convert(args)
-        .replaceAllMapped(
-          _unseen,
-          (m) => [
-            for (final unit in m[0]!.codeUnits)
-              '\\u${unit.toRadixString(16).padLeft(4, '0')}',
-          ].join(),
-        );
+    showUnseen(const JsonEncoder.withIndent('  ').convert(args));
 
-// The blanks and marks that show nothing, as whole code points.
-final _unseen = RegExp(
-  '[\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f'
-  '\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0'
-  '\ufff9-\ufffb\u{e0000}-\u{e0fff}]',
-  unicode: true,
+/// Reads what [argumentsText] wrote. Throws a [FormatException] when [text] is
+/// something else, or was cut short.
+Object? readArguments(String text) => jsonDecode(
+  // JSON has no `\u{e0041}`. A backslash before it is taken along, so that
+  // text which only looks like such a code stays text.
+  text.replaceAllMapped(_escape, (m) {
+    final code = m[1];
+    if (code == null) return m[0]!;
+    return [
+      for (final unit in String.fromCharCode(
+        int.parse(code, radix: 16),
+      ).codeUnits)
+        '\\u${unit.toRadixString(16).padLeft(4, '0')}',
+    ].join();
+  }),
 );
+
+final _escape = RegExp(r'\\u\{(10[0-9a-f]{4}|[1-9a-f][0-9a-f]{4})\}|\\.');

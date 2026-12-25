@@ -466,7 +466,7 @@ class _NodeCanvasState extends State<NodeCanvas> {
     }
     if (!mounted) return;
     if (readClip(text) == null) text = _c.lastCopy;
-    _c.paste(text, keepIncoming: keepIncoming);
+    await _c.pasteAsking(text, keepIncoming: keepIncoming);
   }
 
   // ---- group title --------------------------------------------------------

@@ -91,6 +91,21 @@ Future<ToolLoopResult> _loop(
 );
 
 void main() {
+  test('a model gets back exactly what it sent, also what can\'t be seen', () {
+    const args = {'q': 'flag \u{e0067}\u200b'};
+    final sent = chatToSend(
+      _chat([
+        _me('Look'),
+        _it('Yes', steps: [_step(1, sent: argumentsText(args))]),
+        _me('Again'),
+      ]),
+      limit: 10000,
+      tools: true,
+    );
+    final call = sent.messages.expand((m) => m.toolCalls).single;
+    expect(jsonDecode(call.arguments), args);
+  });
+
   group('the file', () {
     test('keeps the steps, the labels, the ticks and the tokens', () {
       final c = _chat(

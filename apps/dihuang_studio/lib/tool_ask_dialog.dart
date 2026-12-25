@@ -2,6 +2,10 @@ import 'package:dihuang_core/dihuang_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'exact_text.dart';
+import 'late_button.dart';
+import 'site_question.dart';
+
 /// Asks the owner about one use of a tool, and shows exactly what would be
 /// sent. It goes away by itself when the run stops.
 class ToolAskDialog extends StatefulWidget {
@@ -46,19 +50,18 @@ class _ToolAskDialogState extends State<ToolAskDialog> {
   @override
   Widget build(BuildContext context) {
     final a = widget.ask;
-    final t = Theme.of(context);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): () => _answer(false),
       },
-      child: _dialog(a, t),
+      child: _dialog(a),
     );
   }
 
-  Widget _dialog(ToolAsk a, ThemeData t) {
+  Widget _dialog(ToolAsk a) {
     return AlertDialog(
       key: const ValueKey('tool-ask'),
-      title: Text('Use ${a.tool.name} on ${a.server.name}?'),
+      title: Text(toolAskTitle(a)),
       content: SizedBox(
         width: 520,
         child: SingleChildScrollView(
@@ -66,12 +69,15 @@ class _ToolAskDialogState extends State<ToolAskDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              ToolAskText(a, who: 'Node ${a.agent}'),
-              const SizedBox(height: 12),
-              const Text(
-                'Your yes is for this once. After a no, an agent goes on '
-                'without the tool.',
-              ),
+              ToolAskText(a, who: 'Node ${shownName(a.agent)}'),
+              // A question about a site says itself what the yes is good for.
+              if (a.site == null) ...[
+                const SizedBox(height: 12),
+                const Text(
+                  'Your yes is for this once. After a no, an agent goes on '
+                  'without the tool.',
+                ),
+              ],
             ],
           ),
         ),
@@ -92,28 +98,49 @@ class _ToolAskDialogState extends State<ToolAskDialog> {
           onPressed: () => _answer(false),
           child: const Text('No'),
         ),
-        FilledButton(
+        LateButton(
           key: const ValueKey('tool-ask-yes'),
           onPressed: () => _answer(true),
-          child: const Text('Send once'),
+          child: Text(toolAskYes(a)),
         ),
       ],
     );
   }
 }
 
-/// Why a use of a tool is asked about, and exactly what would be sent.
+/// The title of the question [a], and the word on its yes. The dialog and the
+/// chat ask the same.
+String toolAskTitle(ToolAsk a) => switch (a.site) {
+  final site? => siteTitle(site),
+  null =>
+    'Use ${shownName(a.tool.name, max: 128)} on '
+        '${shownName(a.server.name)}?',
+};
+String toolAskYes(ToolAsk a) => a.site == null ? 'Send once' : 'Yes';
+
+/// Why a use of a tool is asked about, and exactly what would be sent or done.
 class ToolAskText extends StatelessWidget {
-  const ToolAskText(this.ask, {super.key, required this.who});
+  const ToolAskText(
+    this.ask, {
+    super.key,
+    required this.who,
+    this.span = 'run',
+  });
   final ToolAsk ask;
 
-  /// Who wants to send it.
+  /// Who wants to send it, for a person to read.
   final String who;
+
+  /// What a yes to a website can last for: a run, or a reply in a chat.
+  final String span;
 
   @override
   Widget build(BuildContext context) {
     final a = ask;
     final t = Theme.of(context);
+    if (a.site case final site?) {
+      return SiteQuestion(facts: site, who: who, span: span);
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -126,31 +153,12 @@ class ToolAskText extends StatelessWidget {
         if (a.reasons.contains(ToolAskReason.mayLeakPrivate))
           Text(
             '• Some of what was read so far is private, and this '
-            'goes to ${a.server.isBuiltIn ? 'the internet' : a.server.uri?.host ?? a.server.address}.',
+            'goes to ${a.server.isBuiltIn ? 'the internet' : shownName(a.server.uri?.host ?? a.server.address, max: 200)}.',
           ),
         const SizedBox(height: 12),
         Text('$who wants to send this:', style: t.textTheme.bodySmall),
         const SizedBox(height: 4),
-        Container(
-          width: double.infinity,
-          constraints: const BoxConstraints(maxHeight: 260),
-          padding: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: t.colorScheme.surfaceContainerHighest,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: SingleChildScrollView(
-            child: SelectableText(
-              a.argsText,
-              key: const ValueKey('tool-ask-args'),
-              style: const TextStyle(
-                fontFamily: 'Consolas',
-                fontFamilyFallback: ['monospace'],
-                fontSize: 13,
-              ),
-            ),
-          ),
-        ),
+        ExactText(a.argsText, name: 'tool-ask-args'),
       ],
     );
   }

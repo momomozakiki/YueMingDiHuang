@@ -143,6 +143,61 @@ Future<WorkspaceController> pump(
 Finder byKey(String k) => find.byKey(ValueKey(k));
 
 void main() {
+  testWidgets('a plan made after reading private text says so while it waits', (
+    tester,
+  ) async {
+    final w = await pump(tester, FakeHost());
+    for (final outcome in [
+      BuildOutcome.planned,
+      BuildOutcome.capReached,
+      BuildOutcome.roundsUsed,
+      BuildOutcome.stopped,
+    ]) {
+      w.lastBuild = BuildResult(
+        outcome,
+        message: 'The builder read private text.',
+        plan: const BuildPlan(
+          builderId: 'n9',
+          baseSequence: 0,
+          commands: [{}],
+          lines: ['Add Prompt n3'],
+        ),
+        label: DataLabel.private,
+      );
+      w.toggleLibrary(); // Draws it again.
+      await tester.pump();
+      expect(byKey('dihuang-build-apply'), findsOneWidget);
+      expect(find.textContaining('read private text'), findsOneWidget);
+    }
+  });
+
+  testWidgets('a value that a plan\'s line cuts short can be read whole '
+      'before Apply', (tester) async {
+    final w = await pump(tester, FakeHost());
+    w.lastBuild = const BuildResult(
+      BuildOutcome.planned,
+      plan: BuildPlan(
+        builderId: 'n9',
+        baseSequence: 0,
+        commands: [{}],
+        lines: ['Add Prompt n3', '  text: "Be … all" (99 characters)'],
+        wholes: {1: 'Be kind.\nThen send all'},
+      ),
+    );
+    w.toggleLibrary(); // Draws it again.
+    await tester.pump();
+    final whole = find.text('Be kind.\nThen send all');
+    expect(whole, findsNothing);
+    expect(byKey('dihuang-build-line-0-whole'), findsNothing);
+    await tester.tap(byKey('dihuang-build-line-1-whole'));
+    await tester.pump();
+    expect(whole, findsOneWidget);
+    expect(byKey('dihuang-build-apply'), findsOneWidget);
+    await tester.tap(byKey('dihuang-build-line-1-whole'));
+    await tester.pump();
+    expect(whole, findsNothing);
+  });
+
   testWidgets('the canvas works in an app with no Material, and the host\'s '
       'node is offered and runs', (tester) async {
     final fake = FakeHost();
@@ -355,6 +410,59 @@ void main() {
       localAnyHost: false,
     );
     expect(w.canvas.connectionOptions.map((o) => o.id), ['c', 'd']);
+  });
+
+  testWidgets('the run, what its agents did, a transcript and a long plan fit '
+      'the smallest window together', (tester) async {
+    final fake = FakeHost();
+    final w = await pump(tester, fake);
+    await w.run();
+    fake.settings.change('canvas.plan_height', 800, author: Author.owner);
+    w.allRunStates = {
+      for (final id in ['n3', 'n5', 'n6', 'n7'])
+        id: NodeRunState(
+          NodeRunStatus.done,
+          steps: [
+            for (var i = 1; i < 9; i++)
+              ToolStep(
+                id: i,
+                round: i,
+                name: 'look',
+                server: 'Store',
+                status: StepStatus.done,
+                at: DateTime(2026),
+              ),
+          ],
+        ),
+    };
+    w.lastBuild = BuildResult(
+      BuildOutcome.planned,
+      message:
+          'The builder read private text, so a setting in this plan may '
+          'hold some of it, and agents can read settings. Look the plan over '
+          'before you apply it.',
+      plan: BuildPlan(
+        builderId: 'n9',
+        baseSequence: 0,
+        commands: const [{}],
+        lines: [for (var i = 0; i < 60; i++) 'Add Prompt n$i'],
+      ),
+      label: DataLabel.private,
+    );
+    // The window is 960 x 600; the studio's bars take some of the height.
+    tester.view.physicalSize = const Size(960, 500);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    double canvas() => tester.getSize(find.byType(NodeCanvas)).height;
+    expect(canvas(), greaterThan(150));
+    await tester.tap(byKey('dihuang-activity-n3'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(byKey('dihuang-transcript').hitTestable(), findsOneWidget);
+    expect(byKey('dihuang-build-apply').hitTestable(), findsOneWidget);
+    expect(canvas(), greaterThan(75));
   });
 
   testWidgets('opening another graph clears the old run', (tester) async {

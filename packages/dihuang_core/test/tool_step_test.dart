@@ -74,6 +74,7 @@ Future<(ToolBelt, List<ToolStep>)> _belt(
     ],
     limits: limits,
     agent: 'Chat',
+    run: RunMemory(),
     tell: (_, _) {},
     stop: stop,
     ask: (_, _) => ask == null ? Future.value(true) : ask(),
@@ -370,7 +371,20 @@ void main() {
   test('characters that can\'t be seen are written out', () {
     expect(
       argumentsText({'a': 'x\u200by\u{e0041}z\ufe0f\u3164中'}),
-      '{\n  "a": "x\\u200by\\udb40\\udc41z\\ufe0f\\u3164中"\n}',
+      '{\n  "a": "x\\u200by\\u{e0041}z\\ufe0f\\u3164中"\n}',
     );
+  });
+
+  test('arguments are read back as they were sent', () {
+    for (final args in [
+      {'a': 'x\u200by\u{e0041}z\ufe0f\u3164中 😀'},
+      {'a': r'only looks like \u{e0041}', r'b\': r'\\u{e0041}'},
+      {'a': '\u{10ffff}\u{10000}'},
+    ]) {
+      expect(readArguments(argumentsText(args)), args);
+    }
+    for (final odd in [r'{"a":"\u{ffffff}"}', '{"half":']) {
+      expect(() => readArguments(odd), throwsFormatException);
+    }
   });
 }

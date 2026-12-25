@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'commands.dart';
 import 'graph.dart';
 import 'graph_format.dart';
+import 'node_json.dart';
 import 'node_type.dart';
 import 'problem.dart';
 
@@ -44,6 +45,11 @@ LoadResult graphFromText(String text, NodeTypeRegistry types) {
   }
   if (json is! Map) {
     throw const GraphFormatException('This file is not a graph.');
+  }
+  if (nestsTooDeep(json)) {
+    throw const GraphFormatException(
+      'This file has graphs more than $graphLevelsMax levels deep.',
+    );
   }
   return graphFromJson(json.cast<String, Object?>(), types);
 }

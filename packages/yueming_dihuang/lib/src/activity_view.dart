@@ -318,7 +318,7 @@ class _ActivityTranscriptState extends State<ActivityTranscript> {
         if (s.note.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 10, 8, 4),
-            child: Text(s.note),
+            child: Text(showUnseen(s.note)),
           ),
         _Press(
           key: ValueKey('activity-open-${s.id}'),
@@ -399,7 +399,10 @@ class _ActivityTranscriptState extends State<ActivityTranscript> {
                 _copied == s.id ? 'Copied' : 'Copy',
                 () async {
                   await Clipboard.setData(
-                    ClipboardData(text: '${s.sent}\n\n${s.returned}'.trim()),
+                    // As it is shown, so nothing unseen goes along.
+                    ClipboardData(
+                      text: showUnseen('${s.sent}\n\n${s.returned}'.trim()),
+                    ),
                   );
                   if (mounted) setState(() => _copied = s.id);
                 },
@@ -428,7 +431,7 @@ class _ActivityTranscriptState extends State<ActivityTranscript> {
             borderRadius: BorderRadius.circular(6),
           ),
           child: Text(
-            text,
+            showUnseen(text),
             style: const TextStyle(
               fontFamily: 'Consolas',
               fontFamilyFallback: ['monospace'],

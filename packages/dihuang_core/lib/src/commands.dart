@@ -1,5 +1,7 @@
+import 'author.dart';
 import 'graph.dart';
 import 'graph_file.dart';
+import 'node_json.dart';
 import 'node_type.dart';
 import 'problem.dart';
 import 'subgraph.dart' show subgraphNodeTypeId;
@@ -117,6 +119,10 @@ sealed class GraphCommand {
       'set_subgraph' => SetSubgraph(
         json['node'] as String,
         (json['graph'] as Map?)?.cast<String, Object?>(),
+      ),
+      'set_writers' => SetWriters(
+        json['node'] as String,
+        writersFromCommand(json['by']),
       ),
       final op => throw FormatException('unknown command "$op"'),
     };
@@ -640,8 +646,42 @@ class SetSetting extends GraphCommand {
     } else {
       settings[key] = value;
     }
-    graph.nodes[node] = n.copyWith(settings: Map.unmodifiable(settings));
-    return CommandOutcome.ok([SetSetting(node, key, before)], touched: [node]);
+    // Whoever sets it now, the mark of who wrote it before no longer holds.
+    // The editor marks it again when an agent does.
+    final marked = n.writers.containsKey(key);
+    graph.nodes[node] = n.copyWith(
+      settings: Map.unmodifiable(settings),
+      writers: marked ? (Map.of(n.writers)..remove(key)) : null,
+    );
+    return CommandOutcome.ok(
+      [SetSetting(node, key, before), if (marked) SetWriters(node, n.writers)],
+      touched: [node],
+    );
+  }
+}
+
+/// Says which settings of a node an agent wrote last. Part of undo and paste;
+/// after an agent's own edit, the editor works the marks out by itself.
+class SetWriters extends GraphCommand {
+  const SetWriters(this.node, this.writers);
+  final String node;
+  final Map<String, Author> writers;
+
+  @override
+  String get op => 'set_writers';
+
+  @override
+  Map<String, Object?> argsJson() => {
+    'node': node,
+    'by': writersToJson(writers),
+  };
+
+  @override
+  CommandOutcome apply(Graph graph, NodeTypeRegistry types) {
+    final n = graph.nodes[node];
+    if (n == null) return CommandOutcome.refused([_noNode(node)]);
+    graph.nodes[node] = n.copyWith(writers: Map.unmodifiable(writers));
+    return CommandOutcome.ok([SetWriters(node, n.writers)], touched: [node]);
   }
 }
 
@@ -722,6 +762,18 @@ class SetSubgraph extends GraphCommand {
       ]);
     }
     final value = this.graph;
+    // With the graph it goes into, or the file wouldn't open again. An editor
+    // of an inner graph sets each level outwards, so the top one is checked.
+    if (value != null &&
+        nestsTooDeep({
+          'nodes': [
+            {'subgraph': value},
+          ],
+        })) {
+      return CommandOutcome.refused([
+        GraphProblem('bad_subgraph', graphTooDeepText, ids: [node]),
+      ]);
+    }
     if (value != null) {
       try {
         graphFromJson(value, types);

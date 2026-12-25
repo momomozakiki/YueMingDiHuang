@@ -6,11 +6,17 @@ was reproduced by running the app. "Unproven" marks what the reviewer could not 
 
 ## Privacy and keys
 
+- **Approval dialog hides some characters.** `_unseen` in `packages/dihuang_core/lib/src/mcp_box.dart`
+  misses Unicode tag characters (U+E0000 to U+E007F), variation selectors (U+FE00 to U+FE0F) and
+  blanks such as U+3164. Fix: escape them too, by whole code point.
+  **Fixed 25 Dec 2026** (step 1 of the browser work).
 - **Ticks in an opened graph file are trusted.** `open()` in `apps/dihuang_studio/lib/main.dart`: a
   graph from someone else can arrive with tools already ticked. Fix: list them and ask, or clear them.
+  **Fixed 25 Dec 2026** (step 1 of the browser work).
 - **A Builder can turn private text into a node setting.** With `builder.may_run` on, it could write
   run text into a setting, which `get_graph` then shows as public. Fix: when `BuildResult.label` is
   above public, don't apply by itself, and warn in the plan.
+  **Fixed 25 Dec 2026** (step 1 of the browser work).
 - **A copy of damaged JSON can keep a key.** `packages/dihuang_core/lib/src/file_keys.dart` misses a
   key without a known shape when its field name is followed by a comma or bracket, or has no colon.
 - **Slow on odd files (unproven).** The trimming regex in `_loose`, same file, is quadratic on a very

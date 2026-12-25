@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'author.dart';
 import 'viewport.dart';
 
 /// A point in canvas space (not screen pixels).
@@ -71,6 +72,7 @@ class Node {
     this.collapsed = false,
     this.settings = const {},
     this.subgraph,
+    this.writers = const {},
   });
 
   final String id;
@@ -89,6 +91,9 @@ class Node {
   /// Null for every other node, and for an empty Subgraph.
   final Map<String, Object?>? subgraph;
 
+  /// The agent that last wrote a setting, for those that one did.
+  final Map<String, Author> writers;
+
   Node copyWith({
     CanvasPoint? position,
     String? title,
@@ -97,6 +102,7 @@ class Node {
     Map<String, Object?>? settings,
     Map<String, Object?>? subgraph,
     bool clearSubgraph = false,
+    Map<String, Author>? writers,
   }) => Node(
     id: id,
     typeId: typeId,
@@ -106,6 +112,7 @@ class Node {
     collapsed: collapsed ?? this.collapsed,
     settings: settings ?? this.settings,
     subgraph: clearSubgraph ? null : (subgraph ?? this.subgraph),
+    writers: writers ?? this.writers,
   );
 
   Map<String, Object?> toJson() => {
@@ -117,6 +124,7 @@ class Node {
     if (collapsed) 'collapsed': true,
     if (settings.isNotEmpty) 'settings': settings,
     if (subgraph != null) 'subgraph': subgraph,
+    if (writers.isNotEmpty) 'writtenBy': writersToJson(writers),
   };
 
   static Node fromJson(Map<String, Object?> json) => Node(
@@ -128,6 +136,10 @@ class Node {
     collapsed: (json['collapsed'] as bool?) ?? false,
     settings: Map<String, Object?>.from((json['settings'] as Map?) ?? const {}),
     subgraph: (json['subgraph'] as Map?)?.cast<String, Object?>(),
+    writers: writersFromJson(
+      json['writtenBy'],
+      (json['settings'] as Map?) ?? const {},
+    ),
   );
 }
 

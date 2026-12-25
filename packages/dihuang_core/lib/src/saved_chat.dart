@@ -812,7 +812,9 @@ void _addSteps(
   String id(ToolStep s) => 'call_${i}_${s.id}';
   String arguments(ToolStep s) {
     try {
-      if (jsonDecode(s.sent) is Map) return s.sent;
+      if (readArguments(s.sent) case final Map<String, Object?> args) {
+        return jsonEncode(args);
+      }
     } on FormatException {
       // Cut short, or never JSON: a server may refuse to take it.
     }
