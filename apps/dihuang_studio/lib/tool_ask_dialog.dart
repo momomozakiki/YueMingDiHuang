@@ -2,6 +2,10 @@ import 'package:dihuang_core/dihuang_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'exact_text.dart';
+import 'late_button.dart';
+import 'site_question.dart';
+
 /// Asks the owner about one use of a tool, and shows exactly what would be
 /// sent. It goes away by itself when the run stops.
 class ToolAskDialog extends StatefulWidget {
@@ -56,62 +60,21 @@ class _ToolAskDialogState extends State<ToolAskDialog> {
   }
 
   Widget _dialog(ToolAsk a, ThemeData t) {
+    final site = a.site;
     return AlertDialog(
       key: const ValueKey('tool-ask'),
       title: Text(
-        'Use ${shownName(a.tool.name, max: 128)} on '
-        '${shownName(a.server.name)}?',
+        site != null
+            ? siteTitle(site)
+            : 'Use ${shownName(a.tool.name, max: 128)} on '
+                  '${shownName(a.server.name)}?',
       ),
       content: SizedBox(
         width: 520,
         child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (a.reasons.contains(ToolAskReason.changesThings))
-                const Text(
-                  '• The server doesn\'t say that it only reads, so it '
-                  'may change something.',
-                ),
-              if (a.reasons.contains(ToolAskReason.mayLeakPrivate))
-                Text(
-                  '• Some of what was read so far is private, and this '
-                  'goes to ${a.server.isBuiltIn ? 'the internet' : shownName(a.server.uri?.host ?? a.server.address, max: 200)}.',
-                ),
-              const SizedBox(height: 12),
-              Text(
-                'Node ${shownName(a.agent)} wants to send this:',
-                style: t.textTheme.bodySmall,
-              ),
-              const SizedBox(height: 4),
-              Container(
-                width: double.infinity,
-                constraints: const BoxConstraints(maxHeight: 260),
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: t.colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: SingleChildScrollView(
-                  child: SelectableText(
-                    a.argsText,
-                    key: const ValueKey('tool-ask-args'),
-                    style: const TextStyle(
-                      fontFamily: 'Consolas',
-                      fontFamilyFallback: ['monospace'],
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Your yes is for this once. After a no, an agent goes on '
-                'without the tool.',
-              ),
-            ],
-          ),
+          child: site != null
+              ? SiteQuestion(facts: site, agent: a.agent)
+              : _toolQuestion(a, t),
         ),
       ),
       actions: [
@@ -130,12 +93,41 @@ class _ToolAskDialogState extends State<ToolAskDialog> {
           onPressed: () => _answer(false),
           child: const Text('No'),
         ),
-        FilledButton(
+        LateButton(
           key: const ValueKey('tool-ask-yes'),
           onPressed: () => _answer(true),
-          child: const Text('Send once'),
+          child: Text(site == null ? 'Send once' : 'Yes'),
         ),
       ],
     );
   }
+
+  Widget _toolQuestion(ToolAsk a, ThemeData t) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      if (a.reasons.contains(ToolAskReason.changesThings))
+        const Text(
+          '• The server doesn\'t say that it only reads, so it '
+          'may change something.',
+        ),
+      if (a.reasons.contains(ToolAskReason.mayLeakPrivate))
+        Text(
+          '• Some of what was read so far is private, and this '
+          'goes to ${a.server.isBuiltIn ? 'the internet' : shownName(a.server.uri?.host ?? a.server.address, max: 200)}.',
+        ),
+      const SizedBox(height: 12),
+      Text(
+        'Node ${shownName(a.agent)} wants to send this:',
+        style: t.textTheme.bodySmall,
+      ),
+      const SizedBox(height: 4),
+      ExactText(a.argsText, name: 'tool-ask-args'),
+      const SizedBox(height: 12),
+      const Text(
+        'Your yes is for this once. After a no, an agent goes on '
+        'without the tool.',
+      ),
+    ],
+  );
 }

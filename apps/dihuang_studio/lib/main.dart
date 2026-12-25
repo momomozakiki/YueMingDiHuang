@@ -14,6 +14,7 @@ import 'chat_screen.dart';
 import 'connections_page.dart';
 import 'demo.dart';
 import 'key_store.dart';
+import 'late_button.dart';
 import 'mcp_server.dart';
 import 'own_files.dart';
 import 'presets.dart';
@@ -629,7 +630,7 @@ class DihuangStudioState extends State<DihuangStudio> {
             onPressed: () => Navigator.pop(context, false),
             child: const Text("Don't send"),
           ),
-          FilledButton(
+          LateButton(
             key: const ValueKey('mcp-output-yes'),
             onPressed: () => Navigator.pop(context, true),
             child: const Text('Send once'),

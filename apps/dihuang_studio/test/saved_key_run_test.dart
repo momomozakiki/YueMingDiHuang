@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:dihuang_core/dihuang_core.dart';
 import 'package:dihuang_studio/key_store.dart';
+import 'package:dihuang_studio/late_button.dart';
 import 'package:dihuang_studio/main.dart';
 import 'package:dihuang_studio/storage.dart';
 import 'package:flutter/services.dart';
@@ -143,6 +144,7 @@ void main() {
         .call('run_graph', {}, author: const Author.mcp('claude-code'))
         .then((r) => agent = r.data);
     await tester.pumpAndSettle();
+    await tester.pump(LateButton.wait);
     await tester.tap(find.byKey(const ValueKey('mcp-run-yes')));
     await until(() => agent != null);
     expect(agent!['outcome'], 'done', reason: '$agent');

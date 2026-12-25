@@ -719,6 +719,7 @@ void main() {
           McpBox('n5', w.library.all.single, {'look': digest('a')}),
         ],
         limits: const ToolLimits(callSeconds: 7),
+        run: RunMemory(),
         agent: 'n3',
         tell: (_, _) {},
       );

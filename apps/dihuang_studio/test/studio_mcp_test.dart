@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dihuang_core/dihuang_core.dart';
+import 'package:dihuang_studio/late_button.dart';
 import 'package:dihuang_studio/main.dart';
 import 'package:dihuang_studio/storage.dart';
 import 'package:flutter/services.dart';
@@ -257,6 +258,7 @@ void main() {
 
     asked = s.mcp.tools.call('run_graph', {}, author: agent);
     await tester.pumpAndSettle();
+    await tester.pump(LateButton.wait);
     await tester.tap(byKey('mcp-run-yes'));
     await tester.pump();
     await tester.pump();
@@ -279,6 +281,7 @@ void main() {
       expect(find.text('Give private text to claude-code?'), findsOneWidget);
       expect(find.textContaining('the AI model it uses'), findsOneWidget);
       if (yes) {
+        await tester.pump(LateButton.wait);
         await tester.tap(byKey('mcp-output-yes'));
       } else {
         // Enter alone never sends it.

@@ -34,6 +34,10 @@ final _inTexts = RegExp(
   unicode: true,
 );
 
+/// [text] without the characters that [showUnseen] writes out, to compare names
+/// that look the same.
+String withoutUnseen(String text) => text.replaceAll(_inNames, '');
+
 /// [name] for a person to read: [showUnseen] on one line, at most [max]
 /// characters.
 String shownName(String name, {int max = 64}) {

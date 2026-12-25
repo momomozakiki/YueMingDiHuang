@@ -2,6 +2,7 @@
 import 'dart:convert';
 
 import 'package:dihuang_core/dihuang_core.dart';
+import 'package:dihuang_studio/late_button.dart';
 import 'package:dihuang_studio/main.dart';
 import 'package:dihuang_studio/storage.dart';
 import 'package:flutter/services.dart';
@@ -121,6 +122,7 @@ void main() {
     testWidgets('Keep the ticks keeps them, and is remembered', (tester) async {
       var s = await studio(tester);
       await ctrl(tester, LogicalKeyboardKey.keyO);
+      await tester.pump(LateButton.wait);
       await tapKey(tester, 'ticks-keep');
       expect(ticks(s), 1);
       expect(title(tester), 'from.json');
@@ -157,6 +159,7 @@ void main() {
         'one is said and means asking', (tester) async {
       await studio(tester);
       await ctrl(tester, LogicalKeyboardKey.keyO);
+      await tester.pump(LateButton.wait);
       await tapKey(tester, 'ticks-keep');
       final json = jsonDecode(disk.trusted!) as Map;
       expect(json['graphs'], [matches(RegExp(r'^[0-9a-f]{64}$'))]);
@@ -168,6 +171,7 @@ void main() {
       await tester.pumpAndSettle();
       await ctrl(tester, LogicalKeyboardKey.keyO);
       expect(asking(), isTrue);
+      await tester.pump(LateButton.wait);
       await tapKey(tester, 'ticks-keep');
       expect(ticks(s), 1);
       expect(disk.copies[OwnFile.trusted], [kept]);
@@ -203,6 +207,7 @@ void main() {
     testWidgets('Keep brings the ticks along', (tester) async {
       final s = await studio(tester);
       await tapKey(tester, 'recovery-bring-back');
+      await tester.pump(LateButton.wait);
       await tapKey(tester, 'ticks-keep');
       expect(ticks(s), 1);
       expect(s.doc.dirty, isTrue);
@@ -226,6 +231,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       await ctrl(tester, LogicalKeyboardKey.keyV);
       expect(asking(), isTrue);
+      await tester.pump(LateButton.wait);
       await tapKey(tester, 'ticks-keep');
       expect(ticks(s), 1);
 
@@ -246,6 +252,7 @@ void main() {
       final asks = s.pasteNodes();
       await tester.pumpAndSettle();
       s.workspace.use(GraphDocument(GraphEditor(Graph(), s.workspace.types)));
+      await tester.pump(LateButton.wait);
       await tapKey(tester, 'ticks-keep');
       await asks;
       expect(s.doc.editor.graph.nodes, isEmpty);
@@ -296,6 +303,7 @@ void main() {
       const SetSetting('n6', 'instructions', 'And me.'),
       author: agent,
     );
+    await tester.pump(LateButton.wait);
     await tapKey(tester, 'mcp-run-yes');
     expect(byKey('mcp-run-dialog'), findsOneWidget);
     expect(find.textContaining('n6'), findsOneWidget);

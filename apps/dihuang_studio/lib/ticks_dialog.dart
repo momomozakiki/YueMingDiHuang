@@ -1,6 +1,8 @@
 import 'package:dihuang_core/dihuang_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'late_button.dart';
+
 /// The name of the agent or Builder [a] for a question. An outside agent
 /// makes up its own, so nothing in it may stay unseen.
 String agentName(Author a) {
@@ -124,7 +126,7 @@ class TicksDialog extends StatelessWidget {
           onPressed: () => Navigator.pop(context, false),
           child: const Text('Leave them unticked'),
         ),
-        FilledButton(
+        LateButton(
           key: const ValueKey('ticks-keep'),
           onPressed: () => Navigator.pop(context, true),
           child: const Text('Keep the ticks'),
@@ -245,7 +247,7 @@ class AgentRunDialog extends StatelessWidget {
           onPressed: () => Navigator.pop(context, false),
           child: const Text("Don't run"),
         ),
-        FilledButton(
+        LateButton(
           key: const ValueKey('mcp-run-yes'),
           onPressed: () => Navigator.pop(context, true),
           child: const Text('Run'),

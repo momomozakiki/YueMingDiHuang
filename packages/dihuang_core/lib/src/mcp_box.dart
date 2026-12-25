@@ -4,10 +4,14 @@ import 'dart:convert';
 import 'agent_tools.dart';
 import 'chat.dart';
 import 'connection.dart';
+import 'host_node.dart' show higherLabel;
 import 'key_shape.dart';
 import 'node_type.dart';
 import 'run.dart' show NodeRunState, NodeRunStatus;
+import 'run_memory.dart';
 import 'settings.dart';
+import 'site.dart';
+import 'site_gate.dart';
 import 'tool_server.dart';
 import 'unseen.dart';
 
@@ -167,6 +171,47 @@ abstract class ToolSession {
   Future<void> close();
 }
 
+/// What a browser gave back after an action.
+class SiteAnswer extends ToolAnswer {
+  const SiteAnswer(
+    super.text, {
+    super.failed,
+    required this.page,
+    this.links = const [],
+  });
+
+  /// The real address of the page that is open now, or null when it isn't
+  /// known. [text] is only passed on when this is the site that was allowed.
+  final String? page;
+
+  /// The whole addresses of the links in [text].
+  final List<String> links;
+}
+
+/// What a [ToolSession] also is when it drives a browser. The rules in
+/// `site_gate.dart` then decide on each use of its tools, and [call] is never
+/// used: an action is first described, so that the owner is asked about
+/// the very thing that is then done.
+abstract interface class SiteSession {
+  /// Says what the action [name] would be about, and does nothing yet. Throws a
+  /// [ServerProblem] when it can't.
+  Future<SiteTarget> describe(
+    String name,
+    Map<String, Object?> args, {
+    required Duration time,
+    StopSignal? stop,
+  });
+
+  /// Does the action that [token] was given for, with the arguments it was
+  /// described with. Throws a [ServerProblem] with the code `changed`, and does
+  /// nothing, when the target isn't what it was then.
+  Future<SiteAnswer> act(
+    String token, {
+    required Duration time,
+    StopSignal? stop,
+  });
+}
+
 /// Opens a line to [s], or throws a [ServerProblem].
 typedef OpenServer = Future<ToolSession> Function(ToolServer s);
 
@@ -187,6 +232,7 @@ class ToolAsk {
     required this.args,
     required this.reasons,
     required this.agent,
+    this.site,
   });
   final ToolServer server;
   final KnownTool tool;
@@ -197,6 +243,9 @@ class ToolAsk {
 
   /// The agent node's id in the whole file.
   final String agent;
+
+  /// For an action on a website: where, on what, and why it is asked.
+  final SiteFacts? site;
 
   /// [args] for a person to read, with nothing in them unseen.
   String get argsText =>
@@ -215,6 +264,7 @@ class ServerAccess {
     required this.ask,
     required this.problem,
     this.starts = const {},
+    this.siteRules,
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
 
@@ -224,6 +274,10 @@ class ServerAccess {
 
   /// Why a server can't be used now, such as a key that is missing, or null.
   final String? Function(ToolServer s) problem;
+
+  /// What the owner decided about the sites that a server which drives a
+  /// browser may use. Without it, no site counts as signed in to.
+  final SiteRules Function(ToolServer s)? siteRules;
 
   /// For servers with many tools, the ones to tick at the start, by
   /// [ToolServer.kind].
@@ -327,11 +381,19 @@ String changedText(ToolServer s, String name) =>
 /// The tools of an agent for one run: opens its servers, and lets each call
 /// through only when all the rules for it hold.
 class ToolBelt {
-  ToolBelt._(this._access, this._limits, this._agent, this._tell, this._stop);
+  ToolBelt._(
+    this._access,
+    this._limits,
+    this._agent,
+    this._run,
+    this._tell,
+    this._stop,
+  );
 
   final ServerAccess _access;
   final ToolLimits _limits;
   final String _agent;
+  final RunMemory _run;
   final void Function(String nodeId, NodeRunState state) _tell;
   final StopSignal? _stop;
 
@@ -353,17 +415,19 @@ class ToolBelt {
       ? ''
       : 'Used ${[for (final e in _used.entries) e.value == 1 ? e.key : '${e.key} ${e.value} times'].join(', ')}.';
 
-  /// Opens the servers of [boxes] for the agent [agent]. Throws a
-  /// [ServerProblem] when one can't be used as the owner ticked it.
+  /// Opens the servers of [boxes] for the agent [agent]. All agents of a run
+  /// are given the same [run]. Throws a [ServerProblem] when a server can't be
+  /// used as the owner ticked it.
   static Future<ToolBelt> open(
     ServerAccess access,
     List<McpBox> boxes, {
     required ToolLimits limits,
     required String agent,
+    required RunMemory run,
     required void Function(String nodeId, NodeRunState state) tell,
     StopSignal? stop,
   }) async {
-    final belt = ToolBelt._(access, limits, agent, tell, stop);
+    final belt = ToolBelt._(access, limits, agent, run, tell, stop);
     try {
       for (final box in boxes) {
         await belt._add(box);
@@ -473,6 +537,7 @@ class ToolBelt {
   ) async {
     final (box, session, tool) = found;
     final s = box.server, t = tool.known;
+    _run.known(known);
     if (jsonHoldsKey(args)) {
       return ToolUse.no(
         'holds_key',
@@ -484,6 +549,9 @@ class ToolBelt {
         'too_private',
         'This text is marked secret, so nothing may be sent to ${s.name}.',
       );
+    }
+    if (session case final SiteSession browser) {
+      return _useSite(box, browser, t, args, known);
     }
     final reasons = {
       if (!t.readOnly) ToolAskReason.changesThings,
@@ -518,13 +586,7 @@ class ToolBelt {
         return ToolUse.no('refused', refusal);
       }
     }
-    if (!_access._take(s)) {
-      return ToolUse.no(
-        'too_many_calls',
-        '${s.name} takes at most ${s.perMinute} calls a minute, and it has '
-            'had them.',
-      );
-    }
+    if (!_access._take(s)) return _tooMany(s);
     _say(box, 'Using ${t.name}…');
     try {
       final a = await session.call(
@@ -536,6 +598,7 @@ class ToolBelt {
       _used[t.name] = (_used[t.name] ?? 0) + 1;
       _say(box, a.failed ? '${t.name} didn\'t work' : '${t.name} is done');
       final text = cutToSize(a.text, _limits.answerKb);
+      _run.heard('server ${s.id}', s.label);
       return a.failed
           ? ToolUse.failed('The tool failed: $text', s.label)
           : ToolUse(text, s.label);
@@ -549,6 +612,181 @@ class ToolBelt {
             : '${e.message} It may or may not have been done.',
       );
     }
+  }
+
+  static ToolUse _tooMany(ToolServer s) => ToolUse.no(
+    'too_many_calls',
+    '${s.name} takes at most ${s.perMinute} calls a minute, and it has '
+        'had them.',
+  );
+
+  /// One action in a browser: described, judged, asked about, then done. What
+  /// the session claims about its tools isn't used here.
+  Future<ToolUse?> _useSite(
+    McpBox box,
+    SiteSession browser,
+    KnownTool t,
+    Map<String, Object?> args,
+    DataLabel known,
+  ) async {
+    final s = box.server;
+    final (request, wrong) = SiteRequest.read(t.name, args);
+    if (request == null) return ToolUse.no(wrong!.code, wrong.message);
+    if (s.readOnly && request.action.acts) {
+      return ToolUse.no('read_only', '${s.name} is read only.');
+    }
+    return _run.inTurn(() async {
+      if (_stop?.stopped ?? false) return null;
+      if (_run.sitesOff) {
+        return ToolUse.no(sitesOffRefusal.code, sitesOffRefusal.message);
+      }
+      if (!_access._take(s)) return _tooMany(s);
+      try {
+        return await _siteTurn(box, browser, t, request, args, known);
+      } on Object catch (e) {
+        return _siteProblem(box, t, e);
+      }
+    });
+  }
+
+  Future<ToolUse?> _siteTurn(
+    McpBox box,
+    SiteSession browser,
+    KnownTool t,
+    SiteRequest request,
+    Map<String, Object?> args,
+    DataLabel known,
+  ) async {
+    final s = box.server;
+    final time = Duration(seconds: _limits.callSeconds);
+    _say(box, '${t.name}: looking at it first…');
+    final target = await _orStop(
+      browser.describe(t.name, args, time: time, stop: _stop).timeout(time),
+    );
+    if (target == null || (_stop?.stopped ?? false)) return null;
+    final verdict = judgeSite(
+      request,
+      target,
+      rules: _access.siteRules?.call(s) ?? SiteRules(),
+      run: _run,
+      session: browser,
+      known: known,
+    );
+    switch (verdict) {
+      case SiteRefuse(:final code, :final message):
+        _say(box, '${t.name} was refused');
+        return ToolUse.no(code, message);
+      case final SiteAskFirst v:
+        _say(box, '${t.name}: waiting for your yes');
+        final yes = await _orStop(
+          _access.ask(_siteAsk(s, t, args, request, v, target), _stop),
+        );
+        if (yes == null || (_stop?.stopped ?? false)) return null;
+        if (!yes) {
+          _run.sayNo(v.targets);
+          _say(box, '${t.name}: you said no');
+          return const ToolUse.no(
+            'refused',
+            'The owner said no, so nothing was done. Go on without it.',
+          );
+        }
+        if (!v.signedIn) _run.approve(v.site);
+      case SiteAllow():
+        _run.countFree();
+    }
+    final may = verdict as SiteMay;
+    if (may.signedIn) _run.useSignedIn(may.site, browser);
+    _say(box, 'Using ${t.name}…');
+    final a = await browser.act(target.token, time: time, stop: _stop);
+    return _siteAnswer(box, t, request, may, a);
+  }
+
+  ToolAsk _siteAsk(
+    ToolServer s,
+    KnownTool t,
+    Map<String, Object?> args,
+    SiteRequest request,
+    SiteAskFirst v,
+    SiteTarget target,
+  ) => ToolAsk(
+    server: s,
+    tool: t,
+    args: args,
+    reasons: {
+      if (request.action.acts) ToolAskReason.changesThings,
+      if (v.reasons.contains(SiteReason.privateText))
+        ToolAskReason.mayLeakPrivate,
+    },
+    agent: _agent,
+    site: SiteFacts.of(request, v, target),
+  );
+
+  /// What to pass on of [a]: nothing, when the page is no longer on the site
+  /// that was allowed, as after being sent on.
+  ToolUse _siteAnswer(
+    McpBox box,
+    KnownTool t,
+    SiteRequest request,
+    SiteMay may,
+    SiteAnswer a,
+  ) {
+    _used[t.name] = (_used[t.name] ?? 0) + 1;
+    _say(box, a.failed ? '${t.name} didn\'t work' : '${t.name} is done');
+    if (SiteAddress.read(a.page ?? '').$1?.site != may.site) {
+      return ToolUse.no(
+        'other_site',
+        a.failed
+            ? 'It didn\'t work.'
+            : 'The page is now on another site than the one that was allowed, '
+                  'so what it says isn\'t given.',
+      );
+    }
+    // A public page is as private as the owner says; what a signed-in site or
+    // an app on this PC shows is the owner's own.
+    final label = may.signedIn || may.site.isOwnApp
+        ? higherLabel(box.server.label, DataLabel.private)
+        : box.server.label;
+    _run.heard('${may.site}', label);
+    if (!request.action.acts && !a.failed) {
+      _run.seeLinks([
+        for (final l in a.links.take(1000)) ?SiteAddress.read(l).$1,
+      ]);
+    }
+    final text = cutToSize(a.text, _limits.answerKb);
+    return a.failed
+        ? ToolUse.failed('The tool failed: $text', label)
+        : ToolUse(text, label);
+  }
+
+  /// What went wrong, in our own words: what drives the browser may repeat
+  /// what a page says. Null after a stop.
+  ToolUse? _siteProblem(McpBox box, KnownTool t, Object e) {
+    final code = e is ServerProblem
+        ? e.code
+        : e is TimeoutException
+        ? 'timed_out'
+        : 'failed';
+    if (code == 'stopped' || (_stop?.stopped ?? false)) return null;
+    final (known, message) = switch (code) {
+      'changed' => (
+        code,
+        'It changed since it was looked at, so nothing was done. Read the page '
+            'again.',
+      ),
+      'gone' => (
+        code,
+        'That isn\'t on the page any more, so nothing was done. Read the page '
+            'again.',
+      ),
+      'covered' => (code, 'Something covers it, so nothing was done.'),
+      'timed_out' => (
+        code,
+        'There was no answer in time. It may or may not have been done.',
+      ),
+      _ => ('failed', 'It didn\'t work. It may or may not have been done.'),
+    };
+    _say(box, '${t.name}: $message');
+    return ToolUse.no(known, message);
   }
 
   /// Closes every line; the boxes show [end].
