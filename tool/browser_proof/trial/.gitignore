@@ -1,0 +1,8 @@
+# Made on each PC by the steps in README.md, or left behind by a run.
+node_modules/
+*.pem
+spki.txt
+netlog-*.json
+names-*.json
+*.bin
+*.bin.part
