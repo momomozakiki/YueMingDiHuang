@@ -4,10 +4,11 @@ import 'author.dart';
 import 'commands.dart';
 import 'graph.dart';
 import 'graph_file.dart';
-import 'mcp_box.dart' show tickedTools;
 import 'node_type.dart';
 import 'problem.dart';
 import 'subgraph.dart';
+import 'ticks.dart';
+import 'writers.dart';
 
 /// Undo history limits (docs/settings.md: "Undo history").
 const undoHistoryDefault = 200, undoHistoryMin = 20, undoHistoryMax = 2000;
@@ -148,7 +149,8 @@ class GraphEditor {
     String? label,
   }) {
     if (commands.isEmpty) return const EditResult._([], [], null);
-    final ticked = author.isAgent ? tickedTools(graph, types) : null;
+    final ticked = author.isAgent ? countTicks(graph) : null;
+    final nodes = author.isAgent ? Map.of(graph.nodes) : null;
     final counters = (
       graph.nextNodeNumber,
       graph.nextLinkNumber,
@@ -159,12 +161,10 @@ class GraphEditor {
       return EditResult._(run.problems, const [], null);
     }
     // Which tools an agent may use is the owner's to say, so an agent's edit
-    // that ticks one is taken back, however it was wrapped.
-    if (ticked != null && !ticked.containsAll(tickedTools(graph, types))) {
-      final back = _run(run.inverse);
-      if (back.problems.isNotEmpty) {
-        throw StateError('rollback failed: ${back.problems.join('; ')}');
-      }
+    // that ticks one is taken back, however it was wrapped. They are counted,
+    // as a copy of a ticked box could serve another agent.
+    if (ticked != null && moreTicks(ticked, countTicks(graph))) {
+      _takeBack(run.inverse);
       graph.rewindCounters(
         node: counters.$1,
         link: counters.$2,
@@ -174,16 +174,28 @@ class GraphEditor {
         [
           GraphProblem(
             'owner_only',
-            'Only the owner can tick the tools of an MCP server, or move '
-                'ticked tools to another server. Leave "tools" out and ask '
-                'the owner to tick them.',
+            'Only the owner can tick the tools of an MCP server, copy a node '
+                'that has ticked tools, or move ticked tools to another '
+                'server. Leave "tools" out and ask the owner to tick them.',
           ),
         ],
         [],
         null,
       );
     }
-    _undo.add(_Step(label ?? _labelFor(commands), author, run.inverse, _where));
+    final signed = nodes == null
+        ? null
+        : _run(signTexts(nodes, graph, types, author));
+    if (signed != null && signed.problems.isNotEmpty) {
+      _takeBack(run.inverse);
+      throw StateError('could not mark: ${signed.problems.join('; ')}');
+    }
+    _undo.add(
+      _Step(label ?? _labelFor(commands), author, [
+        ...?signed?.inverse,
+        ...run.inverse,
+      ], _where),
+    );
     _redo.clear();
     _trim();
     final event = _emit(
@@ -204,11 +216,20 @@ class GraphEditor {
     String? label,
   }) => apply([command], author: author, label: label);
 
-  /// Reverses the last step. Returns null when there is nothing to undo.
+  void _takeBack(List<GraphCommand> inverse) {
+    final back = _run(inverse);
+    if (back.problems.isNotEmpty) {
+      throw StateError('rollback failed: ${back.problems.join('; ')}');
+    }
+  }
+
+  /// Reverses the last step. Returns null when there is nothing to undo, or
+  /// when an agent asks and it would tick a tool.
   GraphEvent? undo({Author author = Author.owner}) =>
       _move(_undo, _redo, GraphEventKind.undo, author);
 
-  /// Applies the last undone step again. Null when there is nothing to redo.
+  /// Applies the last undone step again. Null when there is nothing to redo,
+  /// or when an agent asks and it would tick a tool.
   GraphEvent? redo({Author author = Author.owner}) =>
       _move(_redo, _undo, GraphEventKind.redo, author);
 
@@ -219,13 +240,19 @@ class GraphEditor {
     Author author,
   ) {
     if (from.isEmpty) return null;
-    final step = from.removeLast();
+    final step = from.last;
     final commands = step.undo;
+    final ticked = author.isAgent ? countTicks(graph) : null;
     final run = _run(commands);
     if (run.problems.isNotEmpty) {
       // Can only happen if the graph was changed outside the editor.
       throw StateError('could not ${kind.name}: ${run.problems.join('; ')}');
     }
+    if (ticked != null && moreTicks(ticked, countTicks(graph))) {
+      _takeBack(run.inverse);
+      return null;
+    }
+    from.removeLast();
     step.undo = run.inverse;
     to.add(step);
     return _emit(kind, author, step.label, commands, run.touched, step.where);

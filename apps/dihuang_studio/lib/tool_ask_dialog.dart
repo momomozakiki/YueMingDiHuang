@@ -58,7 +58,10 @@ class _ToolAskDialogState extends State<ToolAskDialog> {
   Widget _dialog(ToolAsk a, ThemeData t) {
     return AlertDialog(
       key: const ValueKey('tool-ask'),
-      title: Text('Use ${a.tool.name} on ${a.server.name}?'),
+      title: Text(
+        'Use ${shownName(a.tool.name, max: 128)} on '
+        '${shownName(a.server.name)}?',
+      ),
       content: SizedBox(
         width: 520,
         child: SingleChildScrollView(
@@ -74,11 +77,11 @@ class _ToolAskDialogState extends State<ToolAskDialog> {
               if (a.reasons.contains(ToolAskReason.mayLeakPrivate))
                 Text(
                   '• Some of what was read so far is private, and this '
-                  'goes to ${a.server.isBuiltIn ? 'the internet' : a.server.uri?.host ?? a.server.address}.',
+                  'goes to ${a.server.isBuiltIn ? 'the internet' : shownName(a.server.uri?.host ?? a.server.address, max: 200)}.',
                 ),
               const SizedBox(height: 12),
               Text(
-                'Node ${a.agent} wants to send this:',
+                'Node ${shownName(a.agent)} wants to send this:',
                 style: t.textTheme.bodySmall,
               ),
               const SizedBox(height: 4),

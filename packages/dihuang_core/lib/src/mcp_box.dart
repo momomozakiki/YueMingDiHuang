@@ -4,13 +4,12 @@ import 'dart:convert';
 import 'agent_tools.dart';
 import 'chat.dart';
 import 'connection.dart';
-import 'graph.dart';
 import 'key_shape.dart';
 import 'node_type.dart';
 import 'run.dart' show NodeRunState, NodeRunStatus;
 import 'settings.dart';
-import 'subgraph.dart';
 import 'tool_server.dart';
+import 'unseen.dart';
 
 const mcpBoxNodeTypeId = 'core.mcp_server';
 
@@ -77,22 +76,6 @@ Map<String, String> pickedTools(Object? value) => value is Map
           if (key is String && value is String) key: value,
       }
     : const {};
-
-/// Every tool ticked in [graph], inside its subgraphs too.
-Set<(String, String, String)> tickedTools(Graph graph, NodeTypeRegistry types) {
-  final out = <(String, String, String)>{};
-  for (final n in graph.nodes.values) {
-    if (n.typeId == mcpBoxNodeTypeId || n.typeId == mcpToolNodeTypeId) {
-      final server = n.settings['server'];
-      for (final t in pickedTools(n.settings['tools']).entries) {
-        out.add((server is String ? server : '', t.key, t.value));
-      }
-    } else if (n.typeId == subgraphNodeTypeId) {
-      out.addAll(tickedTools(innerGraph(n, types), types));
-    }
-  }
-  return out;
-}
 
 /// Agents that use tools. Read them with [ToolLimits.of].
 const toolSettings = [
@@ -215,18 +198,9 @@ class ToolAsk {
   /// The agent node's id in the whole file.
   final String agent;
 
-  /// [args] for a person to read. Characters that can't be seen, or that
-  /// turn the direction of text around, are written out.
-  String get argsText => const JsonEncoder.withIndent('  ')
-      .convert(args)
-      .replaceAllMapped(
-        _unseen,
-        (m) => '\\u${m[0]!.codeUnitAt(0).toRadixString(16).padLeft(4, '0')}',
-      );
-  static final _unseen = RegExp(
-    '[\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e'
-    '\u2060-\u206f\ufeff\ufff9-\ufffb]',
-  );
+  /// [args] for a person to read, with nothing in them unseen.
+  String get argsText =>
+      showUnseen(const JsonEncoder.withIndent('  ').convert(args));
 }
 
 /// Asks the owner; true means go ahead, this once. A [stop] takes the

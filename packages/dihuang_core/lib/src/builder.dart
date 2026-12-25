@@ -104,7 +104,8 @@ const builderSettings = [
     choices: ['after_owner_ok', 'within_caps'],
     description:
         'When a builder\'s plan changes the graph: after you press Apply, or '
-        'at once when it stays within the caps (you can still undo it).',
+        'at once when it stays within the caps (you can still undo it). A '
+        'plan made after reading private text always waits for you.',
   ),
   SettingDef.toggle(
     'builder.may_run',
@@ -223,7 +224,8 @@ class BuildResult {
 
   final BuildOutcome outcome;
 
-  /// One plain sentence on how the build ended (empty when it planned).
+  /// How the build ended, in plain words. Empty for a plan, unless the owner
+  /// must know something of it first.
   final String message;
 
   /// The model's own summary of what it did.
@@ -382,9 +384,16 @@ Future<BuildResult> runBuild({
   BuildResult end(BuildOutcome outcome, String message, {String report = ''}) {
     listening.cancel();
     final p = plan();
+    // Settings count as public, so the owner must know when private text may
+    // have got into one.
+    final warns =
+        outcome != BuildOutcome.failed && !p.isEmpty && _readPrivate(label);
     return BuildResult(
       outcome,
-      message: message,
+      message: [
+        if (message.isNotEmpty) message.trimRight(),
+        if (warns) _privatePlan,
+      ].join(' '),
       report: report,
       plan: p.isEmpty ? null : p,
       rounds: rounds,
@@ -431,7 +440,8 @@ Future<BuildResult> runBuild({
             if (scratch.sequence != before) {
               over = _overCap(base, copy, caps, editor);
               if (over != null) {
-                scratch.undo(author: author);
+                // As the app: it may put ticks back that the edit took away.
+                scratch.undo(author: Author.system);
                 return null;
               }
             }
@@ -475,7 +485,7 @@ Future<BuildResult> runBuild({
     );
   }
   final planned = end(BuildOutcome.planned, cut, report: reply.content);
-  if (!caps.autoApply) return planned;
+  if (!caps.autoApply || _readPrivate(label)) return planned;
   final applied = applyBuildPlan(editor, planned.plan!);
   final done = applied != null && applied.applied;
   return BuildResult(
@@ -491,6 +501,14 @@ Future<BuildResult> runBuild({
     label: label,
   );
 }
+
+bool _readPrivate(DataLabel? label) =>
+    label != null && label != DataLabel.public;
+
+const _privatePlan =
+    'The builder read private text, so a setting in this plan may hold some '
+    'of it, and agents can read settings. Look the plan over before you apply '
+    'it.';
 
 /// Applies [plan] to the graph as one undo step made by its builder. Refused
 /// when the graph changed since the build started.

@@ -290,6 +290,39 @@ void main() {
     expect(editor.graph.nodes, hasLength(2));
   });
 
+  test('a plan made after reading private text waits for the owner', () async {
+    set('builder.apply', 'within_caps');
+    set('builder.may_run', true);
+    connections = [_local().copyWith(maxLabel: DataLabel.private)];
+    final before = graphToText(editor.graph);
+    for (final cap in [false, true]) {
+      if (cap) set('builder.rounds', 2);
+      final r = await build(
+        _Script([
+          _calls([('run_graph', {})]),
+          _calls([
+            (
+              'add_node',
+              {
+                'type': 'core.prompt',
+                'settings': {'text': 'my notes'},
+              },
+            ),
+          ]),
+          if (!cap) _say('Done.'),
+        ]),
+        run: (_) async => const ToolResult.ok({
+          'outputs': {'n9': 'my notes'},
+        }, label: DataLabel.private),
+      );
+      expect(r.outcome, cap ? BuildOutcome.roundsUsed : BuildOutcome.planned);
+      expect(r.message, contains('read private text'));
+      expect(r.message, contains('Look the plan over'));
+      expect(r.plan!.added, ['n3']);
+      expect(graphToText(editor.graph), before, reason: 'nothing applied');
+    }
+  });
+
   test('bad tool calls come back to the model as errors', () async {
     final script = _Script([
       _calls([

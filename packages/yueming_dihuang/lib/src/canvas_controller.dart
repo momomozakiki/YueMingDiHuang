@@ -81,6 +81,10 @@ class ServerOption extends ConnectionOption {
   int get hashCode => Object.hash(super.hashCode, Object.hashAll(tools));
 }
 
+/// Asks the owner whether copied nodes from elsewhere may keep [ticks], the
+/// tools that are ticked in them; true keeps them.
+typedef AskTicks = Future<bool> Function(List<TickedTool> ticks);
+
 /// Holds what the canvas shows and what is picked: the view (pan and zoom),
 /// the canvas settings, and, when a graph is attached, the selection, the
 /// drawing order and node layouts. The canvas widget changes it as you work;
@@ -220,6 +224,7 @@ class CanvasController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _events?.cancel();
     super.dispose();
   }
@@ -593,13 +598,27 @@ class CanvasController extends ChangeNotifier {
   }
 
   /// The last copy, kept in case the system clipboard can't be read.
-  String? lastCopy;
+  String? get lastCopy => _copies.lastOrNull;
+
+  /// The copies made here since the app started, the newest last. Only these
+  /// bring the ticks of their tools along without a question.
+  final _copies = <String>[];
+  static const _copiesKept = 20;
+
+  /// Asks about ticked tools in nodes copied elsewhere; null pastes them with
+  /// nothing ticked.
+  AskTicks? askTicks;
 
   /// The selected nodes as clipboard text, or null when none is picked.
   String? copySelection() {
     final e = _editor;
     if (e == null || _selected.isEmpty) return null;
-    return lastCopy = copyNodesText(e.graph, _selected);
+    final text = copyNodesText(e.graph, _selected);
+    _copies
+      ..remove(text)
+      ..add(text);
+    if (_copies.length > _copiesKept) _copies.removeAt(0);
+    return text;
   }
 
   /// Copies, then deletes the selected nodes: one undo step for the delete.
@@ -613,19 +632,62 @@ class CanvasController extends ChangeNotifier {
   /// else the middle of the view) and picks the new nodes. With
   /// [keepIncoming] links into the copied nodes from nodes still in the
   /// graph are made again. Returns the new node ids, or null when [text] is
-  /// not copied nodes.
+  /// not copied nodes. Tools ticked in a text that wasn't copied here come
+  /// unticked; [pasteAsking] asks the owner about them.
   List<String>? paste(
     String? text, {
     CanvasPoint? at,
     bool keepIncoming = false,
   }) {
-    final e = _editor;
     final clip = readClip(text);
-    if (e == null || clip == null) return null;
+    if (clip == null) return null;
+    return _paste(
+      clip,
+      keepTicks: _copies.contains(text),
+      at: at,
+      keepIncoming: keepIncoming,
+    );
+  }
+
+  bool _asking = false, _disposed = false;
+
+  /// As [paste], but asks with [askTicks] first when [text] wasn't copied here
+  /// and has tools ticked. Pastes nothing when another graph or another level
+  /// of it is on show by the time the answer comes.
+  Future<List<String>?> pasteAsking(
+    String? text, {
+    bool keepIncoming = false,
+  }) async {
+    final e = _editor, ask = askTicks, clip = readClip(text);
+    if (e == null || clip == null || _asking) return null;
+    final at = pointer ?? viewCenter;
+    final ticks = ask == null || _copies.contains(text)
+        ? const <TickedTool>[]
+        : ticksInClip(clip, e.types);
+    if (ticks.isEmpty) return paste(text, at: at, keepIncoming: keepIncoming);
+    _asking = true;
+    final bool keep;
+    try {
+      keep = await ask!(ticks);
+    } finally {
+      _asking = false;
+    }
+    if (_disposed || !identical(e, _editor)) return null;
+    return _paste(clip, keepTicks: keep, at: at, keepIncoming: keepIncoming);
+  }
+
+  List<String>? _paste(
+    Map<String, Object?> clip, {
+    required bool keepTicks,
+    CanvasPoint? at,
+    bool keepIncoming = false,
+  }) {
+    final e = _editor;
+    if (e == null) return null;
     final plan = planPaste(
       e.graph,
       e.types,
-      clip,
+      keepTicks ? clip : clipWithoutTicks(clip),
       at ?? pointer ?? viewCenter,
       keepIncoming: keepIncoming,
     );
@@ -644,8 +706,9 @@ class CanvasController extends ChangeNotifier {
     if (e == null || _selected.isEmpty) return null;
     final box = graphBounds([for (final id in _selected) _layouts[id]!])!;
     final step = _prefs.gridSpacing;
-    return paste(
-      copyNodesText(e.graph, _selected),
+    return _paste(
+      copyNodes(e.graph, _selected),
+      keepTicks: true,
       at: CanvasPoint(box.left + step, box.top + step),
     );
   }

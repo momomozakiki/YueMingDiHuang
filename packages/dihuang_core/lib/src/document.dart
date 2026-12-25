@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'editor.dart';
 import 'graph_file.dart';
+import 'node_json.dart';
 import 'node_type.dart';
 import 'problem.dart';
 
@@ -74,7 +75,7 @@ Recovery? readRecovery(String? text, NodeTypeRegistry types) {
   if (json is! Map || json['format'] != recoveryFormatName) return null;
   final graph = json['graph'];
   final at = DateTime.tryParse('${json['saved_at']}');
-  if (graph is! Map || at == null) return null;
+  if (graph is! Map || at == null || nestsTooDeep(graph)) return null;
   try {
     return Recovery(
       json['path'] as String?,
