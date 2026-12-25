@@ -412,6 +412,59 @@ void main() {
     expect(w.canvas.connectionOptions.map((o) => o.id), ['c', 'd']);
   });
 
+  testWidgets('the run, what its agents did, a transcript and a long plan fit '
+      'the smallest window together', (tester) async {
+    final fake = FakeHost();
+    final w = await pump(tester, fake);
+    await w.run();
+    fake.settings.change('canvas.plan_height', 800, author: Author.owner);
+    w.allRunStates = {
+      for (final id in ['n3', 'n5', 'n6', 'n7'])
+        id: NodeRunState(
+          NodeRunStatus.done,
+          steps: [
+            for (var i = 1; i < 9; i++)
+              ToolStep(
+                id: i,
+                round: i,
+                name: 'look',
+                server: 'Store',
+                status: StepStatus.done,
+                at: DateTime(2026),
+              ),
+          ],
+        ),
+    };
+    w.lastBuild = BuildResult(
+      BuildOutcome.planned,
+      message:
+          'The builder read private text, so a setting in this plan may '
+          'hold some of it, and agents can read settings. Look the plan over '
+          'before you apply it.',
+      plan: BuildPlan(
+        builderId: 'n9',
+        baseSequence: 0,
+        commands: const [{}],
+        lines: [for (var i = 0; i < 60; i++) 'Add Prompt n$i'],
+      ),
+      label: DataLabel.private,
+    );
+    // The window is 960 x 600; the studio's bars take some of the height.
+    tester.view.physicalSize = const Size(960, 500);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    double canvas() => tester.getSize(find.byType(NodeCanvas)).height;
+    expect(canvas(), greaterThan(150));
+    await tester.tap(byKey('dihuang-activity-n3'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(byKey('dihuang-transcript').hitTestable(), findsOneWidget);
+    expect(byKey('dihuang-build-apply').hitTestable(), findsOneWidget);
+    expect(canvas(), greaterThan(75));
+  });
+
   testWidgets('opening another graph clears the old run', (tester) async {
     final fake = FakeHost();
     final w = await pump(tester, fake);

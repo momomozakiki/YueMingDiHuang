@@ -38,8 +38,12 @@ class _LateButtonState extends State<LateButton> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     // Under another question it can't be read, so its second starts again
-    // when that one is gone.
-    if (ModalRoute.isCurrentOf(context) ?? true) {
+    // when that one is gone. The same for a screen that is put away, as the
+    // chats are while the canvas is on show.
+    final inFront =
+        (ModalRoute.isCurrentOf(context) ?? true) &&
+        TickerMode.valuesOf(context).enabled;
+    if (inFront) {
       if (!_ready) {
         _timer ??= Timer(LateButton.wait, () => setState(() => _ready = true));
       }

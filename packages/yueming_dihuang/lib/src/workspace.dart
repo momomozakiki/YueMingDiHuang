@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dihuang_core/dihuang_core.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
 
 import 'canvas_controller.dart';
@@ -407,10 +408,18 @@ class WorkspaceController extends ChangeNotifier {
   Map<String, NodeRunState> allRunStates = const {};
 
   void _setRunState(String id, NodeRunState state) {
+    final before = allRunStates[id];
     allRunStates = Map.unmodifiable({...allRunStates, id: state});
     dashboard.nodeState(id, state);
     dashboardTick.value++;
     _showRunStates();
+    // The line on what an agent does stands outside the canvas. Only a step
+    // that changed redraws all that, not each word that comes in.
+    if (state.steps.isNotEmpty &&
+        (before?.status != state.status ||
+            !listEquals(before?.steps, state.steps))) {
+      _notify();
+    }
   }
 
   void _clearRunStates() {

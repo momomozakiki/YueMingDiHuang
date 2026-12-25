@@ -379,4 +379,71 @@ void main() {
       512,
     );
   });
+  test('nothing shaped like a key is left once keys are taken out', () {
+    final aws = 'AKIA${'A1' * 8}';
+    final hub = ['ghp', 'a1' * 15].join('_');
+    final slack = ['xoxb', '1a' * 6].join('-');
+    final begin = ['-----BEGIN RSA PRIVATE', 'KEY-----'].join(' ');
+    final end = ['-----END RSA PRIVATE', 'KEY-----'].join(' ');
+    expect(withoutKeys('$aws$hub'), isNot(contains('a1a1')));
+    // Pieces in every order, with and without something between them.
+    final pieces = [
+      aws,
+      hub,
+      slack,
+      begin,
+      end,
+      fakeKey,
+      'Bearer ',
+      '%3D',
+      'a',
+      ' ',
+    ];
+    for (final a in pieces) {
+      for (final b in pieces) {
+        for (final c in pieces) {
+          final out = withoutKeys('x $a$b$c');
+          expect(holdsKey(out), isFalse, reason: '$a|$b|$c');
+          expect(withoutKeys(out), out);
+        }
+      }
+    }
+    final chat = SavedChat(
+      id: 'c',
+      created: DateTime(2026),
+      messages: [
+        SavedMessage.reply(withoutKeys('$aws$hub'), at: DateTime(2026)),
+      ],
+    );
+    expect(SavedChat.fromText('c', chat.toText()).messages, hasLength(1));
+  });
+
+  test('a private key is taken out with its lines', () {
+    final begin = ['-----BEGIN RSA PRIVATE', 'KEY-----'].join(' ');
+    final end = ['-----END RSA PRIVATE', 'KEY-----'].join(' ');
+    expect(
+      withoutKeys('Here:\n$begin\nMIIabc\ndef=\n$end\nBye'),
+      'Here:\n•••\nBye',
+    );
+    expect(withoutKeys('Here:\n$begin\nMIIabc\ndef='), 'Here:\n•••');
+    expect(
+      withoutKeys('$begin\nMII1\n$end and $begin\nMII2\n$end.'),
+      '••• and •••.',
+    );
+  });
+
+  test('taking keys out of a long text takes no long time', () {
+    final begin = ['-----BEGIN RSA PRIVATE', 'KEY-----'].join(' ');
+    final aws = 'AKIA${'A1' * 8}';
+    for (final piece in ['$begin\n', aws, 'sk-', 'Bearer ', '-----BEGIN A ']) {
+      final text = piece * (400000 ~/ piece.length);
+      final watch = Stopwatch()..start();
+      expect(holdsKey(withoutKeys(text)), isFalse);
+      expect(
+        watch.elapsed,
+        lessThan(const Duration(seconds: 5)),
+        reason: piece,
+      );
+    }
+  });
 }

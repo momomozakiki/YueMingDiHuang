@@ -1,6 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:dihuang_core/dihuang_core.dart';
 import 'package:flutter/widgets.dart';
 
+import 'activity_view.dart';
 import 'canvas_theme.dart';
 import 'dashboard_panel.dart';
 import 'node_canvas.dart';
@@ -66,6 +69,9 @@ class _DihuangWorkspaceState extends State<DihuangWorkspace> {
 
   final _planScroll = ScrollController();
 
+  /// The agent whose transcript is open.
+  String? _transcript;
+
   @override
   void dispose() {
     _planScroll.dispose();
@@ -127,18 +133,21 @@ class _DihuangWorkspaceState extends State<DihuangWorkspace> {
       builder: (context, _) => LayoutBuilder(
         builder: (context, box) {
           final c = _c;
+          // The plan gives way to the lines on what the agents did.
+          final planRoom = box.maxHeight - _agentLinesHeight(_agentsOf(c));
           return Column(
             children: [
               if (widget.runButtons) _RunButtons(controller: c, theme: _theme),
               if (c.running || c.lastRun != null)
                 _RunLine(controller: c, theme: _theme),
+              ..._activity(c, box.maxHeight),
               if (c.building != null || c.lastBuild != null)
                 _BuildLine(
                   controller: c,
                   theme: _theme,
                   scroll: _planScroll,
-                  planHeight: _planHeight(box.maxHeight),
-                  edge: _planEdge(box.maxHeight),
+                  planHeight: _planHeight(planRoom),
+                  edge: _planEdge(planRoom),
                 ),
               Expanded(
                 child: LayoutBuilder(
@@ -151,6 +160,77 @@ class _DihuangWorkspaceState extends State<DihuangWorkspace> {
       ),
     ),
   );
+
+  // ---- what the agents did ----------------------------------------------------
+
+  /// The agents that used tools in this run or the last.
+  List<MapEntry<String, NodeRunState>> _agentsOf(WorkspaceController c) => [
+    if (c.running || c.lastRun != null)
+      for (final e in c.allRunStates.entries)
+        if (e.value.steps.isNotEmpty) e,
+  ];
+
+  /// Many agents scroll, so the canvas keeps its room.
+  static const _agentLinesMost = 120.0;
+
+  /// About how high the lines of [agents] are together.
+  double _agentLinesHeight(List<Object> agents) =>
+      math.min(_agentLinesMost, agents.length * 38);
+
+  /// A line for each of the agents that used tools, and the transcript of the
+  /// one that was clicked.
+  List<Widget> _activity(WorkspaceController c, double height) {
+    final agents = _agentsOf(c);
+    if (agents.isEmpty) return const [];
+    final style = ActivityStyle.canvas(_theme);
+    final open = agents.where((e) => e.key == _transcript).firstOrNull;
+    final plan = c.building != null || c.lastBuild != null
+        ? _planHeight(height - _agentLinesHeight(agents))
+        : 0.0;
+    final room =
+        height -
+        DihuangWorkspace.canvasMinHeight -
+        _linesHeight -
+        _agentLinesHeight(agents) -
+        plan;
+    return [
+      ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: _agentLinesMost),
+        child: SingleChildScrollView(
+          child: Column(
+            children: [
+              for (final MapEntry(key: id, value: s) in agents)
+                ActivityLine(
+                  key: ValueKey('dihuang-activity-$id'),
+                  who: agents.length == 1 ? '' : shownName(id),
+                  steps: s.steps,
+                  live: s.status == NodeRunStatus.running,
+                  stopped: s.status == NodeRunStatus.stopped,
+                  open: id == open?.key,
+                  onTap: () => setState(
+                    () => _transcript = id == _transcript ? null : id,
+                  ),
+                  style: style,
+                ),
+            ],
+          ),
+        ),
+      ),
+      if (open != null)
+        Container(
+          key: const ValueKey('dihuang-transcript'),
+          height: room.clamp(80, 300),
+          color: style.background,
+          child: ActivityTranscript(
+            key: ValueKey('dihuang-transcript-${open.key}'),
+            steps: open.value.steps,
+            live: open.value.status == NodeRunStatus.running,
+            style: style,
+            onClose: () => setState(() => _transcript = null),
+          ),
+        ),
+    ];
+  }
 
   // ---- the plan's height ----------------------------------------------------
 

@@ -77,6 +77,42 @@ void main() {
     expect(l.create().id, isNot(a.id));
   });
 
+  test(
+    'a new chat has no tools ticked, also after an empty one that has',
+    () async {
+      final l = await open();
+      final a = l.create();
+      l.put(
+        a.copyWith(
+          tools: {
+            'store': {'save': 'a' * 64},
+          },
+        ),
+      );
+      final b = l.create();
+      expect(b.id, isNot(a.id));
+      expect(b.tools, isEmpty);
+      // Asked again and again, there is still only the one empty chat.
+      for (var i = 0; i < 5; i++) {
+        expect(l.create().id, b.id);
+      }
+      expect(l.all, hasLength(2));
+      await l.flush();
+      expect(
+        (await open()).byId(a.id)!.tools,
+        isNotEmpty,
+        reason: 'ticks last',
+      );
+      // Its ticks are something to miss, so Undo brings them back.
+      l.remove(a.id);
+      expect(l.undoRemove()!.tools, isNotEmpty);
+      // With the ticks gone it is an empty chat again, and no new one is made.
+      l.remove(b.id);
+      l.put(l.byId(a.id)!.copyWith(tools: const {}));
+      expect(l.create().id, a.id);
+      await l.flush();
+    },
+  );
   test('a save that stops in the middle leaves the chat as it was', () async {
     final l = await open();
     final a = l.create();

@@ -3,6 +3,7 @@
 /// can use it too.
 library;
 
+export 'src/activity.dart';
 export 'src/address.dart';
 export 'src/agent_tools.dart';
 export 'src/author.dart' show Author, AuthorKind;
@@ -44,6 +45,7 @@ export 'src/subgraph.dart';
 export 'src/ticks.dart' hide countTicks, moreTicks;
 export 'src/tool_loop.dart';
 export 'src/tool_server.dart';
+export 'src/tool_step.dart';
 export 'src/tools.dart';
 export 'src/unseen.dart';
 export 'src/usage.dart';

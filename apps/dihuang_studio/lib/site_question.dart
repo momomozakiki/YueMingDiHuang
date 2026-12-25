@@ -20,36 +20,47 @@ bool _mixed(SiteFacts f) =>
     f.reasons.contains(SiteReason.privateText) ||
     f.reasons.contains(SiteReason.otherText);
 
-/// What a yes is good for.
-String siteYes(SiteFacts f) => [
+/// What a yes is good for. [span] is what it can last for: a run, or a reply
+/// in a chat.
+String siteYes(SiteFacts f, {String span = 'run'}) => [
   if (f.reasons.contains(SiteReason.newApp) && _mixed(f))
     'Your yes is for this once. The agent has read text from elsewhere, so in '
-        'this run it asks each time it uses this app.'
+        'this $span it asks each time it uses this app.'
   else if (f.reasons.contains(SiteReason.newApp))
-    'Your yes is for this app until the run ends. The agent may then open, '
+    'Your yes is for this app until the $span ends. The agent may then open, '
         'read, click and type in it without asking, passwords aside. After it '
         'reads text from elsewhere, it asks each time again.'
   else if (f.reasons.contains(SiteReason.newSite) && _mixed(f))
     'The agent may then read this page. Each further address, click, text and '
         'choice asks again.'
   else if (f.reasons.contains(SiteReason.newSite))
-    'Your yes is for this site until the run ends. The agent may then open and '
+    'Your yes is for this site until the $span ends. The agent may then open and '
         'read its pages. Clicking, typing and choosing still ask each time.'
   else
     'Your yes is for this once.',
   'After a no, the agent goes on without it. After '
-      '${RunMemory.noesMost} noes, websites are off for the rest of the run.',
+      '${RunMemory.noesMost} noes, websites are off for the rest of the $span.',
 ].join(' ');
 
 /// The body of a question about an action on a website.
 class SiteQuestion extends StatelessWidget {
-  const SiteQuestion({super.key, required this.facts, required this.agent});
+  const SiteQuestion({
+    super.key,
+    required this.facts,
+    required this.who,
+    this.span = 'run',
+  });
   final SiteFacts facts;
-  final String agent;
 
-  static String _why(SiteReason r) => switch (r) {
-    SiteReason.newApp => 'This run hasn\'t used this app on your PC yet.',
-    SiteReason.newSite => 'This run hasn\'t opened this site yet.',
+  /// Who wants it, for a person to read.
+  final String who;
+
+  /// As for [siteYes].
+  final String span;
+
+  String _why(SiteReason r) => switch (r) {
+    SiteReason.newApp => 'This $span hasn\'t used this app on your PC yet.',
+    SiteReason.newSite => 'This $span hasn\'t opened this site yet.',
     SiteReason.opensAddress => 'You are signed in to this site.',
     SiteReason.acts => 'It may send or change something.',
     SiteReason.longAddress =>
@@ -95,7 +106,7 @@ class SiteQuestion extends StatelessWidget {
         for (final r in facts.reasons) Text('• ${_why(r)}'),
         const SizedBox(height: 12),
         Text(
-          'Node ${shownName(agent)} wants to $what on ${_site(facts)}'
+          '$who wants to $what on ${_site(facts)}'
           '${text == null ? '.' : ':'}',
           key: const ValueKey('tool-ask-site'),
           style: small,
@@ -109,7 +120,7 @@ class SiteQuestion extends StatelessWidget {
           _FromPage(words, _kind(words.kind)),
         ],
         const SizedBox(height: 12),
-        Text(siteYes(facts)),
+        Text(siteYes(facts, span: span)),
       ],
     );
   }

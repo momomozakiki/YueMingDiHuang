@@ -4,6 +4,7 @@
 /// `package:yueming_dihuang/yueming_dihuang.dart` and never a file under `src/`.
 library;
 
+export 'src/activity_view.dart';
 export 'src/canvas_controller.dart';
 export 'src/canvas_theme.dart';
 export 'src/dashboard_panel.dart';

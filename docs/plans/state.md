@@ -1381,6 +1381,132 @@ Left out for now: Tavily as a paid backup, as it needs an account and a key.
 Proof: `apps/dihuang_studio/test/web_tools_test.dart` with pretend sites and a pretend SearXNG, and
 `web_page_test.dart`. Not proven: a real page, a real SearXNG, and Windows.
 
+### Agent 1: The record of each step
+
+Goal: every use of a tool is on record, whatever way it ends.
+
+- [x] `ToolStep` (`tool_step.dart`) holds the server, the tool, what was sent and came back, how private
+      that is, the owner's answer, the status, the time and what the model said before the call.
+- [x] A step is told before its tool is used, and the tool waits until the host has kept it. So a stop
+      or a crash can't hide a change.
+- [x] A tool that may change things and gives no answer is `unknown`, never `failed`: it may have been
+      done. A step that a rule, a no or a stop kept back is `notRun`, with why.
+- [x] What looks like a key is taken out, and what was sent and came back is cut to `tools.answer_kb`.
+- [x] An agent on the canvas carries its steps in its `NodeRunState`. A Builder doesn't: its plan shows
+      what it did.
+- [x] The question before a tool now also writes out Unicode tag characters, variation selectors and
+      blanks such as U+3164.
+
+Proof: `packages/dihuang_core/test/tool_step_test.dart` and `mcp_box_test.dart`.
+
+### Agent 2: The activity line and the transcript
+
+Goal: one line says what an agent does now, and a click shows all it did.
+
+- [x] While an agent works the line shows its newest step only. Afterwards it says how many tool calls
+      there were, what failed or was kept back, and the time in tools.
+- [x] A question, a change that may have been done, a stop and a last step that failed show on the line
+      itself. A failure that a later step put right is counted, but isn't an alarm.
+- [x] The transcript lists each step with what the model said before it. A step opens to where it went,
+      what was sent and what came back, with Copy. It can show only changes or only problems.
+- [x] What the line says is worked out in the core (`activity.dart`). The widgets are plain Flutter ones
+      (`activity_view.dart`), so the canvas and the chats share them.
+- [x] On the canvas the line stands under the run's own line, one for each agent that used tools.
+
+Proof: `packages/dihuang_core/test/activity_test.dart` and
+`packages/yueming_dihuang/test/activity_view_test.dart`.
+
+### Agent 3: What a chat remembers of its tools
+
+Goal: the next message can build on what the tools gave back, and nothing private leaks by it.
+
+- [x] A reply keeps its steps, how private it is, and the tokens of its earlier rounds. A chat keeps the
+      tools ticked for it.
+- [x] A chat with any of these is a version 2 file. One without stays version 1, so an older app still
+      opens it. An older app refuses a version 2 file, because it would lose the labels.
+- [x] A tool's name or argument that is called `key` or `password` doesn't make a chat unreadable.
+- [x] With tools on, earlier calls go along with their answers, always in pairs. When a chat is too long,
+      the oldest replies lose their tool answers first, and then the oldest questions go.
+- [x] In a long run the oldest answers of tools are left out when the model has no room for them.
+- [x] Every message is sent with its label, so a private reply can't reach an online model that may not
+      have it, also when the model of the chat is changed later.
+- [x] `chat.keep_tool_text` off keeps only which tools ran, when and how it went.
+
+Proof: `packages/dihuang_core/test/chat_memory_test.dart`.
+
+### Agent 4: Tools in chats
+
+Goal: a chat uses the tools the owner ticks, under the same rules as an agent on the canvas.
+
+- [x] Right: Tools lists each server with its tools to tick, for this chat only. A new chat starts with
+      none, and no agent can tick one. A tool that changed or is gone stops the message before it is sent.
+- [x] A chat goes through the same `toolLoop` and `ToolBelt` as an agent on the canvas, so the rules,
+      limits and labels are the same.
+- [x] A question shows in the chat it belongs to, and that chat says "Waiting for you" in the list. Two
+      chats can ask at once, and Stop ends the reply of that chat.
+- [x] The question before a paid message says how many calls to the model it can lead to. Each call is
+      still held against the spending limit by itself.
+- [x] The chat's file has each step before its tool is used.
+- [x] When the rounds run out, Continue goes on from there. After a tool that may have changed something,
+      Try again isn't offered, because it could be done twice; Continue is.
+- [x] A message whose chat is too private for the model is refused before it is sent.
+- [x] A server that asks for more input in the middle of a call gets none: the app doesn't offer that, so
+      the step fails and the model goes on (read in `mcp_dart` 2.4.5, not tried).
+
+Left for later: tools that edit files or run commands on this PC. They need a sandbox and an undo first.
+
+Proof: `apps/dihuang_studio/test/chat_tools_test.dart`, and the group "tools" in `chat_screen_test.dart`.
+
+### Agent 1 to 4 together with browser step 1 (25 Dec 2026)
+
+`main` with browser step 1 was merged into `claude/agent-activity`. What the merge had to settle:
+
+- [x] A tool is asked about in a chat with the same words, written-out characters and delayed yes as on
+      the canvas. Each question waits its own second, also right after another one. The reason and the
+      tool's name stand right above the buttons, so they are in view in the smallest window.
+- [x] An action on a website is on record like any other tool, and its question shows in the chat or over
+      the canvas, wherever the run is. No browser exists yet, so only tests with a pretend one ran.
+- [x] A reply in a chat starts out knowing that earlier tools gave text to the chat.
+- [x] There is one list of characters that can't be seen (`unseen.dart`).
+
+What two reviews and the screen test found in the branch, all fixed with a test:
+
+- [x] The thinking about a private answer could go to an online model as public.
+- [x] "New chat" could come back with tools ticked.
+- [x] A tool's answer with two keys in a row made the saved chat unreadable, and the inside of a private
+      key was saved.
+- [x] After Continue the model could miss that a tool had already changed something.
+- [x] Arguments nested thousands deep could break a reply or the list of steps.
+- [x] With "ask on the first message only", a yes to one call also covered a message with many.
+- [x] On the canvas the activity line showed only after the run, not during it.
+
+Checked by `bash tool/check.sh` with Flutter 3.50.4 on Windows 11, and on a real screen with a release
+build, a data folder of its own, and a pretend model, tool server and paid service on this PC. Seen at
+1264 x 681 and at the smallest window, 960 x 600, unless one is named:
+
+- A new chat has no tool ticked, also when the chat before it was empty but had ticks (large).
+- The question before a tool that may change things: No sent nothing, a double-click within the first
+  second did nothing, and a yes sent it exactly once. Two in a row in a chat each waited (large).
+- The activity line and the list of steps matched what the pretend server had logged.
+- Stop during a slow tool, in a chat (large) and on the canvas (small), ended at once and said "1 may
+  have been done". The server did finish that call afterwards.
+- Continue after a stop and after all 8 rounds, and a question about an earlier answer of a tool, sent
+  the model the earlier calls and answers (large). The chat, its steps and its ticks were there after a
+  restart.
+- The questions of browser step 1 about a file from elsewhere, an outside agent's run and a paid message
+  still turn their yes on after a second (small). The paid one names how many calls tools can lead to.
+
+Not proven: a real model, a real MCP server and a real bill; a question about a website on a real screen;
+two chats that ask at once on a real screen; other scalings of the screen than 100%.
+
+Open:
+
+- [ ] After a switch from Chat to Canvas, Ctrl+O and Ctrl+S do nothing until the canvas is clicked. This is
+      in `main` too (seen 25 Dec 2026).
+- [ ] When the message before Continue is itself too long to send along, the record of what its tools did
+      is left out with it.
+- [ ] Before a browser exists: a password typed into an app on this PC would be kept in the chat's steps.
+
 ## The browser steps (25 Dec 2026)
 
 Step 0, 12 proofs, is in [the results](../findings/2026-12-25-browser-proofs.md), with its trial

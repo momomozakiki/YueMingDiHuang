@@ -12,6 +12,7 @@ import 'package:dihuang_studio/storage.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:yueming_dihuang/yueming_dihuang.dart' show ActivityLine;
 
 import 'connections_test.dart' show byKey, tapKey, textOf;
 import 'pretend_server.dart';
@@ -186,6 +187,38 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(server.calls, isEmpty);
+  });
+
+  testWidgets('the line above the canvas says what the agent does now', (
+    tester,
+  ) async {
+    final s = await studio(tester);
+    String line() => find.byType(ActivityLine).evaluate().isEmpty
+        ? ''
+        : tester.widget<Text>(byKey('activity-head')).data!;
+    final answer = Completer<Map<String, Object?>>();
+    server.onCall = (_, _) => answer.future;
+    replies = [
+      uses('lend-book', {'name': 'Dune'}),
+      const ChatResult.ok(content: 'Lent.'),
+    ];
+    s.run().ignore();
+    await until(tester, asking);
+    await tester.pumpAndSettle();
+    expect(line(), 'Waiting for you: lend-book on Library');
+    await tester.pump(LateButton.wait);
+    await tapKey(tester, 'tool-ask-yes');
+    await until(tester, () => server.calls.isNotEmpty);
+    await tester.pump();
+    expect(line(), 'Using lend-book on Library');
+    answer.complete({
+      'content': [
+        {'type': 'text', 'text': 'Done.'},
+      ],
+    });
+    await until(tester, () => s.lastRun != null);
+    await tester.pump();
+    expect(line(), '1 tool call');
   });
 
   testWidgets('Stop from the question, and in the middle of a call', (

@@ -17,6 +17,7 @@ import 'settings.dart';
 import 'subgraph.dart';
 import 'tool_loop.dart';
 import 'tool_server.dart';
+import 'tool_step.dart';
 
 const promptNodeTypeId = 'core.prompt';
 const agentNodeTypeId = 'core.agent';
@@ -196,7 +197,11 @@ enum AskReason {
 
 /// One connection or MCP server a run wants to use, and why it asks first.
 class ApprovalAsk {
-  const ApprovalAsk(this.who, this.reasons);
+  const ApprovalAsk(this.who, this.reasons, {this.calls = 1});
+
+  /// The most calls to its model that one yes can lead to; more than one when
+  /// tools are in use.
+  final int calls;
   final KeyUser who;
   final Set<AskReason> reasons;
 
@@ -297,6 +302,7 @@ class NodeRunState {
     this.message = '',
     this.outputTokens,
     this.label,
+    this.steps = const [],
   });
 
   final NodeRunStatus status;
@@ -313,6 +319,21 @@ class NodeRunState {
   /// A plain sentence: a problem, a retry, or a note such as "stopped at the
   /// output token limit".
   final String message;
+
+  /// Every use of a tool so far, in order; on an agent with tools only. Each
+  /// says itself how private it is.
+  final List<ToolStep> steps;
+
+  /// This state with [steps].
+  NodeRunState withSteps(List<ToolStep> steps) => NodeRunState(
+    status,
+    text: text,
+    thinking: thinking,
+    message: message,
+    outputTokens: outputTokens,
+    label: label,
+    steps: steps,
+  );
 
   @override
   String toString() => '${status.name}: $message';
@@ -574,9 +595,17 @@ Future<RunResult> runGraph({
       case agentNodeTypeId:
         final c = plan.connections[input('connection')]!;
         final outputs = _outputsFed(g, SocketRef(id, 'reply'));
+        ToolBelt? belt;
+        NodeRunState? shown;
+        // Every state of the agent carries the tools it used so far.
+        void show(NodeRunState s) {
+          shown = s;
+          tell(id, s.withSteps(belt?.steps ?? const []));
+        }
+
         void fail(NodeRunState s) {
           failedNode = '${c.name} in $id';
-          tell(id, s);
+          show(s);
           // Show the failure where the reply would have been too.
           for (final o in outputs) {
             showsFailure.add(o);
@@ -587,10 +616,8 @@ Future<RunResult> runGraph({
         final boxes = {
           for (final key in agentToolSockets) ?plan.boxes[input(key)],
         }.toList();
-        ToolBelt? belt;
         if (boxes.isNotEmpty) {
-          tell(
-            id,
+          show(
             const NodeRunState(
               NodeRunStatus.running,
               message: 'Connecting to its tools…',
@@ -605,6 +632,10 @@ Future<RunResult> runGraph({
               run: memory,
               tell: tell,
               stop: stop,
+              onStep: (_) {
+                if (shown case final s?) show(s);
+                return null;
+              },
             );
           } on ServerProblem catch (e) {
             for (final b in boxes) {
@@ -620,8 +651,7 @@ Future<RunResult> runGraph({
             }
             if (e.code == 'stopped') {
               stopped = true;
-              tell(
-                id,
+              show(
                 const NodeRunState(NodeRunStatus.stopped, message: 'Stopped.'),
               );
             } else {
@@ -649,9 +679,15 @@ Future<RunResult> runGraph({
           tools: belt?.tools ?? const [],
           maxRounds: belt == null ? 1 : toolLimits.rounds,
           carryOut:
-              (call, args, {required round, required cutOff, required known}) {
-                tell(
-                  id,
+              (
+                call,
+                args, {
+                required round,
+                required cutOff,
+                required known,
+                required note,
+              }) {
+                show(
                   NodeRunState(
                     NodeRunStatus.running,
                     message: 'Round $round: ${call.name}',
@@ -661,7 +697,14 @@ Future<RunResult> runGraph({
                 );
                 return belt == null
                     ? Future.value()
-                    : belt.call(call, args, cutOff: cutOff, known: known);
+                    : belt.call(
+                        call,
+                        args,
+                        cutOff: cutOff,
+                        known: known,
+                        round: round,
+                        note: note,
+                      );
               },
           limits: limits,
           readEnvironment: readEnvironment,
@@ -669,7 +712,7 @@ Future<RunResult> runGraph({
           wait: wait,
           chat: chat,
           tell: (s) {
-            tell(id, s);
+            show(s);
             if (s.status == NodeRunStatus.running) {
               for (final o in outputs) {
                 tell(o, s);
@@ -701,7 +744,7 @@ Future<RunResult> runGraph({
             // Half a reply is as private as a whole one.
             label: r.sent,
             message: byStop
-                ? 'Stopped.'
+                ? belt?.cutOffText ?? 'Stopped.'
                 : r.outcome == ToolLoopOutcome.roundsUsed
                 ? 'The agent used all ${toolLimits.rounds} of its rounds and '
                       'was still using tools. You can raise "Rounds" under '
@@ -710,7 +753,7 @@ Future<RunResult> runGraph({
           );
           if (byStop) {
             stopped = true;
-            tell(id, s);
+            show(s);
           } else {
             fail(s);
           }
@@ -721,8 +764,7 @@ Future<RunResult> runGraph({
         plan.thinking[SocketRef(id, 'reply')] = r.thinking;
         final out = r.outputTokens;
         tokens = out == null || tokens == null ? null : tokens + out;
-        tell(
-          id,
+        show(
           NodeRunState(
             NodeRunStatus.done,
             text: text,

@@ -50,31 +50,36 @@ class _ToolAskDialogState extends State<ToolAskDialog> {
   @override
   Widget build(BuildContext context) {
     final a = widget.ask;
-    final t = Theme.of(context);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): () => _answer(false),
       },
-      child: _dialog(a, t),
+      child: _dialog(a),
     );
   }
 
-  Widget _dialog(ToolAsk a, ThemeData t) {
-    final site = a.site;
+  Widget _dialog(ToolAsk a) {
     return AlertDialog(
       key: const ValueKey('tool-ask'),
-      title: Text(
-        site != null
-            ? siteTitle(site)
-            : 'Use ${shownName(a.tool.name, max: 128)} on '
-                  '${shownName(a.server.name)}?',
-      ),
+      title: Text(toolAskTitle(a)),
       content: SizedBox(
         width: 520,
         child: SingleChildScrollView(
-          child: site != null
-              ? SiteQuestion(facts: site, agent: a.agent)
-              : _toolQuestion(a, t),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ToolAskText(a, who: 'Node ${shownName(a.agent)}'),
+              // A question about a site says itself what the yes is good for.
+              if (a.site == null) ...[
+                const SizedBox(height: 12),
+                const Text(
+                  'Your yes is for this once. After a no, an agent goes on '
+                  'without the tool.',
+                ),
+              ],
+            ],
+          ),
         ),
       ),
       actions: [
@@ -96,16 +101,51 @@ class _ToolAskDialogState extends State<ToolAskDialog> {
         LateButton(
           key: const ValueKey('tool-ask-yes'),
           onPressed: () => _answer(true),
-          child: Text(site == null ? 'Send once' : 'Yes'),
+          child: Text(toolAskYes(a)),
         ),
       ],
     );
   }
+}
 
-  Widget _toolQuestion(ToolAsk a, ThemeData t) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    mainAxisSize: MainAxisSize.min,
-    children: [
+/// The title of the question [a], and the word on its yes. The dialog and the
+/// chat ask the same.
+String toolAskTitle(ToolAsk a) => switch (a.site) {
+  final site? => siteTitle(site),
+  null =>
+    'Use ${shownName(a.tool.name, max: 128)} on '
+        '${shownName(a.server.name)}?',
+};
+String toolAskYes(ToolAsk a) => a.site == null ? 'Send once' : 'Yes';
+
+/// Why a use of a tool is asked about, and exactly what would be sent or done.
+class ToolAskText extends StatelessWidget {
+  const ToolAskText(
+    this.ask, {
+    super.key,
+    required this.who,
+    this.span = 'run',
+    this.reasonsLast = false,
+  });
+  final ToolAsk ask;
+
+  /// Puts why it asks under what would be sent, next to the buttons.
+  final bool reasonsLast;
+
+  /// Who wants to send it, for a person to read.
+  final String who;
+
+  /// What a yes to a website can last for: a run, or a reply in a chat.
+  final String span;
+
+  @override
+  Widget build(BuildContext context) {
+    final a = ask;
+    final t = Theme.of(context);
+    if (a.site case final site?) {
+      return SiteQuestion(facts: site, who: who, span: span);
+    }
+    final reasons = [
       if (a.reasons.contains(ToolAskReason.changesThings))
         const Text(
           '• The server doesn\'t say that it only reads, so it '
@@ -116,18 +156,18 @@ class _ToolAskDialogState extends State<ToolAskDialog> {
           '• Some of what was read so far is private, and this '
           'goes to ${a.server.isBuiltIn ? 'the internet' : shownName(a.server.uri?.host ?? a.server.address, max: 200)}.',
         ),
-      const SizedBox(height: 12),
-      Text(
-        'Node ${shownName(a.agent)} wants to send this:',
-        style: t.textTheme.bodySmall,
-      ),
-      const SizedBox(height: 4),
-      ExactText(a.argsText, name: 'tool-ask-args'),
-      const SizedBox(height: 12),
-      const Text(
-        'Your yes is for this once. After a no, an agent goes on '
-        'without the tool.',
-      ),
-    ],
-  );
+    ];
+    const gap = SizedBox(height: 12);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (!reasonsLast) ...[...reasons, gap],
+        Text('$who wants to send this:', style: t.textTheme.bodySmall),
+        const SizedBox(height: 4),
+        ExactText(a.argsText, name: 'tool-ask-args'),
+        if (reasonsLast) ...[gap, ...reasons],
+      ],
+    );
+  }
 }

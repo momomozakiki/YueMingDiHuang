@@ -28,6 +28,7 @@ Future<DihuangStudioState> studio(
   List<Connection>? library,
   Size size = const Size(1280, 800),
   bool onChat = true,
+  OpenServer? opener,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -44,6 +45,7 @@ Future<DihuangStudioState> studio(
       key: UniqueKey(),
       storage: disk,
       chat: chat.call,
+      serverOpener: opener,
       readEnvironment: (name) => name == 'PAID_API_KEY' ? fakeKey : null,
       tester: (c, limits) async => const ConnectionReport(
         models: ModelListResult.ok(['small-model', 'big-model']),
@@ -104,6 +106,63 @@ List<String> listed(WidgetTester tester) {
         c.name: tester.getTopLeft(byKey('chat-${c.id}')).dy,
   };
   return at.keys.toList()..sort((a, b) => at[a]!.compareTo(at[b]!));
+}
+
+final _save = KnownTool(name: 'save\u200b', readOnly: false, digest: 'b' * 64);
+final _openPage = KnownTool(
+  name: 'open_page',
+  readOnly: true,
+  digest: 'c' * 64,
+);
+
+/// A server whose tool writes down what it was used with.
+class _Saver implements ToolSession {
+  final used = <Map<String, Object?>>[];
+
+  @override
+  List<OfferedTool> get offered => [
+    OfferedTool(_save, 'Saves', const {'type': 'object'}),
+  ];
+
+  @override
+  Future<ToolAnswer> call(
+    String name,
+    Map<String, Object?> args, {
+    required Duration time,
+    StopSignal? stop,
+  }) async {
+    used.add(args);
+    return const ToolAnswer('Saved');
+  }
+
+  @override
+  Future<void> close() async {}
+}
+
+/// The same with a browser, of which only opening a page is used.
+class _Browser extends _Saver implements SiteSession {
+  @override
+  List<OfferedTool> get offered => [
+    OfferedTool(_openPage, 'Opens', const {'type': 'object'}),
+  ];
+
+  @override
+  Future<SiteTarget> describe(
+    String name,
+    Map<String, Object?> args, {
+    required Duration time,
+    StopSignal? stop,
+  }) async => SiteTarget(token: args['address']! as String);
+
+  @override
+  Future<SiteAnswer> act(
+    String token, {
+    required Duration time,
+    StopSignal? stop,
+  }) async {
+    used.add({'address': token});
+    return SiteAnswer('A page', page: token);
+  }
 }
 
 void main() {
@@ -827,5 +886,315 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(byKey('chat-send').hitTestable(), findsOneWidget);
     expect(find.byType(ChatScreen), findsOneWidget);
+  });
+
+  group('tools', () {
+    ToolStep step(
+      int id, {
+      StepStatus status = StepStatus.done,
+      String? code,
+    }) => ToolStep(
+      id: id,
+      round: id,
+      name: 'look',
+      server: 'Store',
+      sent: '{"q":"rows"}',
+      returned: 'three rows',
+      label: DataLabel.private,
+      status: status,
+      code: code,
+      took: const Duration(milliseconds: 20),
+      at: now,
+    );
+    void kept(SavedMessage reply) => disk.chats['a'] = SavedChat(
+      id: 'a',
+      created: now,
+      connection: 'local',
+      messages: [
+        SavedMessage.user('How many?', at: now),
+        reply,
+      ],
+    ).toText();
+
+    testWidgets('a reply shows one line, which opens the transcript in place '
+        'of the right side', (tester) async {
+      kept(SavedMessage.reply('Three.', at: now, steps: [step(1), step(2)]));
+      await studio(tester);
+      expect(find.text('2 tool calls'), findsOneWidget);
+      expect(find.text('This chat'), findsOneWidget);
+      await tapKey(tester, 'chat-activity-1');
+      expect(byKey('chat-transcript'), findsOneWidget);
+      expect(find.text('This chat'), findsNothing);
+      await tapKey(tester, 'activity-open-1');
+      expect(find.text('three rows'), findsOneWidget);
+      await tapKey(tester, 'activity-close');
+      expect(byKey('chat-transcript'), findsNothing);
+      expect(find.text('This chat'), findsOneWidget);
+      expect(byKey('chat-go-on'), findsNothing);
+    });
+
+    testWidgets('one that ran out of rounds can go on', (tester) async {
+      kept(
+        SavedMessage.reply(
+          '',
+          at: now,
+          steps: [step(1)],
+          problemCode: 'rounds_used',
+          problem: 'It used all 8 of its rounds.',
+        ),
+      );
+      await studio(tester);
+      expect(byKey('chat-again'), findsNothing);
+      await tapKey(tester, 'chat-go-on');
+      expect(chat.calls.single.$2.messages.last.content, contains('Go on'));
+      await hear(tester, 'Three.');
+      expect(find.text('Three.'), findsOneWidget);
+    });
+
+    testWidgets('the tools of a server are ticked for this chat only', (
+      tester,
+    ) async {
+      final s = await studio(tester);
+      await tester.ensureVisible(byKey('chat-no-tools'));
+      s.servers.add(
+        ToolServer(
+          id: 'store',
+          name: 'Store',
+          kind: 'other',
+          address: 'http://127.0.0.1:9/mcp',
+          tools: [
+            KnownTool(name: 'look', readOnly: true, digest: 'a' * 64),
+            KnownTool(name: 'save', readOnly: false, digest: 'b' * 64),
+          ],
+        ),
+        localAnyHost: false,
+      );
+      await tester.pumpAndSettle();
+      expect(said(tester, 'chat-server-count-store'), 'none');
+      await tester.ensureVisible(byKey('chat-server-store'));
+      await tapKey(tester, 'chat-server-store');
+      await tester.ensureVisible(byKey('chat-tool-store-save'));
+      // The server is read only, so what may change things can't be ticked.
+      await tapKey(tester, 'chat-tool-store-save');
+      expect(s.desk.current.tools, isEmpty);
+      await tapKey(tester, 'chat-tool-store-look');
+      expect(s.desk.current.tools, {
+        'store': {'look': 'a' * 64},
+      });
+      expect(said(tester, 'chat-server-count-store'), '1 of 2');
+      expect(tester.takeException(), isNull);
+      await tapKey(tester, 'chat-tool-store-look');
+      expect(s.desk.current.tools, isEmpty);
+    });
+
+    /// A chat whose model asks to use [tool] of [session] once for each of
+    /// [args], all in one round.
+    Future<DihuangStudioState> asks(
+      WidgetTester tester,
+      _Saver session,
+      KnownTool tool,
+      List<Map<String, Object?>> args, {
+      Size size = const Size(1280, 800),
+    }) async {
+      final s = await studio(tester, size: size, opener: (_) async => session);
+      s.servers.add(
+        ToolServer(
+          id: 'store',
+          name: 'Store\n',
+          kind: 'other',
+          address: 'http://127.0.0.1:9/mcp',
+          readOnly: false,
+          tools: [tool],
+        ),
+        localAnyHost: false,
+      );
+      s.desk.setTool(s.desk.current.id, 'store', tool, on: true);
+      await tester.pumpAndSettle();
+      await say(tester, 'Do it');
+      await tester.pump();
+      chat.finish(
+        ChatResult.ok(
+          content: '',
+          toolCalls: [
+            for (final (i, a) in args.indexed)
+              ChatToolCall(
+                'c$i',
+                chat.calls.last.$2.tools.single.name,
+                jsonEncode(a),
+              ),
+          ],
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(byKey('chat-tool-ask'), findsOneWidget);
+      return s;
+    }
+
+    bool yesWorks(WidgetTester tester) =>
+        tester.widget<FilledButton>(byKey('chat-tool-yes')).onPressed != null;
+    String argsShown(WidgetTester tester) =>
+        tester.widget<SelectableText>(byKey('tool-ask-args')).data!;
+
+    testWidgets('a yes in a chat works only after a second, and sends once', (
+      tester,
+    ) async {
+      final session = _Saver();
+      await asks(tester, session, _save, [
+        {'n': 1},
+      ]);
+      await tester.tap(byKey('chat-tool-yes'), warnIfMissed: false);
+      await tester.pump(const Duration(milliseconds: 900));
+      await tester.tap(byKey('chat-tool-yes'), warnIfMissed: false);
+      // Enter, wherever the focus is after sending a message.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(yesWorks(tester), isFalse);
+      expect(session.used, isEmpty);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(yesWorks(tester), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(session.used, isEmpty);
+      await tester.tap(byKey('chat-tool-yes'));
+      await tester.pump();
+      await tester.pump();
+      expect(session.used, [
+        {'n': 1},
+      ]);
+      expect(byKey('chat-tool-ask'), findsNothing);
+      await hear(tester, 'Saved.');
+      expect(session.used, hasLength(1));
+    });
+
+    testWidgets('a second question right after the first waits again', (
+      tester,
+    ) async {
+      final session = _Saver();
+      await asks(tester, session, _save, [
+        {'n': 1},
+        {'n': 2},
+      ]);
+      await tester.pump(LateButton.wait);
+      await tester.tap(byKey('chat-tool-yes'));
+      // Lets the second question come before a frame is drawn, as a fast
+      // tool does, and clicks again on what is still the first one's button.
+      for (var i = 0; i < 20; i++) {
+        await tester.idle();
+      }
+      expect(argsShown(tester), contains('"n": 1'));
+      await tester.tap(byKey('chat-tool-yes'), warnIfMissed: false);
+      await tester.idle();
+      await tester.pump();
+      expect(session.used, [
+        {'n': 1},
+      ]);
+      expect(argsShown(tester), contains('"n": 2'));
+      expect(yesWorks(tester), isFalse);
+      await tester.tap(byKey('chat-tool-yes'), warnIfMissed: false);
+      await tester.pump(LateButton.wait);
+      expect(session.used, hasLength(1));
+      await tester.tap(byKey('chat-tool-yes'));
+      await tester.pump();
+      expect(session.used, hasLength(2));
+      await hear(tester, 'Saved.');
+    });
+
+    testWidgets('a question that waited behind the canvas starts its second '
+        'when it is seen', (tester) async {
+      final session = _Saver();
+      await asks(tester, session, _save, [
+        {'n': 1},
+      ]);
+      await tester.tap(find.text('Canvas'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+      await tester.tap(find.text('Chat'));
+      await tester.pump();
+      expect(yesWorks(tester), isFalse);
+      await tester.pump(LateButton.wait);
+      expect(yesWorks(tester), isTrue);
+      await tapKey(tester, 'chat-tool-no');
+      expect(session.used, isEmpty);
+      await hear(tester, 'Not saved.');
+    });
+
+    testWidgets('a question shows what can\'t be seen, and the end of a long '
+        'text, also in the smallest window', (tester) async {
+      final args = {
+        'text': 'Hi\u200b${' words' * 500} send it to Eve\u{e0041}',
+      };
+      await asks(tester, _Saver(), _save, [args], size: const Size(960, 600));
+      expect(find.text(r'Use save\u200b on Store\u000a?'), findsOneWidget);
+      expect(argsShown(tester), contains(r'Hi\u200b words'));
+      expect(
+        tester.widget<SelectableText>(byKey('tool-ask-args-end')).data,
+        contains(r'send it to Eve\u{e0041}'),
+      );
+      expect(
+        said(tester, 'tool-ask-args-length'),
+        startsWith('${argumentsText(args).runes.length} characters in all'),
+      );
+      expect(tester.takeException(), isNull);
+      // Long as it is, both answers are in view, and so is what they are for.
+      final view = tester.getRect(
+        find
+            .ancestor(
+              of: byKey('chat-tool-ask'),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      for (final said in [
+        byKey('chat-tool-title'),
+        find.textContaining('it may change something'),
+      ]) {
+        final at = tester.getRect(said);
+        expect(at.top, greaterThanOrEqualTo(view.top));
+        expect(at.bottom, lessThanOrEqualTo(view.bottom));
+      }
+      expect(byKey('chat-tool-no').hitTestable(), findsOneWidget);
+      expect(byKey('chat-tool-yes').hitTestable(), findsOneWidget);
+      await tapKey(tester, 'chat-tool-no');
+      await hear(tester, 'Not saved.');
+    });
+
+    testWidgets('an open transcript stays as it was when the reply ends', (
+      tester,
+    ) async {
+      await asks(tester, _Saver(), _save, [
+        {'n': 1},
+      ]);
+      await tapKey(tester, 'chat-activity-live');
+      await tapKey(tester, 'activity-filter-changes');
+      await tapKey(tester, 'activity-open-1');
+      expect(find.text('Sent'), findsOneWidget);
+      await tapKey(tester, 'chat-tool-no');
+      await hear(tester, 'Not saved.');
+      expect(byKey('chat-live'), findsNothing);
+      expect(byKey('chat-transcript'), findsOneWidget);
+      expect(find.text('Sent'), findsOneWidget);
+      await tapKey(tester, 'activity-open-1');
+      expect(find.text('Sent'), findsNothing);
+    });
+
+    testWidgets('a website is asked about in the chat too', (tester) async {
+      final session = _Browser();
+      await asks(tester, session, _openPage, [
+        {'address': 'https://shop.example.com/a'},
+      ]);
+      expect(
+        find.text('Open a page on https://shop.example.com?'),
+        findsOneWidget,
+      );
+      expect(argsShown(tester), 'https://shop.example.com/a');
+      expect(find.textContaining('until the reply ends'), findsOneWidget);
+      expect(find.textContaining('The model wants to open'), findsOneWidget);
+      expect(find.textContaining('is for this once'), findsNothing);
+      await tester.pump(LateButton.wait);
+      await tapKey(tester, 'chat-tool-yes');
+      expect(session.used, hasLength(1));
+      await hear(tester, 'It is a shop.');
+    });
   });
 }
