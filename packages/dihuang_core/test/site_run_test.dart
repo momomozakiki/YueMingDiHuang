@@ -416,7 +416,7 @@ void main() {
       type('mail'),
       ('choose_option', {'ref': 'mail', 'option': 'x'}),
       ('click', {'ref': 'e1', 'force': true}),
-      ('type_text', {'ref': 'e1', 'text': 'sk-abcdefghij0123456789abcd'}),
+      ('type_text', {'ref': 'e1', 'text': 'sk-${'a1b2c3d4' * 3}'}),
     ]);
     expect(r.outcome, RunOutcome.done, reason: r.message);
     expect(w.browser.done, ['open_page $shop/start']);
