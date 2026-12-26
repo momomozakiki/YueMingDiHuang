@@ -1496,7 +1496,7 @@ build, a data folder of its own, and a pretend model, tool server and paid servi
 - The questions of browser step 1 about a file from elsewhere, an outside agent's run and a paid message
   still turn their yes on after a second (small). The paid one names how many calls tools can lead to.
 
-Not proven: a real model, a real MCP server and a real bill; a question about a website on a real screen;
+Not proven: a real bill; a question about a website on a real screen;
 two chats that ask at once on a real screen; other scalings of the screen than 100%.
 
 Open:
@@ -1506,6 +1506,30 @@ Open:
 - [ ] When the message before Continue is itself too long to send along, the record of what its tools did
       is left out with it.
 - [ ] Before a browser exists: a password typed into an app on this PC would be kept in the chat's steps.
+
+### Tools in chats with a real model (26 Dec 2026)
+
+A real model and a real MCP server, both on this PC and free: `qwen3.5:4b` on Ollama 0.40.26, and the
+official file server 2.5.0 that the app gets from npm. The app's code needed no change.
+
+`apps/dihuang_studio/test/live_ollama_test.dart` runs the app's own chat code without a screen. It is
+skipped unless `DIHUANG_LIVE_MODEL` is set. Windows 11, Flutter 3.50.4, Node 24.21.0:
+
+- 16 of 16 with randomness 0 and thinking off, and 16 of 16 with the app's own starting settings.
+- The request went to `/api/chat` and Ollama loaded the model with the context of 16,384.
+- Reading a file, a follow-up from the earlier answer of the tool, No to a write and Yes to a write each
+  worked 3 of 3 times in both runs. Stop, thinking on and off, and a chat without tools worked too.
+- With the Ollama profile taken out of the test's chat call, the test failed on the address, as it should.
+
+On a real screen, 1264 x 681, release build with a data folder of its own, each seen once: adding Ollama
+and Files, the download, reading, the follow-up, a write with No and with Yes, Stop, and a message after it.
+
+- The model once left a folder out of the path, so it asked to write outside the shared folder. The
+  question showed that path. After a yes the file server refused, and no file was made.
+- After one No, the same tool is turned down for the rest of the reply without a new question. The line
+  then says "2 refused by you" after a single No.
+
+Not proven: a real bill, SGLang, other models, a tool server on the internet, and long chats.
 
 ## The browser steps (25 Dec 2026)
 
