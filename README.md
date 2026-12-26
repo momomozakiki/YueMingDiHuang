@@ -154,6 +154,13 @@ cd apps/dihuang_studio && flutter run -d windows
 cd apps/example_host && flutter run -d windows
 ```
 
+To try tools in chats with a real model, start Ollama and run this in `apps/dihuang_studio` (Git Bash).
+It needs Node.js 24 or later and gets the file server from npm. Without the variable it is skipped.
+
+```
+DIHUANG_LIVE_MODEL=qwen3.5:4b flutter test test/live_ollama_test.dart
+```
+
 ## Keys
 
 API keys never go in this repository, in graph files or in the connections file. Paste a key once
