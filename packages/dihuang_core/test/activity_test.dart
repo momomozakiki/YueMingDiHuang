@@ -148,4 +148,95 @@ void main() {
     expect(showTook(const Duration(milliseconds: 59960)), '1 min 0 s');
     expect(showTook(const Duration(seconds: 65)), '1 min 5 s');
   });
+
+  test('each step says on the right how it went', () {
+    String result(
+      StepStatus status, {
+      String returned = '',
+      StepAnswer answer = StepAnswer.notAsked,
+    }) => stepResult(
+      ToolStep(
+        id: 1,
+        round: 1,
+        name: 'look',
+        status: status,
+        answer: answer,
+        returned: returned,
+        took: const Duration(milliseconds: 20),
+        at: DateTime(2026),
+      ),
+    );
+    expect(result(StepStatus.done, returned: 'a\nb\nc\n'), '3 lines');
+    expect(result(StepStatus.done, returned: 'a'), '1 line');
+    expect(result(StepStatus.done), 'done');
+    expect(result(StepStatus.failed, returned: 'no'), 'failed');
+    expect(result(StepStatus.unknown), 'may have been done');
+    expect(result(StepStatus.notRun, answer: StepAnswer.no), 'you said no');
+    expect(result(StepStatus.notRun), 'not run');
+    expect(result(StepStatus.running), 'running');
+    expect(result(StepStatus.asking), 'waiting for your answer');
+    expect(stepResult(step(1).withoutContents()), '20 ms');
+  });
+
+  group('helpers count apart', () {
+    final inner = HelperRun(
+      name: 'reader',
+      task: 'Read',
+      steps: [
+        step(1),
+        step(2, status: StepStatus.failed),
+      ],
+      state: HelperState.finished,
+    );
+    final outer = HelperRun(
+      name: 'researcher',
+      task: 'Find',
+      // Its second step started a helper of its own.
+      steps: [step(1), step(2), step(3)],
+      state: HelperState.finished,
+    );
+    final top = [step(1), step(2), step(3), step(4)];
+    HelperRun? helperOf(ToolStep s) => identical(s, top[3])
+        ? outer
+        : identical(s, outer.steps[1])
+        ? inner
+        : null;
+
+    test('their steps, and those of a helper of a helper', () {
+      final t = HelperTally.of(outer.steps, helperOf);
+      expect((t.calls, t.helpers, t.failed, t.asking), (2, 1, 1, false));
+      final l = ActivitySummary.of(top, live: false, helperOf: helperOf)!;
+      expect(l.head, '3 tool calls, 2 helpers (4 tool calls, 1 failed)');
+      expect(l.text, '');
+    });
+
+    test('also when nothing else was done, and when stopped', () {
+      final l = ActivitySummary.of(
+        [top[3]],
+        live: false,
+        stopped: true,
+        helperOf: (s) => identical(s, top[3]) ? inner : null,
+      )!;
+      expect(l.head, 'Stopped after 1 helper (2 tool calls, 1 failed)');
+    });
+
+    test('a question deep inside is seen', () {
+      final asking = HelperRun(
+        name: 'deep',
+        task: '',
+        steps: [step(1, status: StepStatus.asking)],
+        state: HelperState.working,
+      );
+      final mid = step(1, status: StepStatus.running);
+      final t = HelperTally.of([mid], (s) => identical(s, mid) ? asking : null);
+      expect(t.asking, isTrue);
+    });
+  });
+
+  test('a reply that ran out of rounds says so', () {
+    expect(
+      ActivitySummary.of([step(1)], live: false, outOfRounds: true)!.head,
+      'Out of rounds after 1 tool call',
+    );
+  });
 }

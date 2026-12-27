@@ -22,6 +22,7 @@ class ServerDesk {
     required this.usedBy,
     this.shelf,
     this.pickFolder,
+    this.downloaded,
   });
 
   final ServerLibrary library;
@@ -38,6 +39,9 @@ class ServerDesk {
 
   /// The programs that serve tools on this PC; null when there can be none.
   final ProgramShelf? shelf;
+
+  /// Told when a download ends, also when this page is gone by then.
+  final VoidCallback? downloaded;
 
   /// Asks the owner for a folder that a program may see.
   final Future<String?> Function()? pickFolder;
@@ -363,7 +367,9 @@ class _ServerPaneState extends State<ServerPane> {
       _downloading = true;
       _downloadProblem = null;
     });
+    final done = widget.desk.downloaded;
     final why = await widget.desk.shelf!.download(_s.program!, spec);
+    done?.call();
     if (!mounted) return;
     setState(() {
       _downloading = false;

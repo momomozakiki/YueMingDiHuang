@@ -489,19 +489,29 @@ void main() {
                 reason: 'c gave nothing',
               );
               final id = d!.current.id;
+              // Some models read only the first line, so what must be there is
+              // what was read, not the second word.
+              final read = d.current.messages.last.steps
+                  .lastWhere(
+                    (s) =>
+                        s.tool == 'read_text_file' &&
+                        s.status == StepStatus.done,
+                  )
+                  .returned
+                  .trim();
+              expect(read, isNotEmpty);
               final from = recorder.sent.length;
               final r = await _say(d, id, 'Now tell me the second code word.');
               final why = _evidence(d, id);
               final sent = recorder.sent.skip(from).toList();
               expect(sent, isNotEmpty, reason: why);
               // The first request holds only what came before this question, so
-              // the word there is from the earlier use of the tool.
+              // the text there is from the earlier use of the tool.
               for (final q in [sent.first, sent.last]) {
                 expect(
                   q.messages.where(
                     (m) =>
-                        m['role'] == 'tool' &&
-                        '${m['content']}'.contains(second),
+                        m['role'] == 'tool' && '${m['content']}'.contains(read),
                   ),
                   isNotEmpty,
                   reason:

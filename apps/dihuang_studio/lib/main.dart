@@ -911,6 +911,7 @@ class DihuangStudioState extends State<DihuangStudio> {
             usedBy: _serverUsedBy,
             shelf: shelf,
             pickFolder: widget.picker.pickFolder,
+            downloaded: desk.recheckTools,
           ),
         ),
       ),

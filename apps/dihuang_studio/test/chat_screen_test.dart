@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dihuang_core/dihuang_core.dart';
 import 'package:dihuang_studio/chat_screen.dart';
 import 'package:dihuang_studio/late_button.dart';
 import 'package:dihuang_studio/main.dart';
+import 'package:dihuang_studio/program_shelf.dart';
 import 'package:dihuang_studio/storage.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
@@ -29,6 +32,7 @@ Future<DihuangStudioState> studio(
   Size size = const Size(1280, 800),
   bool onChat = true,
   OpenServer? opener,
+  ProgramShelf? shelf,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -46,6 +50,7 @@ Future<DihuangStudioState> studio(
       storage: disk,
       chat: chat.call,
       serverOpener: opener,
+      shelf: shelf,
       readEnvironment: (name) => name == 'PAID_API_KEY' ? fakeKey : null,
       tester: (c, limits) async => const ConnectionReport(
         models: ModelListResult.ok(['small-model', 'big-model']),
@@ -137,6 +142,38 @@ class _Saver implements ToolSession {
 
   @override
   Future<void> close() async {}
+}
+
+/// A program that is there only once its download ends.
+class _Shelf extends ProgramShelf {
+  _Shelf() : super(Directory('no-such-folder'));
+  final done = Completer<String?>();
+  var here = false;
+
+  @override
+  bool has(String program, ProgramSpec spec) => here;
+
+  @override
+  String? problem(ToolServer s, ProgramSpec? spec) =>
+      here ? null : 'Not here yet.';
+
+  @override
+  Future<String?> download(String program, ProgramSpec spec) =>
+      done.future.then((why) {
+        here = true;
+        return why;
+      });
+}
+
+/// The same with a tool that doesn't work.
+class _Failer extends _Saver {
+  @override
+  Future<ToolAnswer> call(
+    String name,
+    Map<String, Object?> args, {
+    required Duration time,
+    StopSignal? stop,
+  }) async => const ToolAnswer('No room left', failed: true);
 }
 
 /// The same with a browser, of which only opening a page is used.
@@ -916,22 +953,27 @@ void main() {
       ],
     ).toText();
 
-    testWidgets('a reply shows one line, which opens the transcript in place '
-        'of the right side', (tester) async {
-      kept(SavedMessage.reply('Three.', at: now, steps: [step(1), step(2)]));
-      await studio(tester);
-      expect(find.text('2 tool calls'), findsOneWidget);
-      expect(find.text('This chat'), findsOneWidget);
-      await tapKey(tester, 'chat-activity-1');
-      expect(byKey('chat-transcript'), findsOneWidget);
-      expect(find.text('This chat'), findsNothing);
-      await tapKey(tester, 'activity-open-1');
-      expect(find.text('three rows'), findsOneWidget);
-      await tapKey(tester, 'activity-close');
-      expect(byKey('chat-transcript'), findsNothing);
-      expect(find.text('This chat'), findsOneWidget);
-      expect(byKey('chat-go-on'), findsNothing);
-    });
+    testWidgets(
+      'a reply shows a row for each step, and its last line opens the '
+      'transcript in place of the right side',
+      (tester) async {
+        kept(SavedMessage.reply('Three.', at: now, steps: [step(1), step(2)]));
+        await studio(tester);
+        expect(byKey('row-open-1'), findsOneWidget);
+        expect(byKey('row-open-2'), findsOneWidget);
+        expect(find.text('2 tool calls'), findsOneWidget);
+        expect(find.text('This chat'), findsOneWidget);
+        await tapKey(tester, 'chat-activity-1');
+        expect(byKey('chat-transcript'), findsOneWidget);
+        expect(find.text('This chat'), findsNothing);
+        await tapKey(tester, 'activity-open-1');
+        expect(find.text('three rows'), findsOneWidget);
+        await tapKey(tester, 'activity-close');
+        expect(byKey('chat-transcript'), findsNothing);
+        expect(find.text('This chat'), findsOneWidget);
+        expect(byKey('chat-go-on'), findsNothing);
+      },
+    );
 
     testWidgets('one that ran out of rounds can go on', (tester) async {
       kept(
@@ -1176,6 +1218,310 @@ void main() {
       expect(find.text('Sent'), findsOneWidget);
       await tapKey(tester, 'activity-open-1');
       expect(find.text('Sent'), findsNothing);
+    });
+
+    testWidgets('what the model said before a step stays in the chat, and a '
+        'stopped reply says so under its rows', (tester) async {
+      kept(
+        SavedMessage.reply(
+          '',
+          at: now,
+          problemCode: 'stopped',
+          problem: 'Stopped.',
+          steps: [
+            ToolStep(
+              id: 1,
+              round: 1,
+              name: 'look',
+              server: 'Store',
+              note: 'I will look first.',
+              status: StepStatus.done,
+              at: now,
+            ),
+          ],
+        ),
+      );
+      await studio(tester);
+      expect(find.text('I will look first.'), findsOneWidget);
+      expect(find.text('Stopped after 1 tool call'), findsOneWidget);
+    });
+
+    testWidgets('a failed step opens by itself, and one that was closed stays '
+        'closed when the reply ends', (tester) async {
+      await asks(tester, _Failer(), _save, [
+        {'n': 1},
+      ]);
+      expect(find.text('What the tool said'), findsNothing);
+      await tester.pump(LateButton.wait);
+      await tapKey(tester, 'chat-tool-yes');
+      await tester.pump();
+      await tester.pump();
+      expect(byKey('chat-live'), findsOneWidget);
+      expect(find.text('What the tool said'), findsOneWidget);
+      await tapKey(tester, 'row-open-1');
+      expect(find.text('What the tool said'), findsNothing);
+      await hear(tester, 'It failed.');
+      expect(byKey('chat-live'), findsNothing);
+      expect(byKey('row-open-1'), findsOneWidget);
+      expect(find.text('What the tool said'), findsNothing);
+      // And the other way: opened, it is still so after another message.
+      await tapKey(tester, 'row-open-1');
+      await say(tester, 'And now?');
+      await hear(tester, 'Nothing.');
+      expect(find.text('What the tool said'), findsOneWidget);
+    });
+
+    testWidgets('a tool that can\'t work is said under Tools before sending', (
+      tester,
+    ) async {
+      final strict = localEngine.copyWith(maxLabel: DataLabel.public);
+      final s = await studio(tester, library: [strict]);
+      s.servers.add(
+        ToolServer(
+          id: 'store',
+          name: 'Store',
+          kind: 'other',
+          address: 'http://127.0.0.1:9/mcp',
+          tools: [_openPage],
+        ),
+        localAnyHost: false,
+      );
+      await tester.pumpAndSettle();
+      expect(byKey('chat-server-problem-store'), findsNothing);
+      s.desk.setTool(s.desk.current.id, 'store', _openPage, on: true);
+      await tester.pumpAndSettle();
+      // Without the server being opened.
+      expect(byKey('chat-tool-store-open_page'), findsNothing);
+      expect(
+        said(tester, 'chat-server-problem-store'),
+        contains('counts as private'),
+      );
+      expect(chat.calls, isEmpty);
+      // A change to the server is seen.
+      s.servers.change(
+        s.servers.byId('store')!.copyWith(enabled: false),
+        localAnyHost: false,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        said(tester, 'chat-server-problem-store'),
+        allOf(contains('switched off'), contains('counts as private')),
+      );
+      await say(tester, 'Look');
+      expect(chat.calls, isEmpty);
+      expect(
+        find.textContaining('(and 1 more, under Tools on the right)'),
+        findsOneWidget,
+      );
+      s.desk.setTool(s.desk.current.id, 'store', _openPage, on: false);
+      await tester.pumpAndSettle();
+      expect(byKey('chat-server-problem-store'), findsNothing);
+    });
+
+    testWidgets('the warning is worked out again when Chat is shown again', (
+      tester,
+    ) async {
+      final s = await studio(tester);
+      final server = ToolServer(
+        id: 'store',
+        name: 'Store',
+        kind: 'other',
+        address: 'http://127.0.0.1:9/mcp',
+        keyStored: true,
+        tools: [_openPage],
+      );
+      s.servers.add(server, localAnyHost: false);
+      s.desk.setTool(s.desk.current.id, 'store', _openPage, on: true);
+      await tester.pumpAndSettle();
+      expect(byKey('chat-server-problem-store'), findsOneWidget);
+      // A key added elsewhere changes neither the chat nor the server.
+      expect(await s.keys.save(server, fakeKey), isNull);
+      await tester.pumpAndSettle();
+      expect(byKey('chat-server-problem-store'), findsOneWidget);
+      await tester.tap(find.text('Canvas'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Chat'));
+      await tester.pumpAndSettle();
+      expect(byKey('chat-server-problem-store'), findsNothing);
+    });
+
+    testWidgets('a download that ends while Chat is shown clears the warning', (
+      tester,
+    ) async {
+      final shelf = _Shelf();
+      final s = await studio(tester, shelf: shelf);
+      s.servers.add(
+        ToolServer(
+          id: 'files',
+          name: 'Files',
+          kind: 'files',
+          address: '',
+          program: 'files',
+          folders: [Directory.current.path],
+          tools: [_openPage],
+        ),
+        localAnyHost: false,
+      );
+      s.desk.setTool(s.desk.current.id, 'files', _openPage, on: true);
+      await tester.pumpAndSettle();
+      expect(byKey('chat-server-problem-files'), findsOneWidget);
+      unawaited(s.openConnections());
+      await tester.pumpAndSettle();
+      await tapKey(tester, 'server-files');
+      await tester.pumpAndSettle();
+      await tester.tap(byKey('program-get-files'));
+      await tester.pump();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(byKey('chat-server-problem-files'), findsOneWidget);
+      shelf.done.complete(null);
+      await tester.pumpAndSettle();
+      expect(byKey('chat-server-problem-files'), findsNothing);
+    });
+
+    testWidgets('the warning follows a change of the connection\'s label', (
+      tester,
+    ) async {
+      final s = await studio(tester);
+      s.servers.add(
+        ToolServer(
+          id: 'store',
+          name: 'Store',
+          kind: 'other',
+          address: 'http://127.0.0.1:9/mcp',
+          tools: [_openPage],
+        ),
+        localAnyHost: false,
+      );
+      s.desk.setTool(s.desk.current.id, 'store', _openPage, on: true);
+      await tester.pumpAndSettle();
+      expect(byKey('chat-server-problem-store'), findsNothing);
+      s.connections.change(
+        localEngine.copyWith(maxLabel: DataLabel.public),
+        localAnyHost: false,
+      );
+      await tester.pumpAndSettle();
+      expect(byKey('chat-server-problem-store'), findsOneWidget);
+    });
+
+    testWidgets('a note shows what can\'t be seen', (tester) async {
+      kept(
+        SavedMessage.reply(
+          'Done.',
+          at: now,
+          steps: [
+            ToolStep(
+              id: 1,
+              round: 1,
+              name: 'look',
+              note: 'I\u200b look',
+              status: StepStatus.done,
+              at: now,
+            ),
+          ],
+        ),
+      );
+      await studio(tester);
+      expect(find.textContaining(r'I\u200b look'), findsOneWidget);
+    });
+
+    testWidgets('text that streams in doesn\'t draw the rows again', (
+      tester,
+    ) async {
+      await asks(tester, _Saver(), _save, [
+        {'n': 1},
+      ]);
+      await tapKey(tester, 'chat-tool-no');
+      await tester.pump();
+      final before = tester.widget(find.byType(ActivityRows));
+      chat.piece('Still ');
+      await tester.pump();
+      chat.piece('going');
+      await tester.pump();
+      expect(find.textContaining('going'), findsOneWidget);
+      expect(identical(tester.widget(find.byType(ActivityRows)), before), true);
+      // Opening a row still draws them.
+      await tapKey(tester, 'row-open-1');
+      expect(find.text('Sent'), findsOneWidget);
+      await hear(tester, 'Not saved.');
+    });
+
+    testWidgets('open rows are still open after scrolling away and back', (
+      tester,
+    ) async {
+      disk.chats['a'] = SavedChat(
+        id: 'a',
+        created: now,
+        connection: 'local',
+        messages: [
+          SavedMessage.user('How many?', at: now),
+          SavedMessage.reply('Three.', at: now, steps: [step(1)]),
+          for (var i = 0; i < 40; i++) ...[
+            SavedMessage.user('More $i?', at: now),
+            SavedMessage.reply('No $i.', at: now),
+          ],
+        ],
+      ).toText();
+      await studio(tester);
+      final list = tester.widget<ListView>(
+        find.ancestor(of: find.text('No 39.'), matching: find.byType(ListView)),
+      );
+      final scroll = list.controller!;
+      scroll.jumpTo(0);
+      await tester.pumpAndSettle();
+      await tapKey(tester, 'row-open-1');
+      expect(find.text('three rows'), findsOneWidget);
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(find.text('three rows'), findsNothing);
+      scroll.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(find.text('three rows'), findsOneWidget);
+    });
+
+    testWidgets('a reply asked for again starts with its rows as usual', (
+      tester,
+    ) async {
+      kept(
+        SavedMessage.reply(
+          '',
+          at: now,
+          problemCode: 'busy',
+          problem: 'Busy.',
+          steps: [step(1)],
+        ),
+      );
+      final s = await studio(tester, opener: (_) async => _Saver());
+      s.servers.add(
+        ToolServer(
+          id: 'store',
+          name: 'Store',
+          kind: 'other',
+          address: 'http://127.0.0.1:9/mcp',
+          readOnly: false,
+          tools: [_save],
+        ),
+        localAnyHost: false,
+      );
+      s.desk.setTool('a', 'store', _save, on: true);
+      await tester.pumpAndSettle();
+      await tapKey(tester, 'row-open-1');
+      expect(find.text('three rows'), findsOneWidget);
+      await tapKey(tester, 'chat-again');
+      await tester.pump();
+      chat.finish(
+        ChatResult.ok(
+          content: '',
+          toolCalls: const [ChatToolCall('c', 'nope', '{}')],
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      // The new reply's first step is closed, not as the old one was left.
+      expect(byKey('row-open-1'), findsOneWidget);
+      expect(byKey('row-copy-1'), findsNothing);
+      await hear(tester, 'Three.');
+      expect(byKey('row-copy-1'), findsNothing);
     });
 
     testWidgets('a website is asked about in the chat too', (tester) async {

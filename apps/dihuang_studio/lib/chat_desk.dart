@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:dihuang_core/dihuang_core.dart';
@@ -298,26 +299,92 @@ class ChatDesk extends ChangeNotifier {
         );
       });
 
-  /// The servers of [c] with their ticked tools, and why one can't be used.
-  (List<McpBox>, String?) _boxesOf(SavedChat c) {
+  /// What [toolProblems] found last, and what it was found from.
+  (List<Object?>, Map<String, List<String>>)? _checked;
+
+  /// Why the ticked tools of [c] can't be used: every reason, by server id.
+  /// Finding out can read the disk, so the answer is kept until the chat, its
+  /// model or a server changes, or a message is sent.
+  Map<String, List<String>> toolProblems(SavedChat c) {
+    final from = _checkedFrom(c);
+    final known = _checked;
+    if (known != null && listEquals(known.$1, from)) return known.$2;
+    final found = _checkTools(c).$2;
+    _checked = (from, found);
+    return found;
+  }
+
+  List<Object?> _checkedFrom(SavedChat c) => [
+    c.id,
+    c.model,
+    connections.byId(c.connection),
+    for (final MapEntry(key: id, value: picks) in c.tools.entries) ...[
+      id,
+      servers?.library.byId(id),
+      ...picks.keys,
+      ...picks.values,
+    ],
+  ];
+
+  /// Has the tools looked at afresh the next time.
+  void forgetToolProblems() => _checked = null;
+
+  /// The same, and tells the screen: something changed that no list tells of,
+  /// such as a program that was downloaded.
+  void recheckTools() {
+    forgetToolProblems();
+    _changed();
+  }
+
+  /// All that decides where a message of [c] goes and what it may use. Not the
+  /// tools a server lists: another chat can refresh those at any time, and
+  /// [_checkTools] looks at the ticked ones.
+  String _sendsWith(SavedChat c) => jsonEncode([
+    c.connection,
+    c.model,
+    c.modelSettings,
+    c.tools,
+    connections.byId(c.connection)?.toJson(),
+    for (final id in c.tools.keys)
+      {...?servers?.library.byId(id)?.toJson()}..remove('tools'),
+  ]);
+
+  /// The servers of [c] with their ticked tools, and why others can't be used.
+  /// The warning on the screen and the refusal to send both come from here, so
+  /// they can't disagree.
+  (List<McpBox>, Map<String, List<String>>) _checkTools(SavedChat c) {
     final boxes = <McpBox>[];
+    final problems = <String, List<String>>{};
+    final model = connectionOf(c);
     for (final MapEntry(key: id, value: picks) in c.tools.entries) {
-      if (servers?.library.byId(id) == null) {
-        return (
-          const [],
+      final server = servers?.library.byId(id);
+      if (server == null) {
+        problems[id] = const [
           'This chat has tools of a server that is gone. Untick them on the '
               'right.',
-        );
+        ];
+        continue;
       }
-      final name = servers!.library.byId(id)!.name;
-      final (box, wrong) = readMcpBox(name, {
+      final (box, wrong) = readMcpBox(server.name, {
         'server': id,
         'tools': picks,
       }, servers);
-      if (box == null) return (const [], wrong.first);
-      boxes.add(box);
+      final why = [
+        ...wrong,
+        if (model != null && tooPrivateFor(server, model))
+          'What ${server.name} reads counts as ${server.label.name}, and '
+              '${model.name} only takes ${model.maxLabel.name} text. Pick '
+              'another model, untick its tools, or change one of the two '
+              'labels on the Connections page.',
+      ];
+      if (why.isEmpty) {
+        boxes.add(box!);
+      } else {
+        // Names in them are the server's, so nothing in them stays unseen.
+        problems[id] = [for (final w in why) showUnseen(w, oneLine: true)];
+      }
     }
-    return (boxes, null);
+    return (boxes, problems);
   }
 
   /// The connection a chat uses, with the chat's own model and settings; null
@@ -414,6 +481,9 @@ class ChatDesk extends ChangeNotifier {
     try {
       final before = library.byId(id);
       if (before == null) return false;
+      // Every try looks at the disk again, so the warning can't stay behind.
+      forgetToolProblems();
+      final asSent = _sendsWith(before);
       final found = connections.byId(before.connection);
       if (found == null) {
         return _refuse(
@@ -436,8 +506,18 @@ class ChatDesk extends ChangeNotifier {
       }
       final noKey = keyProblem?.call(c);
       if (noKey != null) return _refuse(id, noKey);
-      final (boxes, noTools) = _boxesOf(before);
-      if (noTools != null) return _refuse(id, noTools);
+      final (boxes, noTools) = _checkTools(before);
+      _checked = (_checkedFrom(before), noTools);
+      if (noTools.isNotEmpty) {
+        final all = [for (final why in noTools.values) ...why];
+        final rest = all.length - 1;
+        return _refuse(
+          id,
+          rest == 0
+              ? all.first
+              : '${all.first} (and $rest more, under Tools on the right)',
+        );
+      }
       final longest = longestReplyOf(c, limits.maxOutputTokens);
       final context = contextSizeOf(c, says: contextOf?.call(c));
       ChatToSend toSend(SavedChat chat) => chatToSend(
@@ -470,7 +550,9 @@ class ChatDesk extends ChangeNotifier {
       );
       if (noMoney != null) return _refuse(id, noMoney);
       final paid = '$id ${c.id} ${c.baseUrl.trim()}';
-      final calls = boxes.isEmpty ? 1 : ToolLimits.of(settings).rounds;
+      // Read once, so a yes covers just as many calls as it was asked for.
+      final toolLimits = ToolLimits.of(settings);
+      final calls = boxes.isEmpty ? 1 : toolLimits.rounds;
       // A yes doesn't cover a message that can take more calls.
       final asked =
           settings.value('chat.cost_ask') == 'first_message' &&
@@ -485,18 +567,26 @@ class ChatDesk extends ChangeNotifier {
               case final left when left.isNotEmpty)
             ApprovalAsk(a.who, left, calls: a.connection == null ? 1 : calls),
       ];
+      if (asks.isNotEmpty && !await approve(asks)) {
+        return _refuse(id, 'Cancelled. Nothing was sent.');
+      }
+      // What was checked and asked about may have changed in the meantime.
+      final now = library.byId(id);
+      if (now == null || _closed) return false;
+      forgetToolProblems();
+      if (_sendsWith(now) != asSent || _checkTools(now).$2.isNotEmpty) {
+        return _refuse(
+          id,
+          'The model or its tools changed before this went out, so nothing '
+          'was sent. Send it again.',
+        );
+      }
       if (asks.isNotEmpty) {
-        if (!await approve(asks)) {
-          return _refuse(id, 'Cancelled. Nothing was sent.');
-        }
         approvals.grant(asks);
         if (asks.any((a) => a.reasons.contains(AskReason.costsMoney))) {
           _costYes[paid] = math.max(calls, _costYes[paid] ?? 0);
         }
       }
-      // The chat as it is now: it may have changed while the owner was asked.
-      final now = library.byId(id);
-      if (now == null || _closed) return false;
       final next = change(now).copyWith(updated: library.clock());
       final out = toSend(next);
       _notices.remove(id);
@@ -512,6 +602,7 @@ class ChatDesk extends ChangeNotifier {
         longest,
         limits,
         boxes,
+        toolLimits,
         context,
         _memoryOf(next.messages),
       ).whenComplete(() => _work.remove(work));
@@ -546,6 +637,7 @@ class ChatDesk extends ChangeNotifier {
     int longest,
     RunLimits limits,
     List<McpBox> boxes,
+    ToolLimits tools,
     int? context,
     RunMemory memory,
   ) async {
@@ -609,7 +701,6 @@ class ChatDesk extends ChangeNotifier {
     ToolLoopResult? ran;
     ChatResult r;
     try {
-      final tools = ToolLimits.of(settings);
       if (boxes.isNotEmpty) {
         live._show(
           const NodeRunState(

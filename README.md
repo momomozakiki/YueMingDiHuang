@@ -23,11 +23,12 @@ so follow-up questions work, and each chat is kept in a file of its own on this 
 in, Stop keeps what has arrived, and two chats can answer at the same time. Before a paid message
 the studio asks, as it does for a run.
 
-A chat can use the tools of your MCP servers: tick them under Tools on its right side. While the
-model works, one line shows the tool it uses now, and afterwards how many it used. Click the line to
-see every step, with what was sent and what came back. A tool that may change things asks in the chat
-each time. The steps are kept in the chat's file on this PC, so the next message can build on them;
-"chat.keep_tool_text" in Settings turns that off.
+A chat can use the tools of your MCP servers: tick them under Tools on its right side. Each use of a
+tool is a row in the chat, with what it was about and how it went; a row that failed is open
+already. Click a row to see what was sent and what came back, or Transcript for all of them with
+filters. When a ticked tool can't work, its server says why under Tools before you send. A tool that
+may change things asks in the chat each time. The steps are kept in the chat's file on this PC, so
+the next message can build on them; "chat.keep_tool_text" in Settings turns that off.
 
 A paid service has a spending limit (US$0.50 for DeepSeek until you set your own). Before a message,
 a run or a build is sent, the most it could cost is set aside, and nothing is sent that could pass

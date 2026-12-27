@@ -1,74 +1,9 @@
 import 'package:dihuang_core/dihuang_core.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter/widgets.dart';
 
-import 'canvas_theme.dart';
+import 'activity_parts.dart';
 
-/// Colours of the activity line and the transcript.
-class ActivityStyle {
-  const ActivityStyle({
-    required this.background,
-    required this.field,
-    required this.border,
-    required this.text,
-    required this.muted,
-    required this.accent,
-    required this.working,
-    required this.done,
-    required this.problem,
-  });
-
-  ActivityStyle.canvas(CanvasTheme t)
-    : background = t.nodeTitle,
-      field = t.fieldBackground,
-      border = t.nodeBorder,
-      text = t.controlText,
-      muted = t.mutedText,
-      accent = t.selectedBorder,
-      working = t.running,
-      done = t.done,
-      problem = t.failed;
-
-  final Color background, field, border, text, muted;
-
-  /// What asks for the owner, and what can be pressed.
-  final Color accent;
-  final Color working, done, problem;
-}
-
-/// Something small to press, made of plain widgets.
-class _Press extends StatelessWidget {
-  const _Press({
-    super.key,
-    required this.label,
-    required this.onTap,
-    required this.child,
-    this.expanded,
-    this.selected,
-  });
-  final String label;
-  final VoidCallback onTap;
-  final bool? expanded, selected;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    label: label,
-    expanded: expanded,
-    selected: selected,
-    onTap: onTap,
-    excludeSemantics: true,
-    child: MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: child,
-      ),
-    ),
-  );
-}
+export 'activity_parts.dart' show ActivityStyle;
 
 /// The one line for all the tools an agent used. It shows the newest step
 /// while the agent works, and a summary afterwards; [onTap] opens the
@@ -104,7 +39,7 @@ class ActivityLine extends StatelessWidget {
       ActivityMark.problem => ('!', style.problem),
     };
     final head = who.isEmpty ? l.head : '$who: ${l.head}';
-    return _Press(
+    return Press(
       label: [head, l.text, l.right].where((t) => t.isNotEmpty).join(', '),
       expanded: open,
       onTap: onTap,
@@ -236,17 +171,23 @@ class _ActivityTranscriptState extends State<ActivityTranscript> {
                     ),
                   ),
                 ),
-                _word(
-                  'activity-all',
-                  every ? 'Close all' : 'Open all',
-                  () => setState(
+                Word(
+                  key: const ValueKey('activity-all'),
+                  text: every ? 'Close all' : 'Open all',
+                  style: _s,
+                  onTap: () => setState(
                     () => every
                         ? _open.clear()
                         : _open.addAll(shown.map((s) => s.id)),
                   ),
                 ),
                 if (widget.onClose case final close?)
-                  _word('activity-close', 'Hide', close),
+                  Word(
+                    key: const ValueKey('activity-close'),
+                    text: 'Hide',
+                    style: _s,
+                    onTap: close,
+                  ),
               ],
             ),
           ),
@@ -279,19 +220,9 @@ class _ActivityTranscriptState extends State<ActivityTranscript> {
     );
   }
 
-  Widget _word(String key, String text, VoidCallback onTap) => _Press(
-    key: ValueKey(key),
-    label: text,
-    onTap: onTap,
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-      child: Text(text, style: TextStyle(color: _s.accent, fontSize: 13)),
-    ),
-  );
-
   Widget _chip(ActivityFilter f, int count) {
     final on = f == _filter;
-    return _Press(
+    return Press(
       key: ValueKey('activity-filter-${f.name}'),
       label: '${f.label}, $count',
       selected: on,
@@ -310,14 +241,7 @@ class _ActivityTranscriptState extends State<ActivityTranscript> {
 
   Widget _step(ToolStep s) {
     final open = _open.contains(s.id);
-    final (sign, color) = switch (s.status) {
-      StepStatus.asking => ('?', _s.accent),
-      StepStatus.running => ('●', _s.working),
-      StepStatus.done => ('✓', _s.done),
-      StepStatus.failed || StepStatus.unknown => ('!', _s.problem),
-      StepStatus.notRun => ('–', _s.muted),
-    };
-    final brief = stepBrief(s);
+    final brief = briefOf(s);
     final took = s.took;
     return Column(
       key: ValueKey('activity-step-${s.id}'),
@@ -328,7 +252,7 @@ class _ActivityTranscriptState extends State<ActivityTranscript> {
             padding: const EdgeInsets.fromLTRB(8, 10, 8, 4),
             child: Text(showUnseen(s.note)),
           ),
-        _Press(
+        Press(
           key: ValueKey('activity-open-${s.id}'),
           label: '${stepName(s)}, ${stepOutcome(s)}',
           expanded: open,
@@ -338,13 +262,7 @@ class _ActivityTranscriptState extends State<ActivityTranscript> {
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             child: Row(
               children: [
-                SizedBox(
-                  width: 18,
-                  child: Text(
-                    sign,
-                    style: TextStyle(color: color, fontWeight: FontWeight.w700),
-                  ),
-                ),
+                Sign(markOf(s.status, _s)),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -375,79 +293,19 @@ class _ActivityTranscriptState extends State<ActivityTranscript> {
             ),
           ),
         ),
-        if (open) _details(s),
+        if (open)
+          StepDetails(
+            s,
+            style: _s,
+            keys: 'activity',
+            at: '${s.id}',
+            copied: _copied == s.id,
+            copyKey: ValueKey('activity-copy-${s.id}'),
+            onCopied: () {
+              if (mounted) setState(() => _copied = s.id);
+            },
+          ),
       ],
     );
   }
-
-  Widget _details(ToolStep s) {
-    final where = stepWhere(s);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(26, 0, 8, 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (where.isNotEmpty) Text(where, style: _muted),
-          if (!s.contentsKept)
-            Text(
-              'What was sent and came back wasn\'t kept, as set in Settings.',
-              style: _muted,
-            )
-          else ...[
-            _text('Sent', s.sent),
-            if (s.returned.isNotEmpty)
-              _text(
-                s.status == StepStatus.done ? 'Response' : 'What happened',
-                s.returned,
-              ),
-            Align(
-              alignment: Alignment.centerRight,
-              child: _word(
-                'activity-copy-${s.id}',
-                _copied == s.id ? 'Copied' : 'Copy',
-                () async {
-                  await Clipboard.setData(
-                    // As it is shown, so nothing unseen goes along.
-                    ClipboardData(
-                      text: showUnseen('${s.sent}\n\n${s.returned}'.trim()),
-                    ),
-                  );
-                  if (mounted) setState(() => _copied = s.id);
-                },
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _text(String title, String text) => Padding(
-    padding: const EdgeInsets.only(top: 6),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          title,
-          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 4),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: _s.field,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Text(
-            showUnseen(text),
-            style: const TextStyle(
-              fontFamily: 'Consolas',
-              fontFamilyFallback: ['monospace'],
-              fontSize: 12.5,
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
 }
