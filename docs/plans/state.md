@@ -1022,6 +1022,17 @@ Its goals are written in full when stage 8 is done, using what it taught: severa
 running at once within limits, runs that go on for long with their history kept over days,
 and a time limit per run.
 
+Sub-agents in chats (owner's instruction, 26 Dec 2026). A chat has one agent for now, but its rows can
+already show a helper (`HelperRun`, `helperOf` in `ActivityRows`), tested with pretend ones only:
+
+- A helper is one folded row under the call that started it, with its name, its task and its newest
+  step. Its steps are never mixed with those of the main agent, and are counted apart.
+- It stays folded when it fails or asks; the row says so.
+
+Still to build with sub-agents: starting one, keeping its steps in the chat's file (a new file
+version), saying in a question which agent asks, its limits on cost and rounds, and telling the main
+agent which tools its helper has.
+
 ## The chat steps (24 Dec 2026)
 
 A chat screen beside the canvas is planned in ten steps, in the owner's private plan
@@ -1530,6 +1541,38 @@ and Files, the download, reading, the follow-up, a write with No and with Yes, S
   then says "2 refused by you" after a single No.
 
 Not proven: a real bill, SGLang, other models, a tool server on the internet, and long chats.
+
+### Tool rows in chats, and a warning before sending (27 Dec 2026)
+
+Goal: a chat shows each use of a tool as it happens, and says before sending when a tool can't work.
+
+- [x] Each step is a row in the chat (`activity_rows.dart`): its mark, tool, what it was about and how it
+      went. A failed one, or one that may have been done, opens by itself. What the model said before a
+      step stays as a row. The canvas keeps one line for each agent.
+- [x] With more than 8 steps the earlier ones fold, but never one that runs or waits for the owner.
+- [x] A long text is cut before it is drawn and read on in parts, also in the transcript: eight failed
+      answers of 32 KB of characters that can't be seen took 2.1 s to draw, and now 0.13 s.
+- [x] A tool's own error is headed "What the tool said", so it can't pass for the app's words.
+- [x] Under Tools a server with ticked tools says every reason why it can't be used. Sending makes the
+      same check afresh. The idea is from YuemingSGLang's tool card, which tells it after the run.
+- [x] A tool whose text is too private for the model stops the message first, as on the canvas. Before,
+      the model was called, which can cost money.
+- [x] When the model, its connection, a server or a tick changes between the check and the sending,
+      nothing is sent. A yes covers only as many calls as it was asked for.
+
+Proof: `activity_test.dart`, `activity_view_test.dart`, `chat_screen_test.dart` and
+`chat_tools_test.dart`, and `bash tool/check.sh` with Flutter 3.50.4 on Windows 11.
+
+With real models on this PC, `live_ollama_test.dart`: `qwen3.5:4b` 16 of 16. `qwen3.5:9b` 13 of 16 at
+first: it read only the first line of a file, and the test took for granted that all of it was read.
+With the test put right, 16 of 16.
+
+On a real screen, release build with a data folder of its own, `qwen3.5:4b` and the file server, each
+seen once. At 1264 x 681: the warning for a missing folder, and that it goes after sending; two files
+read and one that isn't there; a write with No. At 960 x 600: a write with Yes, and Stop.
+
+Not proven: a real helper in a chat; two agents on the canvas, a helper's row and more than 8 steps on
+a real screen (tests only); a tool server on the internet.
 
 ## The browser steps (25 Dec 2026)
 

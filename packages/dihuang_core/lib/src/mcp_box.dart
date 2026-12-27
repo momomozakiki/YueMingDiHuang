@@ -374,6 +374,12 @@ class McpBox {
   return wrong.isEmpty ? (McpBox(nodeId, s, picks), const []) : (null, wrong);
 }
 
+/// True when what [server] reads can't go to the model of [c]: it is more
+/// private than the connection takes, and the connection blocks such text. The
+/// canvas and the chats both ask this, before anything is sent or paid for.
+bool tooPrivateFor(ToolServer server, Connection c) =>
+    c.onExceed == OnExceed.block && server.label.index > c.maxLabel.index;
+
 /// What to say of a tool that isn't what the owner ticked any more.
 String changedText(ToolServer s, String name) =>
     '${s.name} changed what it says about "$name" since you ticked it. Look '

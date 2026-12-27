@@ -1214,10 +1214,10 @@ RunPlan planRun(
     final c = from == null
         ? null
         : connections[_setting(from, types, 'connection')];
-    if (c == null || c.onExceed != OnExceed.block) continue;
+    if (c == null) continue;
     for (final key in agentToolSockets) {
       final box = boxes[source(id, key)?.id];
-      if (box == null || box.server.label.index <= c.maxLabel.index) continue;
+      if (box == null || !tooPrivateFor(box.server, c)) continue;
       p(
         'too_private',
         'What ${box.server.name} reads counts as ${box.server.label.name}, and '

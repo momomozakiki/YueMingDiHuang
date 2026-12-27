@@ -131,6 +131,12 @@ class _World {
   final onDisk = <String>[];
   var closed = 0;
   int? context;
+
+  /// What the disk makes of the server now.
+  String? diskProblem;
+
+  /// What happens while the owner is asked.
+  void Function()? onAsk;
   Future<ToolAnswer> Function(String name) answer = (n) async =>
       ToolAnswer('$n: three rows');
 
@@ -141,6 +147,7 @@ class _World {
     approvals: RunApprovals(),
     approve: (asks) async {
       asked.add(asks);
+      onAsk?.call();
       return true;
     },
     chat: chat.call,
@@ -151,7 +158,7 @@ class _World {
       library: servers,
       open: (s) async => s.id == 'browser' ? _Browser() : _Session(this),
       ask: (_, _) => throw StateError('a chat asks in the chat'),
-      problem: (_) => null,
+      problem: (_) => diskProblem,
     ),
   );
 
@@ -343,7 +350,10 @@ void main() {
   });
 
   test('a paid message says how many calls it can lead to', () async {
-    final w = _made(_World(models: [paidService], online: true))..tick(_look);
+    // Public, as a model that takes only public text gets no private tool.
+    final w = _made(
+      _World(label: DataLabel.public, models: [paidService], online: true),
+    )..tick(_look);
     await w.desk.send(w.id, 'Hi');
     await settle();
     expect(w.asked.single.map((a) => (a.who.name, a.calls)), [
@@ -361,11 +371,155 @@ void main() {
     await w.uses('look');
     await w.says('Three.');
     final calls = w.chat.calls.length;
+    // Without its tool, so that it is the kept reply that is too private.
+    w.tick(_look, on: false);
     w.desk.pick(w.id, 'paid', '');
     expect(await w.desk.send(w.id, 'Sum it up'), isFalse);
     expect(w.desk.noticeOf(w.id), contains('marked private'));
     expect(w.chat.calls, hasLength(calls));
     expect(w.asked, isEmpty, reason: 'nobody is asked for what can\'t go');
+  });
+
+  test('a tool too private for the model stops before the model is called', () async {
+    final strict = paidService.copyWith(maxLabel: DataLabel.public);
+    final w = _made(_World(models: [strict]))..tick(_look);
+    expect(await w.desk.send(w.id, 'How many?'), isFalse);
+    expect(w.chat.calls, isEmpty);
+    expect(w.asked, isEmpty, reason: 'nobody is asked for what can\'t go');
+    expect(
+      w.desk.noticeOf(w.id),
+      'What Store reads counts as private, and Paid service only takes public '
+      'text. Pick another model, untick its tools, or change one of the two '
+      'labels on the Connections page.',
+    );
+  });
+
+  test('every reason a tool can\'t be used is known before sending', () async {
+    final strict = paidService.copyWith(maxLabel: DataLabel.public);
+    final w = _made(_World(models: [strict]))..tick(_look);
+    expect(w.desk.toolProblems(w.desk.current).keys, ['store']);
+    expect(w.desk.toolProblems(w.desk.current)['store'], hasLength(1));
+    w.servers.change(
+      w.servers
+          .byId('store')!
+          .copyWith(
+            tools: [
+              KnownTool(name: 'look', readOnly: true, digest: 'c' * 64),
+              _save,
+            ],
+          ),
+      localAnyHost: false,
+    );
+    final why = w.desk.toolProblems(w.desk.current)['store']!;
+    expect(why, [contains('tick it again'), contains('counts as private')]);
+    expect(await w.desk.send(w.id, 'Hi'), isFalse);
+    expect(
+      w.desk.noticeOf(w.id),
+      '${why.first} (and 1 more, under Tools on the right)',
+    );
+    expect(w.chat.calls, isEmpty);
+    w.tick(_look, on: false);
+    expect(w.desk.toolProblems(w.desk.current), isEmpty);
+  });
+
+  test('a connection that leaves out private text isn\'t warned of', () async {
+    final redacts = paidService.copyWith(
+      maxLabel: DataLabel.public,
+      onExceed: OnExceed.redact,
+    );
+    final w = _made(_World(models: [redacts]))..tick(_look);
+    expect(w.desk.toolProblems(w.desk.current), isEmpty);
+  });
+
+  test('sending looks at the disk again, and so does the warning', () async {
+    final w = _made(_World())..tick(_look);
+    expect(w.desk.toolProblems(w.desk.current), isEmpty);
+    w.diskProblem = 'The folder is gone.';
+    // Kept for a while, as finding out reads the disk.
+    expect(w.desk.toolProblems(w.desk.current), isEmpty);
+    var told = 0;
+    w.desk.addListener(() => told++);
+    expect(await w.desk.send(w.id, 'Hi'), isFalse);
+    expect(told, greaterThan(0));
+    expect(w.desk.toolProblems(w.desk.current)['store'], [
+      'The folder is gone.',
+    ]);
+    w.diskProblem = null;
+    expect(w.desk.toolProblems(w.desk.current), isNotEmpty);
+    expect(await w.desk.send(w.id, 'Hi'), isTrue);
+    expect(w.desk.toolProblems(w.desk.current), isEmpty);
+    await settle();
+    await w.says('Hello');
+  });
+
+  group('what changes while the owner is asked', () {
+    _World world() => _made(
+      _World(label: DataLabel.public, models: [paidService], online: true),
+    )..tick(_look);
+
+    Future<void> refused(_World w) async {
+      expect(await w.desk.send(w.id, 'Hi'), isFalse);
+      expect(w.chat.calls, isEmpty);
+      expect(w.used, isEmpty);
+      expect(w.desk.current.messages, isEmpty);
+      expect(w.desk.noticeOf(w.id), contains('nothing was sent'));
+    }
+
+    test('a server\'s label is raised', () async {
+      final w = world();
+      w.onAsk = () => w.servers.change(
+        w.servers.byId('store')!.copyWith(label: DataLabel.private),
+        localAnyHost: false,
+      );
+      await refused(w);
+    });
+
+    test('a connection\'s label is changed', () async {
+      final w = world();
+      w.onAsk = () => w.connections.change(
+        w.connections.byId('paid')!.copyWith(maxLabel: DataLabel.private),
+        localAnyHost: false,
+      );
+      await refused(w);
+    });
+
+    test('a tool is unticked', () async {
+      final w = world();
+      w.onAsk = () => w.tick(_look, on: false);
+      await refused(w);
+    });
+
+    test('a tool that isn\'t ticked: it is sent', () async {
+      final w = world();
+      w.onAsk = () => w.servers.change(
+        w.servers.byId('store')!.copyWith(tools: [_look]),
+        localAnyHost: false,
+      );
+      expect(await w.desk.send(w.id, 'Hi'), isTrue);
+      await settle();
+      await w.says('Hello');
+    });
+
+    test('the rounds: the yes covers as many as were asked for', () async {
+      final w = world();
+      w.settings.change('tools.rounds', 1, author: Author.owner);
+      w.onAsk = () =>
+          w.settings.change('tools.rounds', 9, author: Author.owner);
+      expect(await w.desk.send(w.id, 'Hi'), isTrue);
+      await settle();
+      expect(w.asked.single.first.calls, 1);
+      await w.uses('look');
+      expect(w.last.problemCode, ChatDesk.roundsUsed);
+      expect(w.chat.calls, hasLength(1));
+    });
+
+    test('nothing: it is sent, and asked once', () async {
+      final w = world();
+      expect(await w.desk.send(w.id, 'Hi'), isTrue);
+      await settle();
+      await w.says('Hello');
+      expect(w.asked, hasLength(1));
+    });
   });
 
   test('text of tools isn\'t kept when the owner says so', () async {
@@ -516,7 +670,9 @@ void main() {
   test(
     'a yes to one call doesn\'t cover a message that can take more',
     () async {
-      final w = _made(_World(models: [paidService], online: true));
+      final w = _made(
+        _World(label: DataLabel.public, models: [paidService], online: true),
+      );
       w.settings.change('chat.cost_ask', 'first_message', author: Author.owner);
       Future<int?> asks() async {
         final before = w.asked.length;

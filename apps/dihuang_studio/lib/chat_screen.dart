@@ -4,7 +4,7 @@ import 'package:dihuang_core/dihuang_core.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:yueming_dihuang/yueming_dihuang.dart'
-    show ActivityLine, ActivityStyle, ActivityTranscript;
+    show ActivityRows, ActivityStyle, ActivityTranscript;
 
 import 'chat_box.dart';
 import 'chat_desk.dart';
@@ -12,6 +12,7 @@ import 'chat_text.dart';
 import 'late_button.dart';
 import 'saving_box.dart';
 import 'tool_ask_dialog.dart' show ToolAskText, toolAskTitle, toolAskYes;
+import 'tool_warning.dart';
 
 /// The chat screen: the chats on the left, the open one in the middle, and
 /// its model, tools, tokens and settings on the right. The right side can be
@@ -54,6 +55,7 @@ class ChatScreenState extends State<ChatScreen> {
 
   /// The chat [_say] holds the draft of.
   String? _saying;
+  bool _shown = true;
 
   ChatDesk get _desk => widget.desk;
   SettingsStore get _settings => _desk.settings;
@@ -66,6 +68,15 @@ class ChatScreenState extends State<ChatScreen> {
     _settings.addListener(_changed);
     _say.addListener(_typed);
     _draft();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Back from another page, a key or a program may have been added there.
+    final shown = TickerMode.valuesOf(context).enabled;
+    if (shown && !_shown) _desk.forgetToolProblems();
+    _shown = shown;
   }
 
   @override
@@ -792,6 +803,9 @@ class ChatScreenState extends State<ChatScreen> {
     );
   }
 
+  Widget _toolWarning(String server, List<String> why) =>
+      ToolWarning(why, key: ValueKey('chat-server-problem-$server'));
+
   /// The tools of each server, to tick for this chat.
   List<Widget> _tools(SavedChat chat) {
     final library = _desk.servers?.library;
@@ -803,6 +817,7 @@ class ChatScreenState extends State<ChatScreen> {
       for (final id in chat.tools.keys)
         if (library?.byId(id) == null) id,
     ];
+    final problems = _desk.toolProblems(chat);
     return [
       if (servers.isEmpty && gone.isEmpty)
         Text(
@@ -811,8 +826,9 @@ class ChatScreenState extends State<ChatScreen> {
           key: const ValueKey('chat-no-tools'),
           style: _muted,
         ),
-      for (final s in servers) ..._serverTools(chat, s),
-      for (final id in gone)
+      for (final s in servers) ..._serverTools(chat, s, problems[s.id]),
+      for (final id in gone) ...[
+        if (problems[id] case final why?) _toolWarning(id, why),
         for (final name in chat.tools[id]!.keys.toList())
           _tick(
             chat,
@@ -821,10 +837,15 @@ class ChatScreenState extends State<ChatScreen> {
             on: true,
             about: 'Its server is gone',
           ),
+      ],
     ];
   }
 
-  List<Widget> _serverTools(SavedChat chat, ToolServer s) {
+  List<Widget> _serverTools(
+    SavedChat chat,
+    ToolServer s,
+    List<String>? problem,
+  ) {
     final picks = chat.tools[s.id] ?? const <String, String>{};
     final open = _openServers.contains(s.id);
     final known = {for (final t in s.tools) t.name};
@@ -868,6 +889,7 @@ class ChatScreenState extends State<ChatScreen> {
           ),
         ),
       ),
+      if (problem != null) _toolWarning(s.id, problem),
       if (open) ...[
         if (s.tools.isEmpty)
           Text(
@@ -1195,6 +1217,10 @@ class _MessagesState extends State<_Messages> {
   LiveReply? _live;
   bool _atEnd = true;
 
+  /// Which rows of a reply the person opened or closed, by its place among the
+  /// messages. A reply keeps its place when it ends, and its rows stay so.
+  final _chosen = <int, Map<String, bool>>{};
+
   @override
   void initState() {
     super.initState();
@@ -1226,6 +1252,33 @@ class _MessagesState extends State<_Messages> {
     if (identical(now, _live)) return;
     _live?.removeListener(_more);
     _live = now?..addListener(_more);
+    // A new reply can take the place of one that was asked for again.
+    if (now != null) _chosen.remove(widget.chat.messages.length);
+  }
+
+  /// The tools of the reply at [i], a row for each.
+  Widget _rows(
+    BuildContext context,
+    int i,
+    List<ToolStep> steps, {
+    required Key summary,
+    bool stopped = false,
+    bool outOfRounds = false,
+  }) {
+    final chosen = _chosen.putIfAbsent(i, () => {});
+    return ActivityRows(
+      key: ValueKey('chat-steps-$i'),
+      steps: steps,
+      style: chatActivityStyle(context),
+      choices: chosen,
+      onChoose: (key, open) => setState(() => chosen[key] = open),
+      noteBuilder: (_, note) => ChatText(showUnseen(note)),
+      summaryKey: summary,
+      transcriptOpen: widget.transcript == i,
+      onTranscript: () => widget.onTranscript(i),
+      stopped: stopped,
+      outOfRounds: outOfRounds,
+    );
   }
 
   void _more() {
@@ -1283,8 +1336,12 @@ class _MessagesState extends State<_Messages> {
                       if (i == said.length)
                         _LiveBubble(
                           live!,
-                          open: widget.transcript == i,
-                          onTranscript: () => widget.onTranscript(i),
+                          rows: (context) => _rows(
+                            context,
+                            i,
+                            live.steps,
+                            summary: const ValueKey('chat-activity-live'),
+                          ),
                         )
                       else if (said[i].isReply)
                         _reply(
@@ -1394,14 +1451,13 @@ class _MessagesState extends State<_Messages> {
         if (m.steps.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
-            child: ActivityLine(
-              key: ValueKey('chat-activity-$i'),
-              steps: m.steps,
-              live: false,
+            child: _rows(
+              context,
+              i,
+              m.steps,
+              summary: ValueKey('chat-activity-$i'),
               stopped: m.problemCode == 'stopped',
-              open: widget.transcript == i,
-              onTap: () => widget.onTranscript(i),
-              style: chatActivityStyle(context),
+              outOfRounds: m.problemCode == ChatDesk.roundsUsed,
             ),
           ),
         if (m.text.trim().isNotEmpty) ChatText(m.text),
@@ -1496,15 +1552,42 @@ class _MessagesState extends State<_Messages> {
 }
 
 /// A reply as it comes in.
-class _LiveBubble extends StatelessWidget {
-  const _LiveBubble(
-    this.live, {
-    required this.open,
-    required this.onTranscript,
-  });
+class _LiveBubble extends StatefulWidget {
+  const _LiveBubble(this.live, {required this.rows});
   final LiveReply live;
-  final bool open;
-  final VoidCallback onTranscript;
+  final WidgetBuilder rows;
+
+  @override
+  State<_LiveBubble> createState() => _LiveBubbleState();
+}
+
+class _LiveBubbleState extends State<_LiveBubble> {
+  LiveReply get live => widget.live;
+
+  /// The rows as drawn last, and the steps they show. Text comes in many times
+  /// a second, and the rows stay as they are for it.
+  Widget? _rows;
+  List<ToolStep>? _drawn;
+
+  @override
+  void didUpdateWidget(_LiveBubble old) {
+    super.didUpdateWidget(old);
+    _rows = null;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _rows = null;
+  }
+
+  Widget _rowsNow() {
+    if (_rows == null || !identical(_drawn, live.steps)) {
+      _drawn = live.steps;
+      _rows = widget.rows(context);
+    }
+    return _rows!;
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -1517,15 +1600,7 @@ class _LiveBubble extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (live.thinking.trim().isNotEmpty) _Thinking(live.thinking),
-          if (live.steps.isNotEmpty)
-            ActivityLine(
-              key: const ValueKey('chat-activity-live'),
-              steps: live.steps,
-              live: true,
-              open: open,
-              onTap: onTranscript,
-              style: chatActivityStyle(context),
-            ),
+          if (live.steps.isNotEmpty) _rowsNow(),
           if (live.ask case final ask?)
             _ToolQuestion(
               // One question, one widget: the yes of the next one waits
