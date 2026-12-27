@@ -17,3 +17,12 @@
 Why: on 24 Dec 2026 a build with the global Flutter 3.47.8, instead of the project's 3.50.3,
 rewrote `pubspec.lock` with different package versions, so the app and its test results were not
 the project's.
+
+## Local models for testing
+
+- This PC has free local models on Ollama (`127.0.0.1:11434`). Use them to test anything that needs a
+  real model, before any paid one: `qwen3.5:4b` first, and `qwen3.5:9b` as a second opinion.
+- Tools in chats, in Git Bash, from `apps/dihuang_studio`, with the project's Flutter on PATH:
+  `DIHUANG_LIVE_MODEL=qwen3.5:4b flutter test test/live_ollama_test.dart`
+- Models differ in how they use a tool. When only one of them fails, read what it sent before
+  blaming the app or the model.
